@@ -10,7 +10,7 @@ import FormErrorToast from '@/components/FormErrorToast'
 import ConversationPreview from '@/components/ConversationPreview'
 import QuickRepairPicker from '@/components/QuickRepairPicker'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
-import { applyQuickRepair, QuickRepair } from '@/lib/quick-repairs'
+import { applyQuickRepair, QuickRepair, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
 import { getIssuesForDeviceType, saveCustomIssue, getCustomIssues } from '@/lib/device-issues'
 
 function CreateJobContent() {
@@ -229,7 +229,7 @@ function CreateJobContent() {
       ...formData,
       device_type: preset.device_type,
       device_make: preset.device_make,
-      device_model: preset.device_model.trim(),
+      device_model: preset.device_model,
     })
     
     // Auto-scroll to device model input so user can adjust the model name
@@ -239,6 +239,8 @@ function CreateJobContent() {
         modelInput.scrollIntoView({ behavior: 'smooth', block: 'center' })
         // Focus the input so user can immediately type
         ;(modelInput as HTMLInputElement).focus()
+        const input = modelInput as HTMLInputElement
+        input.setSelectionRange(input.value.length, input.value.length)
       }
     }, 100)
   }
@@ -268,12 +270,16 @@ function CreateJobContent() {
     setShowQuickRepairs(false)
     setValidationErrors({})
     setShowValidationSummary(false)
-    setQuickRepairMessage(`${repair.label} selected. ${repair.device_model ? 'Add the agreed price, then continue.' : 'Add the exact model and agreed price, then continue.'}`)
-    const field = !repair.device_make ? 'device_make' : !repair.device_model || isWarranty ? 'device_model' : 'price_total'
+    const needsModel = isIncompleteIntakeModel(repair.device_model)
+    setQuickRepairMessage(`${repair.label} selected. ${needsModel ? 'Finish the model and add the agreed price, then continue.' : 'Add the agreed price, then continue.'}`)
+    const field = !repair.device_type ? 'device_type' : !repair.device_make ? 'device_make' : needsModel || isWarranty ? 'device_model' : 'price_total'
     setTimeout(() => {
       const input = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${field}"]`)
       input?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       input?.focus()
+      if (field === 'device_model' && input && 'setSelectionRange' in input) {
+        input.setSelectionRange(input.value.length, input.value.length)
+      }
     }, 100)
   }
 
@@ -307,7 +313,7 @@ function CreateJobContent() {
         errors.device_make = 'Device make is required'
       }
       
-      if (!quickWalkInMode && !formData.device_model) {
+      if (!quickWalkInMode && isIncompleteIntakeModel(formData.device_model)) {
         errors.device_model = 'Device model is required'
       }
       
@@ -454,7 +460,7 @@ function CreateJobContent() {
       const params = new URLSearchParams({
         device_type: formData.device_type,
         device_make: formData.device_make,
-        device_model: formData.device_model,
+        device_model: normaliseIntakeModel(formData.device_type, formData.device_make, formData.device_model).trim(),
         issue: formData.issue,
         description: formData.description || '',
         price_total: isWarranty ? '0' : (formData.price_total || '0'),
@@ -671,6 +677,7 @@ function CreateJobContent() {
         device_make: value === 'other' ? 'N/A' : '',
       }))
       setShowMakeOther(false)
+      setShowIssueOther(Boolean(formData.issue) && !getIssuesForDeviceType(value).includes(formData.issue))
       return
     }
 
@@ -696,7 +703,7 @@ function CreateJobContent() {
     
     setFormData(prev => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : value
+      [name]: type === 'checkbox' ? checked : name === 'device_model' ? normaliseIntakeModel(prev.device_type, prev.device_make, value) : value
     }))
   }
 
