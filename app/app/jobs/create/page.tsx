@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, useRef, Suspense } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { Home, Loader2, CheckCircle, Search, Zap, Smartphone, Tablet, Laptop, Monitor, Wrench, Battery, Zap as Lightning, Droplet, Power, Circle, AlertCircle, Trash2, UserSearch, X, Shield, Send, ClipboardCheck, UserCog } from 'lucide-react'
 import Link from 'next/link'
@@ -8,6 +8,9 @@ import QuoteLookupModal from '@/components/QuoteLookupModal'
 import CustomerSearchModal from '@/components/CustomerSearchModal'
 import FormErrorToast from '@/components/FormErrorToast'
 import ConversationPreview from '@/components/ConversationPreview'
+import QuickRepairPicker from '@/components/QuickRepairPicker'
+import CustomerScreenLoading from '@/components/CustomerScreenLoading'
+import { applyQuickRepair, QuickRepair } from '@/lib/quick-repairs'
 import { getIssuesForDeviceType, saveCustomIssue, getCustomIssues } from '@/lib/device-issues'
 
 function CreateJobContent() {
@@ -17,6 +20,10 @@ function CreateJobContent() {
   const jobId = searchParams.get('jobId')
   
   const [loading, setLoading] = useState(false)
+  const [switchingScreen, setSwitchingScreen] = useState(false)
+  const navigationStarted = useRef(false)
+  const [showQuickRepairs, setShowQuickRepairs] = useState(false)
+  const [quickRepairMessage, setQuickRepairMessage] = useState('')
   const [showMakeOther, setShowMakeOther] = useState(false)
   const [showIssueOther, setShowIssueOther] = useState(false)
   const [showQuoteLookup, setShowQuoteLookup] = useState(false)
@@ -55,6 +62,15 @@ function CreateJobContent() {
     passcode_requirement: 'not_required' as 'not_required' | 'recommended' | 'required',
     linked_quote_id: null as string | null,
   })
+
+  useEffect(() => {
+    // Warm the customer route while staff enter the repair, rather than first
+    // requesting its code after the customer is handed the device.
+    router.prefetch('/app/jobs/create/customer-confirm')
+    const resetNavigation = () => { navigationStarted.current = false; setSwitchingScreen(false) }
+    window.addEventListener('pageshow', resetNavigation)
+    return () => window.removeEventListener('pageshow', resetNavigation)
+  }, [router])
 
   // Restore form state from sessionStorage on mount (survives back navigation)
   useEffect(() => {
@@ -243,8 +259,27 @@ function CreateJobContent() {
     }, 100)
   }
 
+  const handleQuickRepair = (repair: QuickRepair) => {
+    setSuperQuickMode(false)
+    setQuickWalkInMode(false)
+    setFormData(current => applyQuickRepair(current, repair))
+    setShowMakeOther(false)
+    setShowIssueOther(!getIssuesForDeviceType(repair.device_type).includes(repair.issue))
+    setShowQuickRepairs(false)
+    setValidationErrors({})
+    setShowValidationSummary(false)
+    setQuickRepairMessage(`${repair.label} selected. ${repair.device_model ? 'Add the agreed price, then continue.' : 'Add the exact model and agreed price, then continue.'}`)
+    const field = !repair.device_make ? 'device_make' : !repair.device_model || isWarranty ? 'device_model' : 'price_total'
+    setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${field}"]`)
+      input?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      input?.focus()
+    }, 100)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading || navigationStarted.current) return
     
     // Validate required fields
     const errors: Record<string, string> = {}
@@ -390,53 +425,63 @@ function CreateJobContent() {
       return
     }
     
-    // Store advanced options in sessionStorage for customer-confirm page
-    if (overrideInitialStatus || skipInitialSMS) {
-      sessionStorage.setItem('job_creation_overrides', JSON.stringify({
-        initial_status: overrideInitialStatus ? initialStatus : null,
-        skip_initial_sms: skipInitialSMS,
-      }))
-    } else {
-      sessionStorage.removeItem('job_creation_overrides')
-    }
+    // Keep the staff screen visibly busy for the entire route transition.
+    navigationStarted.current = true
+    setSwitchingScreen(true)
+    try {
+      // Store advanced options in sessionStorage for customer-confirm page
+      if (overrideInitialStatus || skipInitialSMS) {
+        sessionStorage.setItem('job_creation_overrides', JSON.stringify({
+          initial_status: overrideInitialStatus ? initialStatus : null,
+          skip_initial_sms: skipInitialSMS,
+        }))
+      } else {
+        sessionStorage.removeItem('job_creation_overrides')
+      }
     
-    // Save form state to sessionStorage so back button doesn't lose data
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('job_create_form_state', JSON.stringify({
-        formData,
-        customerName,
-        customerPhone,
-        quickWalkInMode,
-        superQuickMode,
-      }))
-    }
+      // Save form state to sessionStorage so back button doesn't lose data
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('job_create_form_state', JSON.stringify({
+          formData,
+          customerName,
+          customerPhone,
+          quickWalkInMode,
+          superQuickMode,
+        }))
+      }
 
-    // Navigate to customer confirmation page with job data
-    const params = new URLSearchParams({
-      device_type: formData.device_type,
-      device_make: formData.device_make,
-      device_model: formData.device_model,
-      issue: formData.issue,
-      description: formData.description || '',
-      price_total: isWarranty ? '0' : (formData.price_total || '0'),
-      requires_parts_order: String(formData.requires_parts_order),
-      device_left_with_us: String(formData.device_left_with_us),
-      passcode_requirement: formData.passcode_requirement,
-      linked_quote_id: formData.linked_quote_id || '',
-      is_warranty: String(isWarranty),
-    })
+      // Navigate to customer confirmation page with job data
+      const params = new URLSearchParams({
+        device_type: formData.device_type,
+        device_make: formData.device_make,
+        device_model: formData.device_model,
+        issue: formData.issue,
+        description: formData.description || '',
+        price_total: isWarranty ? '0' : (formData.price_total || '0'),
+        requires_parts_order: String(formData.requires_parts_order),
+        device_left_with_us: String(formData.device_left_with_us),
+        passcode_requirement: formData.passcode_requirement,
+        linked_quote_id: formData.linked_quote_id || '',
+        is_warranty: String(isWarranty),
+      })
 
-    const warrantyTicketId = searchParams.get('warranty_ticket_id')
-    if (warrantyTicketId) {
-      params.set('linked_warranty_ticket_id', warrantyTicketId)
-    }
+      const warrantyTicketId = searchParams.get('warranty_ticket_id')
+      if (warrantyTicketId) {
+        params.set('linked_warranty_ticket_id', warrantyTicketId)
+      }
     
-    // If completing onboarding for existing job, pass jobId
-    if (jobId) {
-      params.set('jobId', jobId)
-    }
+      // If completing onboarding for existing job, pass jobId
+      if (jobId) {
+        params.set('jobId', jobId)
+      }
     
-    router.push(`/app/jobs/create/customer-confirm?${params.toString()}`)
+      router.push(`/app/jobs/create/customer-confirm?${params.toString()}`)
+    } catch (error) {
+      navigationStarted.current = false
+      setSwitchingScreen(false)
+      setValidationErrors({ navigation: 'Could not open customer information. Your details are still here — please try again.' })
+      setShowValidationSummary(true)
+    }
   }
 
   const inferDeviceType = (make: string, model: string): string => {
@@ -672,6 +717,10 @@ function CreateJobContent() {
             <button type="button" onClick={() => setShowQuoteLookup(true)} className="w-14 h-14 flex items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors active:scale-90" title="Search Quotes">
               <Search className="h-6 w-6" />
             </button>
+            <button type="button" onClick={() => setShowQuickRepairs(true)} aria-expanded={showQuickRepairs}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-primary px-3 py-3 text-sm font-bold text-primary hover:bg-green-50 dark:hover:bg-gray-700">
+              <Zap className="h-4 w-4 shrink-0" />Quick repairs
+            </button>
             <button type="button" onClick={() => { if (confirm('Clear all form data?')) { setFormData({ device_type: '', device_make: '', device_model: '', issue: '', description: '', repair_type: '', technician_notes: '', price_total: '', requires_parts_order: false, device_left_with_us: true, passcode_requirement: 'not_required', linked_quote_id: null }); setCustomerName(''); setCustomerPhone(''); setValidationErrors({}); setShowValidationSummary(false); if (typeof window !== 'undefined') { sessionStorage.removeItem('job_create_form_state'); sessionStorage.removeItem('quote_customer_data'); sessionStorage.removeItem('job_creation_overrides'); sessionStorage.removeItem('customer_confirm_wizard') } } }} className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors active:scale-90 ml-auto" title="Clear Form">
               <Trash2 className="h-6 w-6" />
             </button>
@@ -683,7 +732,8 @@ function CreateJobContent() {
         {!jobId && <Link href="/app/jobs/quick-log" className="mb-4 flex items-center justify-center gap-2 rounded-xl bg-amber-100 dark:bg-amber-900/30 px-4 py-3 text-sm font-bold text-amber-900 dark:text-amber-200">
           <Zap className="h-5 w-5" />Quick repair log · no customer details
         </Link>}
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        {quickRepairMessage && <p role="status" className="mb-4 rounded-xl bg-green-50 dark:bg-green-900/20 p-3 text-sm text-green-900 dark:text-green-200">{quickRepairMessage}</p>}
+        <form onSubmit={handleSubmit} aria-busy={loading || switchingScreen} noValidate className="space-y-4">
           {/* Intake mode */}
           <div className="flex gap-3 justify-center">
             <button
@@ -1384,10 +1434,12 @@ function CreateJobContent() {
             </Link>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || switchingScreen}
               className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl disabled:opacity-50 transition-all shadow-lg active:scale-95 flex items-center justify-center space-x-2"
             >
-              {loading ? (
+              {switchingScreen ? (
+                <><Loader2 className="h-5 w-5 animate-spin" /><span>Opening customer information…</span></>
+              ) : loading ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
                   <span>Creating...</span>
@@ -1407,6 +1459,10 @@ function CreateJobContent() {
           </div>
         </form>
       </main>
+
+      {switchingScreen && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/95 dark:bg-gray-900/95"><CustomerScreenLoading /></div>}
+
+      <QuickRepairPicker isOpen={showQuickRepairs} onClose={() => setShowQuickRepairs(false)} onSelect={handleQuickRepair} />
 
       <QuoteLookupModal
         isOpen={showQuoteLookup}
