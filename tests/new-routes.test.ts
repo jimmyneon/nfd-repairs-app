@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { isEnquiryAccepted, isEnquiryConverted } from '@/lib/enquiry-inbox'
 
 describe('New consolidation routes', () => {
   describe('Missed-call bridge endpoint', () => {
@@ -237,8 +238,10 @@ describe('New consolidation routes', () => {
         path.join(process.cwd(), 'app/app/enquiries/page.tsx'),
         'utf-8'
       )
-      expect(content).toContain('Boolean(e.converted_job_id || e.converted_to_job)')
-      expect(content).toContain("e.status === 'approved' || e.status === 'converted'")
+      const enquiry = { id: 'test', enquiry_type: 'repair_quote', status: 'converted', created_at: '2026-11-30' }
+      expect(isEnquiryConverted(enquiry)).toBe(false)
+      expect(isEnquiryAccepted(enquiry)).toBe(true)
+      expect(isEnquiryConverted({ ...enquiry, converted_job_id: 'job' })).toBe(true)
       expect(content).toContain('href={`/app/jobs/${convertResult.job_id}`}')
       expect(content).not.toContain('href={`/app/jobs/${convertResult.job_ref}`}')
     })
