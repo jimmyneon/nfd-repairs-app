@@ -59,19 +59,10 @@ export async function POST(request: NextRequest) {
 
     if (updateError) {
       console.error('Failed to update enquiry:', updateError)
+      return NextResponse.json({ error: 'Failed to accept quote' }, { status: 500 })
     }
 
-    // Create notification for staff
-    try {
-      await supabase.from('notifications').insert({
-        type: 'QUOTE_ACCEPTED',
-        title: `Quote Accepted: ${enquiry.device_make || ''} ${enquiry.device_model || ''}`,
-        body: `${enquiry.customer_name} accepted their quote${enquiry.quoted_price ? ' (£' + enquiry.quoted_price + ')' : ''}. Text them to arrange the repair.`,
-        is_read: false,
-      } as any)
-    } catch (e) {
-      console.error('Notification insert failed:', e)
-    }
+    // Staff alerts are queued by the enquiry trigger and repeat until acknowledged.
 
     // Send confirmation SMS to customer
     const webhookUrl = process.env.MACRODROID_WEBHOOK_URL

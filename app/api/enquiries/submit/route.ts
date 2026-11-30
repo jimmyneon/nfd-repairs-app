@@ -547,7 +547,7 @@ export async function POST(request: NextRequest) {
       ? `${customer_name} - ${repair_type || 'Repair'}${verifiedQuotedPrice ? ' - £' + verifiedQuotedPrice : ' - Personalized quote'}${isTimingLossRisk ? ' - TIMING BLOCKED: review only; do not promise late opening' : isPriceOptionReview ? ' - REVIEW CURRENT SUITABLE OPTIONS; no price haggling' : isPayday ? ` - PAYDAY: ${payday_date} - ORDER PART & HOLD SLOT` : isProceed ? ' - CHECK STOCK & CONVERT TO JOB' : isPersonalisedQuoteNeeded ? ' - SEND QUOTE FROM APP' : ''}${priceTampered ? ' - ⚠️ PRICE TAMPERED' : ''}`
       : `${customer_name} - ${enquiry_type === 'web_services' ? project_type : enquiry_type === 'business' ? (body.help_type || 'Business') : service_type}${enquiry_type === 'business' && additional_info ? ` — ${String(additional_info).slice(0, 140)}` : ''}`
 
-    await supabase.from('notifications').insert({
+    if (enquiry_type !== 'repair_quote') await supabase.from('notifications').insert({
       type: isRemoteSupport ? 'REMOTE_SUPPORT' : isRecoveryReview ? 'NEW_ENQUIRY' : isPayday ? 'CUSTOMER_PROCEED' : isProceed ? 'CUSTOMER_PROCEED' : isPersonalisedQuoteNeeded ? 'PERSONALISED_QUOTE' : 'NEW_ENQUIRY',
       title: notifTitle,
       body: notifBody,
@@ -555,13 +555,14 @@ export async function POST(request: NextRequest) {
       is_read: false,
     } as any)
 
-    // Trigger MacroDroid staff notification for high-intent enquiries.
+    // Repair quotes use the durable staff-reminder queue. Keep direct staff
+    // notifications here only for non-repair services/AI Desk outcomes.
     // Keep this separate from MACRODROID_WEBHOOK_URL, which is the customer SMS
     // endpoint and expects JSON containing phone + message.
     const notificationWebhookUrl =
       process.env.MACRODROID_NOTIFICATION_WEBHOOK_URL ||
       'https://trigger.macrodroid.com/4e59ada0-b4c6-443d-b189-3c7aa21a8454/repair-request'
-    if (isProceed || isPayday || isPersonalisedQuoteNeeded || isRecoveryReview || isRemoteSupport || body.source === 'ai-desk') {
+    if (enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
         const enquiryUrl = `${appUrl}/app/enquiries?ref=${enquiryRef}`
@@ -581,7 +582,7 @@ export async function POST(request: NextRequest) {
     // deep link, unlike MacroDroid whose body must stay a bare URL. Fires for
     // personalised quotes, reviews, remote support, and every AI Desk call
     // outcome so staff see WHAT the caller wanted without opening the app.
-    if (isPersonalisedQuoteNeeded || isRecoveryReview || isRemoteSupport || body.source === 'ai-desk') {
+    if (enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
         await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
