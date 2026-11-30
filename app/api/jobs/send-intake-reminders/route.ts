@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     if (!isWithinUKSendingHours()) {
       return NextResponse.json({
         success: true,
-        message: 'Outside allowed sending hours (8am-8pm)',
+        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
         count: 0,
         skipped: true,
       })
@@ -73,6 +73,7 @@ export async function GET(request: NextRequest) {
     const now = new Date().toISOString()
 
     for (const job of pendingJobs) {
+      if (!isWithinUKSendingHours()) break
       if (!job.customer_phone) {
         // Can't send a reminder without a phone number — mark as reminded to avoid retrying
         await supabase.from('jobs').update({ intake_reminder_sent_at: now }).eq('id', job.id)
@@ -84,6 +85,7 @@ export async function GET(request: NextRequest) {
       const smsBody = `Hi ${firstName}! 👋\n\nYou started checking in your device but didn'\''t finish.\n\nTap here to complete it:\n${walkInUrl}\n\nNFD Repairs`
 
       try {
+        if (!isWithinUKSendingHours()) break
         const result = await sendSms(job.customer_phone, smsBody)
 
         if (result.ok) {

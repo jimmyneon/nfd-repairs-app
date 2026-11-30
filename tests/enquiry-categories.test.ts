@@ -4,6 +4,18 @@ import { EnquiryInboxRecord, enquiryActionLabel, enquiryCategory, enquiryChannel
 const record = (extra: Partial<EnquiryInboxRecord> = {}): EnquiryInboxRecord => ({ id: 'one', enquiry_type: 'business', status: 'pending', created_at: '2026-11-30T10:00:00Z', ...extra })
 
 describe('enquiry channels and work categories', () => {
+  it('uses a staff-corrected channel without rewriting quote intent', () => {
+    const corrected = record({ intake_channel: 'phone', quote_source: 'reserve_for_payday' })
+    expect(enquiryChannel(corrected).key).toBe('phone')
+    expect(enquiryCategory(corrected).key).toBe('phone_message')
+    expect(corrected.quote_source).toBe('reserve_for_payday')
+    expect(enquiryChannel(record({ intake_channel: 'unknown', additional_info: 'Caller wants a quote' })).key).toBe('unknown')
+  })
+  it('names legacy callback requests without guessing where they came from', () => {
+    const callback = record({ help_type: 'Callback request for MacBook repair' })
+    expect(enquiryCategory(callback).label).toBe('Call request')
+    expect(enquiryChannel(callback).key).toBe('unknown')
+  })
   it.each(['ai-desk-phone', 'ai-desk-quote-request', 'ai-desk'])('recognises explicit phone source %s', quote_source => {
     expect(enquiryChannel(record({ quote_source })).key).toBe('phone')
     expect(enquiryCategory(record({ quote_source })).key).toBe('phone_message')
@@ -45,7 +57,7 @@ describe('enquiry channels and work categories', () => {
   it('retains an unknown source rather than inventing a website or telephone origin', () => {
     expect(enquiryChannel(record()).key).toBe('unknown')
     expect(enquiryChannel(record({ quote_source: 'future-import' })).key).toBe('unknown')
-    expect(enquiryCategory(record()).label).toBe('General message')
+    expect(enquiryCategory(record()).label).toBe('Message')
   })
   it('shows a new text reply as the action while retaining original website origin', () => {
     const reply = record({ enquiry_type: 'repair_quote', quote_source: 'instant_quote_form', quoted_price: 80, quote_sent_at: '2026-11-30T11:00:00Z', customer_notes: JSON.stringify([{ type: 'customer_sms', timestamp: '2026-11-30T12:00:00Z' }]) })

@@ -17,7 +17,7 @@ export const maxDuration = 300
  *
  * Safety guards:
  * - Skips SMS with empty body (marks FAILED)
- * - Respects 8am-8pm sending window (configurable via skip_hours_check)
+ * - Respects Monday–Saturday, 8am–8pm UK time; never bypassed by a query parameter
  * - 3-second delay between sends to avoid MacroDroid rate limiting
  * - Caps at 50 per run to avoid timeout
  */
@@ -40,17 +40,9 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    // Check sending hours (8am-8pm UK time) unless explicitly skipped
-    const skipHoursCheck = request.nextUrl.searchParams.get('skip_hours_check') === 'true'
-    if (!skipHoursCheck) {
-      if (!isWithinUKSendingHours()) {
-        return NextResponse.json({
-          success: true,
-          message: 'Outside allowed sending hours (8am-8pm)',
-          sent: 0,
-          skipped: true,
-        })
-      }
+    // Automatic queue retries must obey the same window as reminders.
+    if (!isWithinUKSendingHours()) {
+      return NextResponse.json({ success: true, message: 'Automatic texts wait until Monday–Saturday, 08:00–20:00 UK time.', sent: 0, skipped: true })
     }
 
     // Fetch all PENDING SMS plus FAILED SMS older than 1 hour (for retry).
@@ -104,6 +96,7 @@ export async function GET(request: NextRequest) {
     let failedCount = 0
 
     for (let i = 0; i < pendingSms.length; i++) {
+      if (!isWithinUKSendingHours()) break
       const smsLog = pendingSms[i]
 
       // Dead-letter: if retry_count >= 10, mark as permanently failed
@@ -156,6 +149,7 @@ export async function GET(request: NextRequest) {
       try {
         console.log(`Sending SMS ${i + 1}/${pendingSms.length} - log ${smsLog.id} to ${smsLog.jobs.customer_phone}`)
 
+        if (!isWithinUKSendingHours()) break
         const smsResult = await sendSms(smsLog.jobs.customer_phone, smsLog.body_rendered)
 
         if (smsResult.ok) {

@@ -29,6 +29,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (!isWithinUKSendingHours()) return NextResponse.json({ success: true, skipped: true, message: 'Review requests wait until Monday–Saturday, 08:00–20:00 UK time.' })
+
     // Get job details
     const { data: job, error: jobError } = await supabase
       .from('jobs')
@@ -165,6 +167,7 @@ export async function POST(request: NextRequest) {
 
       // SMS configuration/template failures must not block an email-only retry.
       const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
+      if (!isWithinUKSendingHours()) return NextResponse.json({ success: true, skipped: true, message: 'Queued until the next allowed SMS window.' })
       const smsResult = webhookUrl && smsBody?.trim()
         ? await sendViaMacroDroid(webhookUrl, job.customer_phone, smsBody)
         : { ok: false }
@@ -290,10 +293,10 @@ export async function GET(request: NextRequest) {
 
     // Check if we're within allowed sending hours (8am-8pm UK time)
     if (!isWithinUKSendingHours()) {
-      console.log('Outside allowed sending hours (8am-8pm UK), skipping SMS send')
+      console.log('Automatic texts only send Monday–Saturday, 08:00–20:00 UK time, skipping SMS send')
       return NextResponse.json({
         success: true,
-        message: 'Outside allowed sending hours (8am-8pm UK)',
+        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
         count: 0,
         skipped: true
       })
@@ -378,6 +381,7 @@ export async function GET(request: NextRequest) {
 
     // Send review SMS via POST handler (which also sends email)
     for (let i = 0; i < uniqueJobs.length; i++) {
+      if (!isWithinUKSendingHours()) break
       const job = uniqueJobs[i]
 
       try {
@@ -429,6 +433,7 @@ export async function GET(request: NextRequest) {
       console.log(`Processing ${aftercareJobs.length} aftercare SMS`)
 
       for (let i = 0; i < aftercareJobs.length; i++) {
+        if (!isWithinUKSendingHours()) break
         const job = aftercareJobs[i]
 
         try {
@@ -491,6 +496,7 @@ export async function GET(request: NextRequest) {
 
           console.log(`Sending aftercare SMS ${i + 1}/${aftercareJobs.length} for job ${job.job_ref} to ${job.customer_name}`)
 
+          if (!isWithinUKSendingHours()) break
           const smsResult = await sendSms(normalisedPhone, aftercareBody)
 
           const deliveryStatus = smsResult.ok ? 'SENT' : 'FAILED'
@@ -568,6 +574,7 @@ export async function GET(request: NextRequest) {
       console.log(`Processing ${jobsNeedingReminder.length} review reminder SMS (${skippedJobIds.length} skipped - already clicked)`)
 
       for (let i = 0; i < jobsNeedingReminder.length; i++) {
+        if (!isWithinUKSendingHours()) break
         const job = jobsNeedingReminder[i]
 
         try {
@@ -628,6 +635,7 @@ export async function GET(request: NextRequest) {
 
           console.log(`Sending review reminder SMS ${i + 1}/${jobsNeedingReminder.length} for job ${job.job_ref} to ${job.customer_name}`)
 
+          if (!isWithinUKSendingHours()) break
           const smsResult = await sendSms(normalisedPhone, reminderBody)
 
           const deliveryStatus = smsResult.ok ? 'SENT' : 'FAILED'

@@ -6,7 +6,7 @@ import { corsHeaders } from '@/lib/api-auth'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { generateQuoteActionToken, quoteActionTokenExpiry } from '@/lib/job-utils'
 import { shortQuoteApprovalLink } from '@/lib/utils'
-import { enquiryCategory, enquirySubmissionSource } from '@/lib/enquiry-inbox'
+import { enquiryCategory, enquirySubmissionSource, enquiryChannel } from '@/lib/enquiry-inbox'
 import { verifyOffer, offerVariant, REPAIR_OFFER } from '@/lib/repair-offer'
 
 // Server-side price verification: fetch catalogue and look up the real price by quote_key
@@ -400,6 +400,7 @@ export async function POST(request: NextRequest) {
           proceed_with_repair: proceed_with_repair || false,
           marketing_consent: marketing_consent || false,
           quote_source: persistedQuoteSource,
+          intake_channel: enquiryChannel({ id: '', enquiry_type, status: 'pending', created_at: '', quote_source: persistedQuoteSource, additional_info }).key,
           additional_repairs: additional_repairs || null,
           part_option: verifiedPartOption || null,
           display_price: verifiedDisplayPrice || null,
@@ -467,6 +468,7 @@ export async function POST(request: NextRequest) {
             proceed_with_repair: proceed_with_repair || false,
             marketing_consent: marketing_consent || false,
             quote_source: persistedQuoteSource,
+            intake_channel: enquiryChannel({ id: '', enquiry_type, status: 'pending', created_at: '', quote_source: persistedQuoteSource, additional_info }).key,
             payday_date: payday_date || null,
             accessories: accessories || null,
             additional_info: persistedAdditionalInfo,

@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
       success: true,
       skipped: true,
       count: 0,
-      message: 'Outside allowed sending hours (8am-8pm UK time)',
+      message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
     })
   }
 
@@ -67,6 +67,7 @@ export async function GET(request: NextRequest) {
     let noContact = 0
 
     for (const job of eligible) {
+      if (!isWithinUKSendingHours()) break
       const firstName = getFirstName(job.customer_name)
       const device = safeDeviceLabel(job.device_make, job.device_model)
       const trackingUrl = shortTrackingLink(job.short_token || job.tracking_token)
@@ -90,6 +91,7 @@ export async function GET(request: NextRequest) {
 
       if (job.customer_phone) {
         try {
+          if (!isWithinUKSendingHours()) break
           const result = await sendSms(job.customer_phone, smsBody)
           smsOk = result.ok
           if (smsOk) smsSent++

@@ -5,20 +5,14 @@ import { historicalPriceOptions, RepairPriceQuery, websitePriceOptions } from '@
 
 export const dynamic = 'force-dynamic'
 const CATALOGUE_URL = 'https://newforestdevicerepairs.co.uk/data/quote-catalogue.json'
-let catalogueCache: { quotes: any[]; fetchedAt: number } | null = null
-let cataloguePending: Promise<any[]> | null = null
-
 async function catalogue(): Promise<any[]> {
-  if (catalogueCache && Date.now() - catalogueCache.fetchedAt < 600000) return catalogueCache.quotes
-  if (!cataloguePending) cataloguePending = (async () => {
-    const response = await fetchWithTimeout(CATALOGUE_URL, { headers: { Accept: 'application/json' }, next: { revalidate: 600 } }, 8000)
-    if (!response.ok) throw new Error('Catalogue unavailable')
-    const data = await response.json()
-    if (!Array.isArray(data.quotes)) throw new Error('Invalid catalogue')
-    catalogueCache = { quotes: data.quotes, fetchedAt: Date.now() }
-    return data.quotes
-  })().finally(() => { cataloguePending = null })
-  return cataloguePending
+  // The website owns these prices. Fetch on every lookup and bypass both
+  // Next's data cache and shared HTTP caches; never reuse a ten-minute copy.
+  const response = await fetchWithTimeout(CATALOGUE_URL, { cache: 'no-store', headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' } }, 8000)
+  if (!response.ok) throw new Error('Catalogue unavailable')
+  const data = await response.json()
+  if (!Array.isArray(data.quotes)) throw new Error('Invalid catalogue')
+  return data.quotes
 }
 
 export async function GET(request: NextRequest) {

@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     if (!isWithinUKSendingHours()) {
       return NextResponse.json({
         success: true,
-        message: 'Outside allowed sending hours (8am-8pm)',
+        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
         count: 0,
         skipped: true,
       })
@@ -75,6 +75,7 @@ export async function GET(request: NextRequest) {
     let disposalFlaggedCount = 0
 
     for (const job of jobs) {
+      if (!isWithinUKSendingHours()) break
       // Calculate days in current status (use status_changed_at, fall back to created_at)
       const statusDate = job.status_changed_at || job.created_at
       if (!statusDate) continue
@@ -301,6 +302,7 @@ export async function GET(request: NextRequest) {
       const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
       if (isSmsConfigured()) {
         try {
+          if (!isWithinUKSendingHours()) break
           const smsResult = await sendSms(job.customer_phone, smsBody)
 
           const deliveryStatus = smsResult.ok

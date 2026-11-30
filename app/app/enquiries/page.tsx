@@ -58,6 +58,7 @@ interface Enquiry {
   terms_accepted?: boolean
   proceed_with_repair?: boolean
   marketing_consent?: boolean
+  intake_channel?: string | null
   quote_source?: string
   hesitation_reason?: string | null
   customer_budget?: number | null
@@ -179,6 +180,7 @@ function EnquiriesContent() {
   const [editPhone, setEditPhone] = useState('')
   const [editEmail, setEditEmail] = useState('')
   const [editStatus, setEditStatus] = useState('')
+  const [editChannel, setEditChannel] = useState('unknown')
   const [editNotes, setEditNotes] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
   const openedEnquiryRef = useRef<string | null>(null)
@@ -385,7 +387,7 @@ function EnquiriesContent() {
   const categoryFilters = [
     ['phone_message', 'Phone messages'], ['phone_quote', 'Phone quotes'],
     ['personalised_quote', 'Personalised quotes'], ['quote', 'Repair quotes'],
-    ['business', 'General messages'], ['web_services', 'Website projects'],
+    ['call_request', 'Call requests'], ['business', 'Messages'], ['web_services', 'Website projects'],
     ['home_services', 'Home services'], ['remote_support', 'Remote support'],
   ].map(([key, label]) => ({ key, label, count: viewEnquiries.filter(e => enquiryCategory(e).key === key).length })).filter(option => option.count || statusFilter === `category:${option.key}`)
   const channelFilters = [
@@ -742,6 +744,7 @@ function EnquiriesContent() {
     setEditPhone(enquiry.customer_phone || '')
     setEditEmail(enquiry.customer_email || '')
     setEditStatus(enquiry.status)
+    setEditChannel(enquiryChannel(enquiry).key)
     setEditNotes(enquiry.staff_notes || '')
     setEditingEnquiry(enquiry)
   }
@@ -754,21 +757,20 @@ function EnquiriesContent() {
       customer_phone: editPhone.trim() || null,
       customer_email: editEmail.trim() || null,
       status: editStatus || editingEnquiry.status,
+      intake_channel: editChannel,
       staff_notes: editNotes.trim() || null,
       updated_at: new Date().toISOString(),
     }
-    const { error } = await supabase
-      .from('enquiries')
-      .update(updatedFields)
-      .eq('id', editingEnquiry.id)
+    let query = supabase.from('enquiries').update(updatedFields).eq('id', editingEnquiry.id)
+    query = editingEnquiry.updated_at ? query.eq('updated_at', editingEnquiry.updated_at) : query.is('updated_at', null)
+    const { data, error } = await query.select('*').maybeSingle()
     setSavingEdit(false)
-    if (error) {
-      alert('Could not save changes. Please try again.')
+    if (error || !data) {
+      alert('Could not save changes, or this enquiry has new activity. Reload it and try again.')
+      loadEnquiries()
       return
     }
-    setSelectedEnquiry(current => current?.id === editingEnquiry.id
-      ? { ...current, ...updatedFields } as Enquiry
-      : current)
+    setSelectedEnquiry(current => current?.id === editingEnquiry.id ? data as Enquiry : current)
     setEditingEnquiry(null)
     loadEnquiries()
   }
@@ -1047,6 +1049,13 @@ function EnquiriesContent() {
                 onChange={(e) => setEditEmail(e.target.value)}
                 className="w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-600 dark:text-gray-400 mb-1" htmlFor="enquiry-channel">Came in through</label>
+              <select id="enquiry-channel" aria-label="Enquiry channel" value={editChannel} onChange={e => setEditChannel(e.target.value)}
+                className="w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                <option value="unknown">Source not recorded</option><option value="phone">Phone call</option><option value="website">Website</option><option value="sms">Text message</option><option value="email">Email</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-bold text-gray-600 dark:text-gray-400 mb-1">Status</label>

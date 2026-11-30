@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
       success: true,
       skipped: true,
       contacted: 0,
-      message: 'Outside allowed sending hours (8am-8pm UK time)',
+      message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
     })
   }
 
@@ -71,6 +71,7 @@ export async function GET(request: NextRequest) {
     const results: Array<Record<string, unknown>> = []
 
     for (let i = 0; i < eligible.length; i++) {
+      if (!isWithinUKSendingHours()) break
       const enquiry = eligible[i]
       const firstName = getFirstName(enquiry.customer_name)
       const device = safeDeviceLabel(enquiry.device_make, enquiry.device_model)
@@ -107,6 +108,7 @@ NFD Repairs`
       let errorMessage: string | null = null
 
       try {
+        if (!isWithinUKSendingHours()) break
         const result = await sendSms(enquiry.customer_phone, smsBody)
         ok = result.ok
         queued = Boolean(result.queued)
