@@ -64,43 +64,7 @@ export async function POST(request: NextRequest, { params }: { params: { ref: st
         return NextResponse.json({ error: 'Failed to approve quote' }, { status: 500 })
       }
 
-      // Notify staff
-      const totalPrice = (enquiry.quoted_price || 0) + allAddOns.reduce((s: number, r: any) => s + r.price, 0)
-      const notifBody = `${enquiry.enquiry_ref}: ${enquiry.device_make} ${enquiry.device_model} - Customer approved the quote (£${totalPrice})${newAddOns.length > 0 ? ` (+${newAddOns.length} add-on${newAddOns.length > 1 ? 's' : ''})` : ''}`
-      await supabase.from('notifications').insert({
-        type: 'QUOTE_APPROVED',
-        title: 'Quote Approved',
-        body: notifBody,
-        is_read: false,
-      })
-
-      // MacroDroid webhook
-      try {
-        await fetch('https://trigger.macrodroid.com/4e59ada0-b4c6-443d-b189-3c7aa21a8454/repair-request', {
-          method: 'POST',
-          body: `https://nfd-repairs-app.vercel.app/app/enquiries?ref=${enquiry.enquiry_ref}`,
-        })
-      } catch (e) {
-        console.error('[MacroDroid] Failed to send webhook:', e)
-      }
-
-      // Push notification
-      try {
-        await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            app_id: 'nfd-repairs',
-            title: 'Quote Approved',
-            body: notifBody,
-            category: 'status_update',
-            priority: 'high',
-            deep_link: 'https://nfd-repairs-app.vercel.app/admin',
-          }),
-        })
-      } catch (e) {
-        console.error('[Notify] Failed to send push:', e)
-      }
+      // The database queues one immediate/repeating staff alert for every approval path.
 
       return NextResponse.json({ success: true })
     }

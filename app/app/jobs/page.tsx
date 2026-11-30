@@ -10,6 +10,7 @@ import NotificationSetup from '@/components/NotificationSetup'
 import QRScanner from '@/components/QRScanner'
 import EnhancedJobTile from '@/components/EnhancedJobTile'
 import RepairListUpdates from '@/components/RepairListUpdates'
+import QuoteActionBar from '@/components/QuoteActionBar'
 import { buildRepairListAlerts } from '@/lib/repair-list-alerts'
 import NavDropdown from '@/components/NavDropdown'
 import { getEnquiryQueue } from '@/lib/enquiry-inbox'
@@ -46,6 +47,7 @@ export default function JobsListPageV2() {
   } | null>(null)
   const [dashboardEnquiries, setDashboardEnquiries] = useState<any[]>([])
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const enquiryLoadSequence = useRef(0)
   const router = useRouter()
   const supabase = createClient() as any
 
@@ -108,6 +110,7 @@ export default function JobsListPageV2() {
       .subscribe()
 
     return () => {
+      enquiryLoadSequence.current++
       jobsSubscription.unsubscribe()
       notificationsSubscription.unsubscribe()
       warrantySubscription.unsubscribe()
@@ -208,6 +211,7 @@ export default function JobsListPageV2() {
   }
 
   const loadEnquiryCount = async () => {
+    const sequence = ++enquiryLoadSequence.current
     // Match the enquiry inbox exactly, including accepted repairs and replies.
     // Paginate so older outstanding enquiries are not silently excluded.
     const rows: any[] = []
@@ -220,6 +224,7 @@ export default function JobsListPageV2() {
       rows.push(...data)
       if (data.length < pageSize) break
     }
+    if (sequence !== enquiryLoadSequence.current) return
     const outstanding = rows.filter(e => getEnquiryQueue(e) === 'inbox')
     setEnquiryCount(outstanding.length)
     setDashboardEnquiries(outstanding)
@@ -318,6 +323,9 @@ export default function JobsListPageV2() {
       )}
       
       <header className="bg-white dark:bg-gray-800 shadow-sm sticky top-0 z-10">
+        <QuoteActionBar enquiries={dashboardEnquiries}
+          onAcknowledged={id => { setDashboardEnquiries(current => current.filter(enquiry => enquiry.id !== id)); setEnquiryCount(count => Math.max(0, count - 1)); loadEnquiryCount() }}
+          onReload={loadEnquiryCount} />
         <div className="px-4 py-3">
           <div className="flex items-center justify-between mb-3">
             <h1 className="text-xl font-bold text-gray-900 dark:text-white">Repair Jobs</h1>

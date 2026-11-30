@@ -841,13 +841,7 @@ async function handleRemindLaterAcceptance({
     } as any)
     .eq('id', enquiry.id)
 
-  // Notify staff: customer wants to proceed, check stock/parts
-  await supabase.from('notifications').insert({
-    type: 'ENQUIRY_ACCEPTED',
-    title: 'Customer wants to proceed — check stock',
-    body: `${enquiry.customer_name} replied YES to their saved quote for ${enquiry.device_make || ''} ${enquiry.device_model || ''}${enquiry.quoted_price ? ` (£${enquiry.quoted_price})` : ''}. Check parts availability before booking in.`,
-    is_read: false,
-  } as any)
+  // The shared enquiry trigger queues the staff alert and its acknowledgement-based repeats.
 
   // Send customer acknowledgement
   if (isSmsConfigured()) {

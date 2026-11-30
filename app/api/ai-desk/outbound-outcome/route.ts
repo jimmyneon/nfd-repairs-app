@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
 
         const deviceLabel = `${enquiry.device_make || ''} ${enquiry.device_model || ''}`.trim() || 'device'
         const isUnreachable = outcome === 'unreachable'
-        await supabase.from('notifications').insert({
+        if (outcome !== 'approved' || enquiry.enquiry_type !== 'repair_quote') await supabase.from('notifications').insert({
           type: outcome === 'approved' ? 'QUOTE_ACCEPTED' : 'ENQUIRY_UPDATE',
           title: isUnreachable
             ? `AI Call couldn't get through: ${deviceLabel}`
