@@ -3,15 +3,16 @@
 import { useEffect, useState, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { Job } from '@/lib/types-v3'
-import { Search, QrCode, Plus, ChevronDown, Flame, Zap, Clock, CheckCircle, Package, Wrench, AlertTriangle, Archive, MapPin, BellRing, PoundSterling } from 'lucide-react'
+import { Search, QrCode, Plus, ChevronDown, Flame, Zap, Clock, CheckCircle, Package, Wrench, AlertTriangle, Archive, MapPin } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import NotificationSetup from '@/components/NotificationSetup'
 import QRScanner from '@/components/QRScanner'
 import EnhancedJobTile from '@/components/EnhancedJobTile'
-import CustomerWaitingBanner from '@/components/CustomerWaitingBanner'
+import RepairListUpdates from '@/components/RepairListUpdates'
+import { buildRepairListAlerts } from '@/lib/repair-list-alerts'
 import NavDropdown from '@/components/NavDropdown'
-import { getEnquiryQueue, isEnquiryAccepted, isEnquiryQuoteNeeded } from '@/lib/enquiry-inbox'
+import { getEnquiryQueue } from '@/lib/enquiry-inbox'
 import { groupJobsByAction, JobWithMetrics, ActionGroup, getHoursInStatus } from '@/lib/job-utils'
 
 export const dynamic = 'force-dynamic'
@@ -43,8 +44,7 @@ export default function JobsListPageV2() {
     previous_missing: number
     today_missing: boolean
   } | null>(null)
-  const [approvedEnquiries, setApprovedEnquiries] = useState<{enquiry_ref: string; customer_name: string; device_make: string | null; device_model: string | null; quoted_price: number | null; created_at: string; updated_at: string | null}[]>([])
-  const [pendingQuoteEnquiries, setPendingQuoteEnquiries] = useState<{enquiry_ref: string; customer_name: string; device_make: string | null; device_model: string | null; repair_type: string | null}[]>([])
+  const [dashboardEnquiries, setDashboardEnquiries] = useState<any[]>([])
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const router = useRouter()
   const supabase = createClient() as any
@@ -88,7 +88,7 @@ export default function JobsListPageV2() {
 
     const notificationsSubscription = supabase
       .channel('notifications-changes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
         loadUnreadNotifications()
       })
       .subscribe()
@@ -222,8 +222,7 @@ export default function JobsListPageV2() {
     }
     const outstanding = rows.filter(e => getEnquiryQueue(e) === 'inbox')
     setEnquiryCount(outstanding.length)
-    setApprovedEnquiries(outstanding.filter(isEnquiryAccepted))
-    setPendingQuoteEnquiries(outstanding.filter(isEnquiryQuoteNeeded))
+    setDashboardEnquiries(outstanding)
   }
 
   const loadUnreadMessageCount = async () => {
@@ -306,16 +305,7 @@ export default function JobsListPageV2() {
     }
   }
 
-  const awaitingDeviceJobs = jobs.filter(job =>
-    ['AWAITING_DEVICE', 'QUOTE_APPROVED', 'PARTS_ARRIVED'].includes(job.status) && !job.device_in_shop
-  )
-  const postalAwaitingJobs = jobs.filter(job =>
-    job.source === 'hdmi_repair_uk' && job.status === 'AWAITING_DEVICE' && !job.device_in_shop
-  )
-  const followedUpWaitingJobs = awaitingDeviceJobs.filter(job => Boolean(job.awaiting_device_followup_at))
-  const staleApprovedCount = approvedEnquiries.filter(enquiry =>
-    getHoursInStatus(enquiry.updated_at || enquiry.created_at, enquiry.created_at) > 24
-  ).length
+  const alerts = buildRepairListAlerts({ jobs, enquiries: dashboardEnquiries, reminder: profitabilityReminder })
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
@@ -327,180 +317,6 @@ export default function JobsListPageV2() {
         />
       )}
       
-      {/* Customer Waiting Banner - Shows when customer has arrived */}
-      <CustomerWaitingBanner jobs={jobs} />
-      
-      {profitabilityReminder?.show && (
-        <div className="bg-amber-500 px-4 py-3 text-amber-950 shadow-lg">
-          <div className="flex items-center gap-3">
-            <PoundSterling className="h-6 w-6 flex-shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-black">
-                {profitabilityReminder.previous_missing > 0
-                  ? `${profitabilityReminder.previous_missing} PROFITABILITY ${profitabilityReminder.previous_missing === 1 ? 'DAY' : 'DAYS'} MISSING`
-                  : 'TODAY’S PROFITABILITY NEEDS ENTERING'}
-              </p>
-              <p className="text-xs font-medium opacity-90">Revenue, parts, petty cash and jobs — about 30 seconds.</p>
-            </div>
-            <Link
-              href="/app/profitability"
-              className="flex-shrink-0 rounded-xl bg-amber-950 px-4 py-2 text-xs font-black text-white transition-colors hover:bg-black active:scale-95"
-            >
-              Enter now
-            </Link>
-          </div>
-        </div>
-      )}
-      
-      {/* Pending Quote Banner - Shows when customers are waiting for a personalised quote response */}
-      {pendingQuoteEnquiries.length > 0 && (
-        <div className="bg-purple-600 text-white px-4 py-3 shadow-lg">
-          <div className="flex items-center gap-3">
-            <BellRing className="h-6 w-6 animate-pulse flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-sm">
-                {pendingQuoteEnquiries.length === 1
-                  ? 'QUOTE NEEDED - Customer waiting for a response!'
-                  : `${pendingQuoteEnquiries.length} QUOTES NEEDED - Customers waiting for a response!`}
-              </p>
-              <div className="flex gap-2 mt-1 overflow-x-auto pb-1">
-                {pendingQuoteEnquiries.slice(0, 4).map((enq) => (
-                  <Link
-                    key={enq.enquiry_ref}
-                    href={`/app/enquiries?ref=${enq.enquiry_ref}`}
-                    className="flex-shrink-0 bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
-                  >
-                    <span className="text-xs font-bold">{enq.customer_name}</span>
-                    <span className="text-xs ml-2 opacity-90">
-                      {enq.device_make} {enq.device_model}
-                    </span>
-                  </Link>
-                ))}
-                {pendingQuoteEnquiries.length > 4 && (
-                  <Link
-                    href="/app/enquiries"
-                    className="flex-shrink-0 bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
-                  >
-                    <span className="text-xs font-bold">+{pendingQuoteEnquiries.length - 4} more...</span>
-                  </Link>
-                )}
-              </div>
-            </div>
-            <Link
-              href="/app/enquiries"
-              className="flex-shrink-0 bg-white text-purple-700 font-black text-xs px-4 py-2 rounded-xl hover:bg-purple-50 transition-colors active:scale-95"
-            >
-              View All
-            </Link>
-          </div>
-        </div>
-      )}
-      
-      {/* Approved Quote Banner - Shows when customers have approved quotes */}
-      {approvedEnquiries.length > 0 && (
-        <div className="bg-green-600 text-white px-4 py-3 shadow-lg">
-          <div className="flex items-center gap-3">
-            <BellRing className="h-6 w-6 animate-pulse flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-sm">
-                {staleApprovedCount > 0
-                  ? `${staleApprovedCount} APPROVED ${staleApprovedCount === 1 ? 'QUOTE' : 'QUOTES'} WAITING FOR STOCK CHECK`
-                  : approvedEnquiries.length === 1
-                    ? 'QUOTE APPROVED - Action Needed!'
-                    : `${approvedEnquiries.length} QUOTES APPROVED - Action Needed!`}
-              </p>
-              <div className="flex gap-2 mt-1 overflow-x-auto pb-1">
-                {approvedEnquiries.slice(0, 4).map((enq) => (
-                  <Link
-                    key={enq.enquiry_ref}
-                    href={`/app/enquiries?ref=${enq.enquiry_ref}`}
-                    className="flex-shrink-0 bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
-                  >
-                    <span className="text-xs font-bold">{enq.customer_name}</span>
-                    <span className="text-xs ml-2 opacity-90">
-                      {enq.device_make} {enq.device_model}
-                      {enq.quoted_price && ` - £${enq.quoted_price}`}
-                    </span>
-                  </Link>
-                ))}
-                {approvedEnquiries.length > 4 && (
-                  <Link
-                    href="/app/enquiries"
-                    className="flex-shrink-0 bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
-                  >
-                    <span className="text-xs font-bold">+{approvedEnquiries.length - 4} more...</span>
-                  </Link>
-                )}
-              </div>
-            </div>
-            <Link
-              href="/app/enquiries"
-              className="flex-shrink-0 bg-white text-green-700 font-black text-xs px-4 py-2 rounded-xl hover:bg-green-50 transition-colors active:scale-95"
-            >
-              View All
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {awaitingDeviceJobs.length > 0 && (
-        <div className="bg-amber-500 text-amber-950 px-4 py-3 shadow-sm">
-          <div className="flex items-center gap-3">
-            <Clock className="h-6 w-6 flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-sm">
-                {awaitingDeviceJobs.length} {awaitingDeviceJobs.length === 1 ? 'REPAIR' : 'REPAIRS'} WAITING FOR THE DEVICE
-              </p>
-              <p className="text-xs font-semibold mt-0.5">
-                {followedUpWaitingJobs.length > 0
-                  ? `${followedUpWaitingJobs.length} overdue ${followedUpWaitingJobs.length === 1 ? 'customer has' : 'customers have'} had the one-off follow-up.`
-                  : 'These are accepted/stock-checked repairs where the customer has not dropped the device in yet.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveFilter(followedUpWaitingJobs.length > 0 ? 'followed_up' : 'awaiting_device')}
-              className="flex-shrink-0 bg-white text-amber-800 font-black text-xs px-4 py-2 rounded-xl hover:bg-amber-50 transition-colors active:scale-95"
-            >
-              View
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Postal HDMI banner - a PS5 HDMI customer has booked and paid; console in the post */}
-      {postalAwaitingJobs.length > 0 && (
-        <div className="bg-blue-700 text-white px-4 py-3 shadow-lg">
-          <div className="flex items-center gap-3">
-            <Package className="h-6 w-6 animate-pulse flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-sm">
-                {postalAwaitingJobs.length === 1
-                  ? 'PS5 POSTAL REPAIR - CONSOLE BEING POSTED IN'
-                  : `${postalAwaitingJobs.length} PS5 POSTAL REPAIRS - CONSOLES BEING POSTED IN`}
-              </p>
-              <div className="flex gap-2 mt-1 overflow-x-auto pb-1">
-                {postalAwaitingJobs.slice(0, 4).map((job) => (
-                  <Link
-                    key={job.id}
-                    href={`/app/jobs/${job.id}`}
-                    className="flex-shrink-0 bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
-                  >
-                    <span className="text-xs font-bold">{job.customer_name}</span>
-                    <span className="text-xs ml-2 opacity-90">{job.job_ref}</span>
-                  </Link>
-                ))}
-                {postalAwaitingJobs.length > 4 && (
-                  <span className="flex-shrink-0 bg-white/20 rounded-lg px-3 py-1.5 text-xs font-bold">
-                    +{postalAwaitingJobs.length - 4} more...
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       <header className="bg-white dark:bg-gray-800 shadow-sm sticky top-0 z-10">
         <div className="px-4 py-3">
           <div className="flex items-center justify-between mb-3">
@@ -548,6 +364,7 @@ export default function JobsListPageV2() {
       </header>
 
       <main className="p-4 space-y-6">
+        <RepairListUpdates alerts={alerts} />
         {loading ? (
           <div className="text-center py-12">
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
