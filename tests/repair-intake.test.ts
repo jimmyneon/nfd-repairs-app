@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
-import { applyQuickRepair, QUICK_REPAIRS } from '@/lib/quick-repairs'
+import { applyQuickRepair, QUICK_REPAIRS, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
 
 const mocks = vi.hoisted(() => ({ push: vi.fn(), prefetch: vi.fn(), query: '', existingJob: null as any }))
 const router = { push: mocks.push, prefetch: mocks.prefetch }
@@ -41,7 +41,11 @@ const field = (name: string) => root!.root.findAll(node => ['input', 'select', '
 const change = async (name: string, value: string) => { await act(async () => field(name).props.onChange({ target: { name, value, type: field(name).props.type || 'text' } })) }
 const click = async (label: string) => { await act(async () => button(label).props.onClick()) }
 const mount = async () => { await act(async () => { root = TestRenderer.create(React.createElement(Page)) }) }
-const choose = async (label: string) => { await click('Quick repairs'); await click(label) }
+const choose = async (label: string) => {
+  await click('Quick repairs')
+  if (!root!.root.findAllByType('button').some(node => node.props['aria-label'] === label)) await click('More repairs')
+  await click(label)
+}
 const submit = async () => { await act(async () => root!.root.findByType('form').props.onSubmit({ preventDefault() {} })) }
 
 beforeEach(() => {
@@ -69,7 +73,7 @@ describe('quick repair intake', () => {
     expect(root!.root.findAllByType('aside')).toHaveLength(0)
     expect(text(root!.toJSON())).not.toContain('PS5 HDMI port replacement')
     await click('Quick repairs')
-    expect(root!.root.findByType('aside').findAllByType('button')).toHaveLength(11) // ten repairs + close
+    expect(root!.root.findByType('aside').findAllByType('button').filter(node => node.props['aria-label'])).toHaveLength(10)
     await click('Close picker')
     expect(field('device_type').props.value).toBe('')
   })
@@ -87,7 +91,7 @@ describe('quick repair intake', () => {
   it('requires the actual iPhone model instead of inventing one', async () => {
     await mount(); await choose('iPhone battery')
     expect(field('device_make').props.value).toBe('Apple')
-    expect(field('device_model').props.value).toBe('')
+    expect(field('device_model').props.value).toBe('iPhone ')
     expect(field('issue').props.value).toBe('Battery Replacement')
     await submit()
     expect(mocks.push).not.toHaveBeenCalled()
@@ -118,6 +122,66 @@ describe('quick repair intake', () => {
     expect(field('issue').props.value).toBe('Screen Replacement')
     expect(field('device_model').props.required).toBe(true)
     expect(local.get('superQuickMode')).toBe('false')
+  })
+
+  it('offers twenty repairs without showing all twenty when opened', async () => {
+    await mount(); await click('Quick repairs')
+    const tiles = () => root!.root.findByType('aside').findAllByType('button').filter(node => node.props['aria-label'])
+    expect(tiles()).toHaveLength(10)
+    await click('More repairs')
+    expect(tiles()).toHaveLength(20)
+    await click('Show top 10')
+    expect(tiles()).toHaveLength(10)
+    await click('More repairs'); await click('Close picker'); await click('Quick repairs')
+    expect(tiles()).toHaveLength(10)
+  })
+
+  it.each([
+    ['iPhone battery', 'iPhone ', '12', 'iPhone 12'],
+    ['iPhone screen', 'iPhone ', '13 Pro', 'iPhone 13 Pro'],
+    ['iPad battery', 'iPad ', '9', 'iPad 9'],
+    ['iPad screen', 'iPad ', 'Air 4', 'iPad Air 4'],
+  ])('keeps the %s prefix so staff only type the model suffix', async (label, prefix, suffix, expected) => {
+    await mount(); await choose(label)
+    expect(field('device_model').props.value).toBe(prefix)
+    await change('device_model', field('device_model').props.value + suffix)
+    await submit()
+    const params = new URL(mocks.push.mock.calls[0][0], 'https://example.test').searchParams
+    expect(params.get('device_model')).toBe(expected)
+  })
+
+  it('puts the model cursor after the prefix rather than selecting or replacing it', async () => {
+    const input = { value: 'iPhone ', scrollIntoView: vi.fn(), focus: vi.fn(), setSelectionRange: vi.fn() }
+    ;(document.querySelector as any).mockReturnValue(input)
+    await mount(); await choose('iPhone battery')
+    await act(async () => vi.advanceTimersByTime(100))
+    expect(input.focus).toHaveBeenCalled()
+    expect(input.setSelectionRange).toHaveBeenCalledWith(7, 7)
+  })
+
+  it('expands a numeric replacement to a full model even when staff overwrite the entire field', async () => {
+    await mount(); await choose('iPhone screen'); await change('device_model', '12')
+    expect(field('device_model').props.value).toBe('iPhone 12')
+    await change('device_model', 'iPhone 12 Pro')
+    expect(field('device_model').props.value).toBe('iPhone 12 Pro')
+  })
+
+  it('keeps the prefix and space in the original quick-device buttons too', async () => {
+    local.set('quickWalkInMode', 'true')
+    await mount(); await click('iPhone')
+    expect(field('device_model').props.value).toBe('iPhone ')
+    await change('device_model', field('device_model').props.value + '12')
+    expect(field('device_model').props.value).toBe('iPhone 12')
+  })
+
+  it('asks for the device type on cross-device repairs and keeps the issue visible after choosing', async () => {
+    await mount(); await choose('Phone / tablet virus removal')
+    expect(field('device_type').props.value).toBe('')
+    await change('device_type', 'phone')
+    expect(field('issue').type).toBe('input')
+    expect(field('issue').props.value).toBe('Virus Removal')
+    await submit()
+    expect(mocks.push).not.toHaveBeenCalled()
   })
 
   it('preserves customer information and operational choices but clears an unrelated quote price/link', async () => {
@@ -202,6 +266,17 @@ describe('customer-screen handover', () => {
 })
 
 describe('quick repair field replacement', () => {
+  it.each(['', ' ', 'iPhone', 'iPhone ', ' IPAD '])('requires a model beyond a bare prefix: %s', value => {
+    expect(isIncompleteIntakeModel(value)).toBe(true)
+  })
+  it.each(['iPhone 12', 'iPad Air 4', 'PS5'])('accepts a complete model: %s', value => {
+    expect(isIncompleteIntakeModel(value)).toBe(false)
+  })
+  it('keeps numeric non-Apple model names unchanged and does not duplicate a prefix', () => {
+    expect(normaliseIntakeModel('phone', 'Samsung', '12')).toBe('12')
+    expect(normaliseIntakeModel('phone', 'Apple', 'iPhone 12')).toBe('iPhone 12')
+    expect(normaliseIntakeModel('tablet', 'Apple', '10')).toBe('iPad 10')
+  })
   it('does not mutate the prior form or transfer an old price/quote link', () => {
     const current = { device_type: 'phone', device_make: 'Apple', device_model: 'iPhone 12', issue: 'Battery', price_total: '50', linked_quote_id: 'old', notes: 'Keep this note' }
     const updated = applyQuickRepair(current, QUICK_REPAIRS.find(repair => repair.id === 'ps5-hdmi')!)

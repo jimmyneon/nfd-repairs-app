@@ -11,17 +11,45 @@ export interface QuickRepair {
 // reviewed 30 November 2026. Model-dependent prices are deliberately not copied
 // from historical jobs: staff enter the actual model and current agreed price.
 export const QUICK_REPAIRS: readonly QuickRepair[] = [
-  { id: 'iphone-screen', label: 'iPhone screen', device_type: 'phone', device_make: 'Apple', device_model: '', issue: 'Screen Replacement' },
-  { id: 'iphone-battery', label: 'iPhone battery', device_type: 'phone', device_make: 'Apple', device_model: '', issue: 'Battery Replacement' },
-  { id: 'phone-virus', label: 'Phone virus / adware removal', device_type: 'phone', device_make: '', device_model: '', issue: 'Virus Removal' },
-  { id: 'laptop-diagnostics', label: 'Laptop diagnostics', device_type: 'laptop', device_make: '', device_model: '', issue: 'Diagnostics' },
-  { id: 'ipad-screen', label: 'iPad screen', device_type: 'tablet', device_make: 'Apple', device_model: '', issue: 'Screen Replacement' },
+  { id: 'iphone-screen', label: 'iPhone screen', device_type: 'phone', device_make: 'Apple', device_model: 'iPhone ', issue: 'Screen Replacement' },
+  { id: 'iphone-battery', label: 'iPhone battery', device_type: 'phone', device_make: 'Apple', device_model: 'iPhone ', issue: 'Battery Replacement' },
+  { id: 'computer-diagnostics', label: 'Computer diagnostics', device_type: '', device_make: '', device_model: '', issue: 'Diagnostics' },
+  { id: 'phone-virus', label: 'Phone / tablet virus removal', device_type: '', device_make: '', device_model: '', issue: 'Virus Removal' },
+  { id: 'computer-software', label: 'Computer software / account help', device_type: '', device_make: '', device_model: '', issue: 'Software Malfunction' },
+  { id: 'android-screen', label: 'Android phone screen', device_type: 'phone', device_make: '', device_model: '', issue: 'Screen Replacement' },
+  { id: 'ipad-screen', label: 'iPad screen', device_type: 'tablet', device_make: 'Apple', device_model: 'iPad ', issue: 'Screen Replacement' },
   { id: 'ps5-hdmi', label: 'PS5 HDMI port replacement', device_type: 'console', device_make: 'Sony PlayStation', device_model: 'PS5', issue: 'HDMI Port Repair' },
   { id: 'ps5-service', label: 'PS5 cleaning / thermal service', device_type: 'console', device_make: 'Sony PlayStation', device_model: 'PS5', issue: 'Cleaning / Thermal Service' },
   { id: 'charging-port', label: 'Phone charging port service', device_type: 'phone', device_make: '', device_model: '', issue: 'Charging Port Service' },
-  { id: 'iphone-back-glass', label: 'iPhone back glass', device_type: 'phone', device_make: 'Apple', device_model: '', issue: 'Back Glass Replacement' },
-  { id: 'ipad-battery', label: 'iPad battery', device_type: 'tablet', device_make: 'Apple', device_model: '', issue: 'Battery Replacement' },
+  // Further frequent repairs, plus the requested iPad battery shortcut, are
+  // tucked behind More repairs to keep the first selection quick.
+  { id: 'computer-screen', label: 'Computer screen', device_type: 'laptop', device_make: '', device_model: '', issue: 'Screen Replacement' },
+  { id: 'iphone-back-glass', label: 'iPhone back glass', device_type: 'phone', device_make: 'Apple', device_model: 'iPhone ', issue: 'Back Glass Replacement' },
+  { id: 'device-setup', label: 'Setup / data transfer', device_type: '', device_make: '', device_model: '', issue: 'Setup / Data Transfer' },
+  { id: 'android-battery', label: 'Android phone battery', device_type: 'phone', device_make: '', device_model: '', issue: 'Battery Replacement' },
+  { id: 'ipad-diagnostics', label: 'iPad diagnostics / no power', device_type: 'tablet', device_make: 'Apple', device_model: 'iPad ', issue: 'Diagnostics' },
+  { id: 'ipad-charging', label: 'iPad not charging', device_type: 'tablet', device_make: 'Apple', device_model: 'iPad ', issue: 'Not Charging' },
+  { id: 'laptop-charging', label: 'Laptop not charging', device_type: 'laptop', device_make: '', device_model: '', issue: 'Not Charging' },
+  { id: 'laptop-battery', label: 'Laptop battery', device_type: 'laptop', device_make: '', device_model: '', issue: 'Battery Replacement' },
+  { id: 'computer-virus', label: 'Computer virus removal', device_type: '', device_make: '', device_model: '', issue: 'Virus Removal' },
+  { id: 'ipad-battery', label: 'iPad battery', device_type: 'tablet', device_make: 'Apple', device_model: 'iPad ', issue: 'Battery Replacement' },
 ]
+
+export const QUICK_REPAIR_MAIN_COUNT = 10
+
+export function isIncompleteIntakeModel(value: string): boolean {
+  return !value.trim() || /^(iphone|ipad)\s*$/i.test(value.trim())
+}
+
+// Also handle selecting the whole field and typing just "12", without ever
+// doubling a prefix when staff enter the full model themselves.
+export function normaliseIntakeModel(deviceType: string, make: string, value: string): string {
+  if (/^\s*\d/.test(value) && /^(apple|iphone)$/i.test(make.trim())) {
+    if (deviceType === 'phone') return `iPhone ${value.trimStart()}`
+    if (deviceType === 'tablet') return `iPad ${value.trimStart()}`
+  }
+  return value
+}
 
 /** Replace repair details without carrying over a different quote's price/link. */
 export function applyQuickRepair<T extends {
