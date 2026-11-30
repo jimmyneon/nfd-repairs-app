@@ -327,15 +327,16 @@ export default function JobsListPageV2() {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3 mb-3">
-            <button onClick={() => setShowScanner(!showScanner)} className="w-14 h-14 flex items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors active:scale-90" title="Scan QR Code">
+          <div className="flex items-center gap-2 sm:gap-3 mb-3">
+            <button onClick={() => setShowScanner(!showScanner)} className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 flex items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors active:scale-90" title="Scan QR Code">
               <QrCode className="h-6 w-6" />
             </button>
-            <button onClick={() => setShowAllJobs(!showAllJobs)} className={`w-14 h-14 flex items-center justify-center rounded-xl transition-colors active:scale-90 ${showAllJobs ? 'bg-primary text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`} title={showAllJobs ? 'Show active only' : 'Show all jobs'}>
+            <button onClick={() => setShowAllJobs(!showAllJobs)} className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 flex items-center justify-center rounded-xl transition-colors active:scale-90 ${showAllJobs ? 'bg-primary text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`} title={showAllJobs ? 'Show active only' : 'Show all jobs'}>
               <Archive className="h-6 w-6" />
             </button>
+            <RepairListUpdates alerts={alerts} />
             <div className="ml-auto">
-              <NavDropdown unreadCount={unreadCount} warrantyCount={warrantyCount} sendInCount={sendInCount} enquiryCount={enquiryCount} unreadMessageCount={unreadMessageCount} />
+              <NavDropdown compactOnMobile unreadCount={unreadCount} warrantyCount={warrantyCount} sendInCount={sendInCount} enquiryCount={enquiryCount} unreadMessageCount={unreadMessageCount} />
             </div>
           </div>
           <Link href="/app/jobs/quick-log" className="mb-3 flex items-center justify-center gap-2 rounded-xl bg-amber-100 dark:bg-amber-900/30 px-4 py-3 text-sm font-bold text-amber-900 dark:text-amber-200">
@@ -364,7 +365,6 @@ export default function JobsListPageV2() {
       </header>
 
       <main className="p-4 space-y-6">
-        <RepairListUpdates alerts={alerts} />
         {loading ? (
           <div className="text-center py-12">
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>

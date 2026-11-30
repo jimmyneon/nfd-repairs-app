@@ -2,22 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Bell, ChevronDown, Loader2, X } from 'lucide-react'
+import { Bell, Loader2, X } from 'lucide-react'
+import SlideUpPanel from '@/components/SlideUpPanel'
 import { alertDismissalId, RepairListAlert } from '@/lib/repair-list-alerts'
-
-const colours = {
-  green: 'border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20',
-  purple: 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20',
-  amber: 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20',
-  blue: 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20',
-}
 
 export default function RepairListUpdates({ alerts }: { alerts: RepairListAlert[] }) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [expanded, setExpanded] = useState(false)
+  const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [showDismissed, setShowDismissed] = useState(false)
   const [undoIds, setUndoIds] = useState<string[]>([])
@@ -68,43 +62,51 @@ export default function RepairListUpdates({ alerts }: { alerts: RepairListAlert[
   }
 
   const visible = alerts.filter(alert => !dismissed.has(alertDismissalId(alert)))
-  const urgent = visible.filter(alert => alert.urgent)
   const regular = visible.filter(alert => !alert.urgent)
   const hidden = alerts.filter(alert => dismissed.has(alertDismissalId(alert)))
-  const row = (alert: RepairListAlert, restore = false) => <div key={alert.id} className={`flex items-center gap-2 rounded-xl border p-3 ${colours[alert.tone]}`}>
-    <Link href={alert.href} className="min-w-0 flex-1 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary">
-      <p className="text-sm font-bold text-gray-900 dark:text-white">{alert.title}</p>
-      <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">{alert.detail}</p>
-      <span className="text-xs font-semibold text-primary mt-1 inline-block">Open</span>
+  const previousCount = useRef(visible.length)
+  useEffect(() => {
+    const previous = previousCount.current
+    previousCount.current = visible.length
+    if (previous > 0 && visible.length === 0 && !showDismissed) setOpen(false)
+  }, [visible.length, showDismissed])
+  const listed = showDismissed ? hidden : visible
+  const customerHere = visible.some(alert => alert.urgent)
+  const row = (alert: RepairListAlert) => <div key={alert.id} className="flex items-center gap-2 border-b border-gray-100 dark:border-gray-700 last:border-0 py-2">
+    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${alert.urgent ? 'bg-green-500' : alert.tone === 'purple' ? 'bg-purple-500' : alert.tone === 'amber' ? 'bg-amber-500' : alert.tone === 'green' ? 'bg-green-500' : 'bg-blue-500'}`} />
+    <Link href={alert.href} onClick={() => setOpen(false)} className="min-w-0 flex-1 py-1">
+      <p className="truncate text-sm font-bold text-gray-900 dark:text-white">{alert.title}</p>
+      <p className="line-clamp-2 text-xs text-gray-500 dark:text-gray-400 mt-0.5">{alert.detail}</p>
     </Link>
-    <button type="button" disabled={busy} onClick={() => change([alertDismissalId(alert)], restore)} aria-label={`${restore ? 'Restore' : 'Dismiss'} ${alert.title}`} className="shrink-0 min-h-[44px] rounded-lg px-3 text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50">
-      {restore ? 'Restore' : <span className="flex items-center gap-1"><X className="h-4 w-4" />Dismiss</span>}
+    <button type="button" disabled={busy} onClick={() => change([alertDismissalId(alert)], showDismissed)} aria-label={`${showDismissed ? 'Restore' : 'Dismiss'} ${alert.title}`} className="shrink-0 min-h-[44px] min-w-[44px] rounded-lg px-2 text-xs font-bold text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50">
+      {showDismissed ? 'Restore' : <X className="h-4 w-4 mx-auto" />}
     </button>
   </div>
 
   if (!alerts.length && !error) return null
-  return <section aria-label="Repair list updates" className="space-y-2">
-    {!loading && urgent.map(alert => row(alert))}
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-sm overflow-hidden">
-      <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} className="w-full flex items-center gap-2 p-4 text-left font-bold text-gray-900 dark:text-white">
-        {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Bell className="h-5 w-5 text-primary" />}
-        <span className="flex-1">{loading ? 'Loading updates…' : `Updates · ${regular.length} new`}</span>
-        <ChevronDown className={`h-5 w-5 ${expanded ? 'rotate-180' : ''}`} />
-      </button>
-      {!loading && expanded && <div className="px-3 pb-3 space-y-3">
-        <p className="text-xs text-gray-500 dark:text-gray-400">Dismissing an update keeps the repair or enquiry unchanged. New customer activity will appear again.</p>
-        {regular.length > 0 ? <>
-          <button type="button" disabled={busy} onClick={() => change(regular.map(alertDismissalId))} className="text-xs font-bold text-primary min-h-[44px] disabled:opacity-50">Dismiss all {regular.length} current updates</button>
-          {(showAll ? regular : regular.slice(0, 4)).map(alert => row(alert))}
-          {regular.length > 4 && <button type="button" onClick={() => setShowAll(value => !value)} className="text-sm font-semibold text-primary min-h-[44px]">{showAll ? 'Show fewer' : `Show all ${regular.length} updates`}</button>}
-        </> : <p className="text-sm text-gray-500 dark:text-gray-400">No new updates.</p>}
-      </div>}
-      {!loading && hidden.length > 0 && <div className="px-4 pb-3">
-        <button type="button" onClick={() => setShowDismissed(value => !value)} className="text-xs font-semibold text-gray-500 dark:text-gray-400 min-h-[44px]">{showDismissed ? 'Hide dismissed' : `Show dismissed (${hidden.length})`}</button>
-        {showDismissed && <div className="space-y-2">{hidden.map(alert => row(alert, true))}</div>}
-      </div>}
-      {undoIds.length > 0 && <p className="px-4 pb-3 text-xs text-gray-600 dark:text-gray-300" role="status">Updates dismissed. <button type="button" disabled={busy} onClick={() => change(undoIds, true)} className="font-bold text-primary min-h-[44px]">Undo</button></p>}
-      {error && <p className="px-4 pb-3 text-sm text-red-600 dark:text-red-400" role="alert">{error} <button type="button" disabled={busy} onClick={load} className="font-bold underline min-h-[44px]">Reload updates</button></p>}
-    </div>
-  </section>
+  return <>
+    <button type="button" onClick={() => { setShowDismissed(false); setShowAll(false); setOpen(true) }}
+      aria-label={`Updates · ${loading ? 'loading' : `${visible.length} new`}`} aria-expanded={open} title="Updates"
+      className={`relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 flex items-center justify-center rounded-xl transition-all active:scale-90 ${customerHere ? 'bg-green-600 text-white' : visible.length ? 'bg-primary text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`}>
+      {loading ? <Loader2 className="h-6 w-6 animate-spin" /> : <Bell className="h-6 w-6" />}
+      {!loading && visible.length > 0 && <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center">{visible.length > 99 ? '99+' : visible.length}</span>}
+      {error && <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500" />}
+    </button>
+    <SlideUpPanel isOpen={open} onClose={() => setOpen(false)} title="Updates" icon={<Bell className="h-5 w-5 text-primary" />} minHeight="auto">
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-xs">
+          <button type="button" onClick={() => { setShowDismissed(false); setShowAll(false) }} aria-pressed={!showDismissed} className={`rounded-lg px-3 py-2 font-bold ${!showDismissed ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>New ({visible.length})</button>
+          <button type="button" onClick={() => { setShowDismissed(true); setShowAll(false) }} aria-pressed={showDismissed} className={`rounded-lg px-3 py-2 font-bold ${showDismissed ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>Dismissed ({hidden.length})</button>
+          {!showDismissed && regular.length > 0 && <button type="button" disabled={busy || loading} onClick={() => change(regular.map(alertDismissalId))} className="ml-auto min-h-[44px] font-bold text-primary disabled:opacity-50">{customerHere ? 'Dismiss other updates' : 'Dismiss all'}</button>}
+        </div>
+        {loading ? <p className="text-sm text-gray-500 py-3">Loading updates…</p> : <>
+          {(showAll ? listed : listed.slice(0, 8)).map(row)}
+          {!listed.length && <p className="text-sm text-gray-500 dark:text-gray-400 py-3">{showDismissed ? 'No dismissed updates.' : 'No new updates.'}</p>}
+          {listed.length > 8 && <button type="button" onClick={() => setShowAll(value => !value)} className="text-xs font-bold text-primary min-h-[44px]">{showAll ? 'Show fewer' : `Show all ${listed.length} updates`}</button>}
+        </>}
+        {undoIds.length > 0 && <button type="button" disabled={busy} onClick={() => change(undoIds, true)} className="text-xs font-bold text-primary min-h-[44px]">Undo last dismissal</button>}
+        {error && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{error} <button type="button" disabled={busy} onClick={load} className="font-bold underline min-h-[44px]">Retry</button></p>}
+      </div>
+    </SlideUpPanel>
+  </>
 }
