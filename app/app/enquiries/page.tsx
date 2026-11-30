@@ -9,6 +9,7 @@ import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
 import { ENQUIRY_SEARCH_MAX_LENGTH, matchesEnquirySearch } from '@/lib/enquiry-search'
 import { EnquiryView, compareEnquiries, enquiryNextStep, enquiryActionLabel, enquiryCategory, enquiryChannel, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
 import EnquiryInboxList from '@/components/EnquiryInboxList'
+import { enquiryTypeColour } from '@/components/enquiry-colours'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import ConversationThread from '@/components/ConversationThread'
 
@@ -1120,9 +1121,7 @@ function EnquiriesContent() {
             <div className="flex items-center gap-2 flex-wrap">
               {(() => {
                 const stage = getJourneyStage(selectedEnquiry)
-                const cfg = STATUS_CONFIG[stage.key] || STATUS_CONFIG[selectedEnquiry.status] || STATUS_CONFIG.pending
-                const label = stage.label
-                return <span className={`px-3 py-1.5 rounded-lg text-sm font-bold ${cfg.bg} ${cfg.text}`}>{label}</span>
+                return <span className={`px-3 py-1.5 rounded-lg text-sm font-bold text-white ${enquiryTypeColour(selectedEnquiry).background}`}>{stage.label}</span>
               })()}
               {selectedEnquiry.enquiry_type === 'repair_quote' && selectedEnquiry.quoted_price != null && (
                 <span className="px-3 py-1.5 rounded-lg text-sm font-bold bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">{selectedEnquiry.display_price || `£${selectedEnquiry.quoted_price}`}</span>
