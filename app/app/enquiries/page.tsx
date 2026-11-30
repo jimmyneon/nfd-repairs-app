@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { renderSmsTemplate, getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
 import { ENQUIRY_SEARCH_MAX_LENGTH, matchesEnquirySearch } from '@/lib/enquiry-search'
-import { EnquiryView, compareEnquiries, enquiryNextStep, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
+import { EnquiryView, compareEnquiries, enquiryNextStep, enquiryActionLabel, enquiryCategory, enquiryChannel, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
 import EnquiryInboxList from '@/components/EnquiryInboxList'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import ConversationThread from '@/components/ConversationThread'
@@ -368,32 +368,36 @@ function EnquiriesContent() {
   const isPersonalisedQuoteNeeded = isEnquiryQuoteNeeded
 
   const getJourneyStage = (e: Enquiry): { key: string; label: string; detail: string } => {
-    if (isConverted(e)) return { key: 'booked', label: 'Booked In', detail: 'Transferred to a repair job' }
-    if (isAccepted(e)) return { key: 'accepted', label: 'Accepted', detail: 'Customer wants the repair — check stock' }
-    if (isFollowUp(e)) return { key: 'follow_up', label: 'Follow-up', detail: 'Customer asked a question or shared a concern' }
-    if (isPersonalisedQuoteNeeded(e)) return { key: 'personalised_quote', label: 'Quote Needed', detail: 'Personalised quote — enter a price and send to customer' }
-    if (e.status === 'rejected') return { key: 'dismissed', label: 'Dismissed', detail: 'Archived from the active enquiry lists' }
-    if (e.status === 'more_info_requested') return { key: 'more_info_requested', label: 'Info Sent', detail: 'Staff responded — awaiting the customer' }
-    if (e.enquiry_type !== 'repair_quote') {
-      return { key: e.status, label: e.status === 'pending' ? 'New Enquiry' : (STATUS_CONFIG[e.status]?.label || 'Enquiry'), detail: 'Service enquiry' }
-    }
-    if (hasQuoteBeenSent(e)) {
-      const method = e.quote_sent_method === 'both' ? 'text and email' : e.quote_sent_method
-      return { key: 'quote_sent', label: 'Quote Sent', detail: `Customer requested the quote by ${method}` }
-    }
-    if (e.quote_sent_method && e.quote_sent_method !== 'none') {
-      return { key: 'quote_check', label: 'Check quote delivery', detail: 'A quote was requested, but successful delivery has not been recorded.' }
-    }
-    return { key: 'quote_viewed', label: 'Viewed · No Action', detail: 'Details submitted and quote revealed; no next action selected' }
+    const key = isConverted(e) ? 'booked' : e.status === 'rejected' ? 'dismissed'
+      : getEnquiryQueue(e) === 'history' ? 'handled' : isAccepted(e) ? 'accepted'
+      : isFollowUp(e) ? 'follow_up' : isPersonalisedQuoteNeeded(e) ? 'personalised_quote'
+      : e.status === 'more_info_requested' ? 'more_info_requested'
+      : hasQuoteBeenSent(e) ? 'quote_sent'
+      : e.enquiry_type !== 'repair_quote' ? enquiryCategory(e).key
+      : e.quote_sent_method && e.quote_sent_method !== 'none' ? 'quote_check' : 'quote_viewed'
+    return { key, label: enquiryActionLabel(e), detail: enquiryNextStep(e) }
   }
   const queueCounts = enquiries.reduce((counts, enquiry) => {
     counts[getEnquiryQueue(enquiry)]++
     return counts
   }, { inbox: 0, waiting: 0, history: 0 })
+  const viewEnquiries = enquiries.filter(e => inboxView === 'all' || getEnquiryQueue(e) === inboxView)
+  const categoryFilters = [
+    ['phone_message', 'Phone messages'], ['phone_quote', 'Phone quotes'],
+    ['personalised_quote', 'Personalised quotes'], ['quote', 'Repair quotes'],
+    ['business', 'General messages'], ['web_services', 'Website projects'],
+    ['home_services', 'Home services'], ['remote_support', 'Remote support'],
+  ].map(([key, label]) => ({ key, label, count: viewEnquiries.filter(e => enquiryCategory(e).key === key).length })).filter(option => option.count || statusFilter === `category:${option.key}`)
+  const channelFilters = [
+    ['phone', 'Phone calls'], ['website', 'Website'], ['sms', 'Text messages'],
+    ['email', 'Email'], ['unknown', 'Source not recorded'],
+  ].map(([key, label]) => ({ key, label, count: viewEnquiries.filter(e => enquiryChannel(e).key === key).length })).filter(option => option.count || statusFilter === `channel:${option.key}`)
 
   const filteredEnquiries = useMemo(() => enquiries.filter(enquiry => {
     if (inboxView !== 'all' && getEnquiryQueue(enquiry) !== inboxView) return false
     if (searchTerm.trim() && !matchesEnquirySearch(enquiry, searchTerm)) return false
+    if (statusFilter.startsWith('channel:')) return enquiryChannel(enquiry).key === statusFilter.slice(8)
+    if (statusFilter.startsWith('category:')) return enquiryCategory(enquiry).key === statusFilter.slice(9)
     if (statusFilter === 'handled') return Boolean(enquiry.staff_handled_at)
     if (statusFilter !== 'all' && getJourneyStage(enquiry).key !== statusFilter) return false
     return true
@@ -882,11 +886,17 @@ function EnquiriesContent() {
               <select aria-label="Filter enquiry stage" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
                 className="max-w-[140px] sm:max-w-none rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 p-2 text-sm">
                 <option value="all">All in this view</option>
+                <optgroup label="Incoming type">
+                  {categoryFilters.map(option => <option key={option.key} value={`category:${option.key}`}>{option.label} ({option.count})</option>)}
+                </optgroup>
+                <optgroup label="Channel">
+                  {channelFilters.map(option => <option key={option.key} value={`channel:${option.key}`}>{option.label} ({option.count})</option>)}
+                </optgroup>
                 {(inboxView === 'inbox' || inboxView === 'all') && <>
                 <option value="accepted">Accepted — check stock</option>
                 <option value="personalised_quote">Price needed</option>
                 <option value="follow_up">Customer updates</option>
-                <option value="quote_viewed">New quotes to review</option>
+                <option value="quote_viewed">Repair quote requests</option>
                 <option value="quote_check">Check quote delivery</option>
                 </>}
                 {(inboxView === 'waiting' || inboxView === 'all') && <>
@@ -1088,6 +1098,7 @@ function EnquiriesContent() {
             </div>
 
             <div className="rounded-xl bg-gray-50 dark:bg-gray-700/50 p-3">
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">{enquiryChannel(selectedEnquiry).label}{enquiryChannel(selectedEnquiry).inferred ? ' (from saved message)' : ''} · {enquiryCategory(selectedEnquiry).label}</p>
               <p className="text-sm font-bold text-gray-800 dark:text-gray-100">{enquiryNextStep(selectedEnquiry)}</p>
               {!isConverted(selectedEnquiry) && selectedEnquiry.status !== 'rejected' && <button type="button"
                 disabled={bulkUpdating} onClick={() => handleMarkDealtWith([selectedEnquiry], !selectedEnquiry.staff_handled_at)}
@@ -1118,7 +1129,7 @@ function EnquiriesContent() {
                 <p className="font-bold text-blue-950 dark:text-blue-100">{getJourneyStage(selectedEnquiry).label}</p>
                 <p className="text-sm text-blue-800 dark:text-blue-300 mt-1">{getJourneyStage(selectedEnquiry).detail}</p>
                 <p className="text-xs text-blue-700/80 dark:text-blue-400 mt-2">
-                  The enquiry is first saved when the customer presses Reveal My Quote. That alone does not mean they approved the repair.
+                  {enquiryChannel(selectedEnquiry).key === 'phone' ? 'Saved from a phone call. A price request does not mean the caller accepted the repair.' : 'A submitted quote request does not mean the customer accepted the repair.'}
                 </p>
               </div>
             )}
@@ -1985,7 +1996,7 @@ function EnquiriesContent() {
                   <div className="mt-2 bg-gray-50 dark:bg-gray-700/50 rounded-xl p-4 space-y-1 text-sm text-gray-600 dark:text-gray-300">
                     {selectedEnquiry.terms_accepted !== undefined && <p><span className="font-semibold">Terms:</span> {selectedEnquiry.terms_accepted ? 'Yes' : 'No'}</p>}
                     {selectedEnquiry.marketing_consent !== undefined && <p><span className="font-semibold">Marketing:</span> {selectedEnquiry.marketing_consent ? 'Yes' : 'No'}</p>}
-                    {selectedEnquiry.quote_source && <p><span className="font-semibold">Source:</span> {selectedEnquiry.quote_source}</p>}
+                    <p><span className="font-semibold">Channel:</span> {enquiryChannel(selectedEnquiry).label}{enquiryChannel(selectedEnquiry).inferred ? ' (from saved message)' : ''}</p>
                     {selectedEnquiry.quote_sent_method && selectedEnquiry.quote_sent_method !== 'none' && <p><span className="font-semibold">Quote requested by:</span> {selectedEnquiry.quote_sent_method === 'both' ? 'Text and email' : selectedEnquiry.quote_sent_method}</p>}
                     {selectedEnquiry.preferred_contact_method && <p><span className="font-semibold">Preferred contact:</span> {selectedEnquiry.preferred_contact_method}</p>}
                     {selectedEnquiry.additional_info && <p><span className="font-semibold">Additional info:</span> {selectedEnquiry.additional_info}</p>}

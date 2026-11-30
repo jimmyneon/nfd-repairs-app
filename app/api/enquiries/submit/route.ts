@@ -6,6 +6,7 @@ import { corsHeaders } from '@/lib/api-auth'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { generateQuoteActionToken, quoteActionTokenExpiry } from '@/lib/job-utils'
 import { shortQuoteApprovalLink } from '@/lib/utils'
+import { enquiryCategory, enquirySubmissionSource } from '@/lib/enquiry-inbox'
 import { verifyOffer, offerVariant, REPAIR_OFFER } from '@/lib/repair-offer'
 
 // Server-side price verification: fetch catalogue and look up the real price by quote_key
@@ -345,6 +346,8 @@ export async function POST(request: NextRequest) {
       verifiedQuotedPrice = Number(verifiedQuotedPrice) - REPAIR_OFFER.amount
       verifiedDisplayPrice = `£${verifiedQuotedPrice}`
     }
+    // Keep the incoming channel; preferred contact is only how to reply.
+    const persistedQuoteSource = enquirySubmissionSource(quote_source, body.source)
     const persistedAdditionalInfo = offerNote ? [clampLength(additional_info, MAX_TEXT - 500), offerNote].filter(Boolean).join('\n') : additional_info || null
     const persistedIssueDescription = offerNote ? [clampLength(issue_description, MAX_TEXT - 500), offerNote].filter(Boolean).join('\n') : issue_description || null
 
@@ -396,7 +399,7 @@ export async function POST(request: NextRequest) {
           terms_accepted: terms_accepted || false,
           proceed_with_repair: proceed_with_repair || false,
           marketing_consent: marketing_consent || false,
-          quote_source: quote_source || null,
+          quote_source: persistedQuoteSource,
           additional_repairs: additional_repairs || null,
           part_option: verifiedPartOption || null,
           display_price: verifiedDisplayPrice || null,
@@ -463,7 +466,7 @@ export async function POST(request: NextRequest) {
             terms_accepted: terms_accepted || false,
             proceed_with_repair: proceed_with_repair || false,
             marketing_consent: marketing_consent || false,
-            quote_source: quote_source || null,
+            quote_source: persistedQuoteSource,
             payday_date: payday_date || null,
             accessories: accessories || null,
             additional_info: persistedAdditionalInfo,
@@ -540,7 +543,7 @@ export async function POST(request: NextRequest) {
           : isPersonalisedQuoteNeeded
             ? `📝 PERSONALISED QUOTE NEEDED: ${device_make || ''} ${device_model || ''}`
             : `New Repair Quote: ${device_make || ''} ${device_model || ''}`
-      : `New ${enquiry_type === 'web_services' ? 'Web Services' : enquiry_type === 'business' ? 'Business' : 'Home Services'} Enquiry`
+      : `${enquiryCategory({ id: '', enquiry_type, status: 'pending', created_at: '', quote_source: persistedQuoteSource, additional_info }).label} received`
     const notifBody = isRemoteSupport
       ? `${customer_name} - ${issue_description || 'Remote support request'} - £60 PAID${additional_info ? ' - ' + additional_info : ''}`
       : enquiry_type === 'repair_quote'

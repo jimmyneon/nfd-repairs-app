@@ -1,6 +1,6 @@
 const SEARCH_FIELDS = [
   'enquiry_ref', 'customer_name', 'customer_email', 'company',
-  'device_category', 'device_make', 'device_model', 'repair_type', 'issue_description',
+  'help_type', 'quote_source', 'device_category', 'device_make', 'device_model', 'repair_type', 'issue_description',
 ] as const
 
 type SearchField = (typeof SEARCH_FIELDS)[number]

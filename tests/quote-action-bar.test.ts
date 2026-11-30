@@ -12,6 +12,11 @@ const mount=async(enquiries:any[])=>{await act(async()=>{root=TestRenderer.creat
 beforeEach(()=>{onAcknowledged.mockClear();onReload.mockClear();fetchMock.mockReset();fetchMock.mockResolvedValue({ok:true,json:async()=>({acknowledged:true})});vi.stubGlobal('fetch',fetchMock)})
 afterEach(()=>{if(root)act(()=>root.unmount());vi.unstubAllGlobals()})
 describe('persistent acknowledgement bar',()=>{
+ it('names a phone message and its channel without calling it a quote to review',async()=>{
+  await mount([{...pending,enquiry_type:'business',quote_source:'ai-desk-phone'}])
+  expect(text(root.toJSON())).toContain('Phone message');expect(text(root.toJSON())).toContain('Phone call')
+  expect(text(root.toJSON())).not.toContain('to review');expect(fetchMock).not.toHaveBeenCalled()
+ })
  it('prioritises an accepted quote and keeps other outstanding work counted',async()=>{
   await mount([pending,accepted]);expect(text(root.toJSON())).toContain('1 quote accepted');expect(text(root.toJSON())).toContain('Alex');expect(text(root.toJSON())).toContain('+1 other enquiries')
   expect(root.root.findByType('a').props.href).toContain('ref=ENQ-1')

@@ -13,6 +13,16 @@ beforeEach(() => {
   fetchMock.mockReset(); fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, sent: 1 }) }); vi.stubGlobal('fetch', fetchMock)
 })
 describe('staff quote reminders', () => {
+  it('names a phone quote and channel in both staff notifications and the grouped push', async () => {
+    state.rows = [{ ...two, id: 'one', quote_source: 'ai-desk-quote-request' }]
+    await runStaffQuoteReminders(db as any)
+    expect(state.notifications[0].payload.title).toBe('Phone quote — action required')
+    expect(state.notifications[0].payload.body).toContain('Phone call')
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(payload.title).toContain('Phone quote')
+    expect(payload.body).toContain('Phone call')
+    expect(payload.body).not.toContain('£0')
+  })
   it.each([
     ['2026-11-30T10:00:00Z', true], ['2026-11-30T17:00:00Z', false],
     ['2026-12-01T12:00:00Z', false], ['2026-12-05T14:59:00Z', true],

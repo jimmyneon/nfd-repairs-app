@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { CheckCircle, Circle } from 'lucide-react'
 import {
-  EnquiryInboxRecord, getEnquiryQueue,
+  EnquiryInboxRecord, getEnquiryQueue, enquiryActionLabel, enquiryChannel,
   isEnquiryAccepted, isEnquiryFollowUp, isEnquiryQuoteNeeded,
 } from '@/lib/enquiry-inbox'
 
@@ -39,9 +39,8 @@ function EnquiryTile<T extends InboxListRecord>({ enquiry, selected, selecting, 
     if (!selected) onSelect(enquiry.id)
   }
   const queue = getEnquiryQueue(enquiry)
-  const label = queue === 'history' ? (enquiry.staff_handled_at ? 'Dealt with' : stage(enquiry))
-    : isEnquiryAccepted(enquiry) ? 'Accepted' : queue === 'waiting' ? 'Waiting for reply'
-    : isEnquiryQuoteNeeded(enquiry) ? 'Price needed' : isEnquiryFollowUp(enquiry) ? 'Customer update' : 'To review'
+  const label = enquiryActionLabel(enquiry)
+  const channel = enquiryChannel(enquiry)
   const colour = queue === 'history' ? 'bg-gray-600 hover:bg-gray-700'
     : isEnquiryAccepted(enquiry) ? 'bg-green-600 hover:bg-green-700'
     : queue === 'waiting' ? 'bg-blue-600 hover:bg-blue-700'
@@ -72,14 +71,14 @@ function EnquiryTile<T extends InboxListRecord>({ enquiry, selected, selecting, 
       style={{ touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
       className={`relative h-full w-full rounded-xl shadow-md overflow-hidden p-3 flex flex-col text-left text-white transition-all select-none active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary disabled:opacity-50 ${colour} ${selected ? 'ring-4 ring-primary ring-offset-2 dark:ring-offset-gray-900' : ''}`}>
       <div className="flex w-full items-start gap-1 mb-2">
-        <span className="min-w-0 flex-1 truncate text-[10px] sm:text-xs font-black uppercase tracking-wide opacity-90">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-[9px] min-[360px]:text-[10px] sm:text-xs font-black uppercase tracking-normal sm:tracking-wide opacity-90">{label}</span>
         {selecting && <span aria-hidden="true" className="shrink-0">{selected ? <CheckCircle className="h-5 w-5" /> : <Circle className="h-5 w-5 opacity-60" />}</span>}
       </div>
       <p className="w-full truncate text-sm sm:text-base font-bold leading-tight">{enquiry.customer_name}</p>
       <p className="w-full truncate text-sm font-medium mt-1 opacity-95">{summary(enquiry)}</p>
       {enquiry.repair_type && <p className="w-full text-xs mt-1 truncate opacity-90">{enquiry.repair_type}</p>}
       <div className="mt-auto pt-2 w-full flex items-end justify-between gap-1">
-        <span className="text-[10px] opacity-75">{new Date(enquiry.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+        <span className="min-w-0 text-[10px] opacity-80"><span className="block truncate" title={channel.inferred ? 'Phone call inferred from the saved message' : channel.label}>{channel.key === 'unknown' ? 'Source unknown' : channel.label}</span><span className="block opacity-75">{new Date(enquiry.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></span>
         {Number(enquiry.quoted_price) > 0 && <span className="max-w-[65%] truncate text-sm font-black">{enquiry.display_price || `£${Number(enquiry.quoted_price).toFixed(2)}`}</span>}
       </div>
     </button>

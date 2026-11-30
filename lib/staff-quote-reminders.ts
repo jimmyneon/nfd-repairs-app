@@ -1,8 +1,8 @@
-import { getEnquiryQueue, isEnquiryAccepted } from './enquiry-inbox'
+import { getEnquiryQueue, isEnquiryAccepted, enquiryActionLabel, enquiryChannel, enquiryNextStep } from './enquiry-inbox'
 import { createServiceClient } from './resilience'
 
 type Client = ReturnType<typeof createServiceClient>
-export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type'
+export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type,quote_source,quote_type,help_type,additional_info'
 
 export function quoteReminderHours(now = new Date()): boolean {
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(now)
@@ -14,8 +14,8 @@ export function quoteReminderHours(now = new Date()): boolean {
 export function quoteReminderMessage(enquiries: any[]) {
   const ordered = [...enquiries].sort((a, b) => Number(isEnquiryAccepted(b)) - Number(isEnquiryAccepted(a)))
   const accepted = ordered.filter(isEnquiryAccepted).length
-  const title = accepted ? `${accepted} accepted ${accepted === 1 ? 'quote needs' : 'quotes need'} action` : `${ordered.length} ${ordered.length === 1 ? 'quote needs' : 'quotes need'} attention`
-  const detail = ordered.slice(0, 3).map(e => `${e.customer_name}: ${e.device_model || e.device_make || 'repair'}${Number(e.quoted_price) > 0 ? ` (£${Number(e.quoted_price).toFixed(2)})` : ''}`).join('; ')
+  const title = accepted ? `${accepted} accepted ${accepted === 1 ? 'quote needs' : 'quotes need'} action` : ordered.length === 1 ? `${enquiryActionLabel(ordered[0])} — action needed` : `${ordered.length} quotes need attention`
+  const detail = ordered.slice(0, 3).map(e => `${enquiryActionLabel(e)} · ${enquiryChannel(e).label} · ${e.customer_name}: ${e.device_model || e.device_make || 'repair'}${Number(e.quoted_price) > 0 ? ` (£${Number(e.quoted_price).toFixed(2)})` : ''}`).join('; ')
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
   const deepLink = `${appUrl}/app/enquiries${ordered.length === 1 ? `?ref=${encodeURIComponent(ordered[0].enquiry_ref)}` : ''}`
   return { title, body: `${detail}${ordered.length > 3 ? `; +${ordered.length - 3} more` : ''}. ${accepted ? 'Check stock and arrange the repair. ' : ''}Open the enquiry and mark Dealt with to stop reminders.`, deepLink }
@@ -63,8 +63,8 @@ export async function runStaffQuoteReminders(db: Client, now = new Date()) {
     // One stable row per enquiry prevents a new unread row on every reminder.
     const notifications = actionable.map(enquiry => ({
       id: claims.find((row: any) => row.enquiry_id === enquiry.id).notification_id,
-      type: 'ACTION_REQUIRED', title: isEnquiryAccepted(enquiry) ? 'Accepted quote — action required' : 'Quote — review needed',
-      body: `${enquiry.customer_name} · ${enquiry.device_model || enquiry.device_make || 'Repair'} — mark Dealt with after reviewing.`,
+      type: 'ACTION_REQUIRED', title: `${enquiryActionLabel(enquiry)} — action required`,
+      body: `${enquiry.customer_name} · ${enquiryChannel(enquiry).label} · ${enquiry.device_model || enquiry.device_make || 'Repair'} — ${enquiryNextStep(enquiry)}. Mark Dealt with when finished.`,
       link: `/app/enquiries?ref=${encodeURIComponent(enquiry.enquiry_ref)}`, is_read: false,
     }))
     const { error: notificationError } = await db.from('notifications').upsert(notifications, { onConflict: 'id' })
