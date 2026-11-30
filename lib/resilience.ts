@@ -381,12 +381,15 @@ export function getUKHour(): number {
   return parseInt(ukTime, 10)
 }
 
-/**
- * Check if we're within allowed SMS sending hours (8am-8pm UK time).
- */
-export function isWithinUKSendingHours(): boolean {
-  const hour = getUKHour()
-  return hour >= 8 && hour < 20
+/** Automatic SMS window: Monday–Saturday, 08:00–20:00 Europe/London. */
+export function isWithinUKSendingHours(now = new Date()): boolean {
+  if (!Number.isFinite(now.getTime())) return false
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', weekday: 'short', hour: 'numeric', hourCycle: 'h23',
+  }).formatToParts(now)
+  const day = parts.find(part => part.type === 'weekday')?.value
+  const hour = Number(parts.find(part => part.type === 'hour')?.value)
+  return day !== 'Sun' && hour >= 8 && hour < 20
 }
 
 /**

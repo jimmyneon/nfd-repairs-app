@@ -19,6 +19,7 @@ export interface EnquiryInboxRecord {
   customer_budget?: number | null
   part_reserved?: boolean
   customer_notes?: string | null
+  intake_channel?: string | null
   quote_source?: string | null
   quote_type?: string | null
   help_type?: string | null
@@ -88,7 +89,9 @@ export function enquirySubmissionSource(quoteSource?: string | null, source?: st
 // Origin and current work are separate: a website quote can later receive an
 // SMS reply, and a telephone message need not be a repair quote at all.
 export function enquiryChannel(e: EnquiryInboxRecord): { key: string; label: string; inferred?: boolean } {
-  const source = (e.quote_source || '').toLowerCase()
+  const channels: Record<string, string> = { phone: 'Phone call', website: 'Website', sms: 'Text message', email: 'Email', unknown: 'Source not recorded' }
+  if (e.intake_channel && channels[e.intake_channel]) return { key: e.intake_channel, label: channels[e.intake_channel] }
+  const source = String(e.quote_source || '').toLowerCase()
   if (['ai-desk', 'ai-desk-phone', 'ai-desk-quote-request', 'phone', 'phone_call'].includes(source)) return { key: 'phone', label: 'Phone call' }
   if (['instant_quote_form', 'customer_wants_to_proceed', 'reserve_for_payday', 'timing_loss_risk', 'price_option_review', 'remind_later', 'website'].includes(source)) return { key: 'website', label: 'Website' }
   if (source === 'sms') return { key: 'sms', label: 'Text message' }
@@ -109,7 +112,8 @@ export function enquiryCategory(e: EnquiryInboxRecord): { key: string; label: st
     return { key: 'quote', label: 'Repair quote' }
   }
   if (phone) return { key: 'phone_message', label: 'Phone message' }
-  const types: Record<string, string> = { business: 'General message', web_services: 'Website project', home_services: 'Home service', remote_support: 'Remote support' }
+  if (e.enquiry_type === 'business' && /\b(callback|call request|customer call)\b/i.test(e.help_type || '')) return { key: 'call_request', label: 'Call request' }
+  const types: Record<string, string> = { business: 'Message', web_services: 'Website project', home_services: 'Home service', remote_support: 'Remote support' }
   return { key: e.enquiry_type, label: types[e.enquiry_type] || 'Customer message' }
 }
 

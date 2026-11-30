@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServiceClient, supabaseRetry, sendSms } from '@/lib/resilience'
+import { createServiceClient, supabaseRetry, sendSms, isWithinUKSendingHours } from '@/lib/resilience'
 
 export async function POST(request: NextRequest) {
   try {
+    // This endpoint dispatches queued database messages. Outside the window,
+    // leave their status untouched for the normal queue drain to retry.
+    if (!isWithinUKSendingHours()) return NextResponse.json({ success: true, queued: true, skipped: true, message: 'Queued until Monday–Saturday, 08:00–20:00 UK time.' })
     const supabase = createServiceClient()
 
     let smsLog
@@ -100,6 +103,7 @@ export async function POST(request: NextRequest) {
 
     console.log('Sending via SMS transport (relay or MacroDroid)...')
 
+    if (!isWithinUKSendingHours()) return NextResponse.json({ success: true, queued: true, skipped: true, message: 'Queued until the next allowed SMS window.' })
     const result = await sendSms(smsLog.jobs.customer_phone, smsLog.body_rendered)
 
     console.log('SMS transport response:', result.status, result.ok)

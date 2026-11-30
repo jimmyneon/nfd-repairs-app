@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
         success: true,
         sent: 0,
         skipped: true,
-        message: 'Outside allowed UK sending hours (08:00–20:00).',
+        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time.',
       })
     }
 
@@ -96,6 +96,7 @@ export async function GET(request: NextRequest) {
     const results: Array<Record<string, unknown>> = []
 
     for (let i = 0; i < reminders.length; i++) {
+      if (!isWithinUKSendingHours()) break
       const enquiry = reminders[i]
       const attemptAt = new Date().toISOString()
 
@@ -149,6 +150,7 @@ export async function GET(request: NextRequest) {
       const smsBody = `Hi ${firstName}! 👋\n\nStill want your ${device} ${repair}${optionText} done on ${targetDate}${priceText}?\n\n🔗 ${quoteLink}\n\nOr just reply to this text. We'll check parts are in stock before you make a trip. If a part needs ordering, we'll let you know before asking for any deposit.\n\nNFD Repairs`
 
       try {
+        if (!isWithinUKSendingHours()) break
         const smsResult = await sendSms(enquiry.customer_phone, smsBody)
         const sentOk = smsResult.ok
 

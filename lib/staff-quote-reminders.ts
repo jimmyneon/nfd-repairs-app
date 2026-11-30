@@ -2,7 +2,7 @@ import { getEnquiryQueue, isEnquiryAccepted, enquiryActionLabel, enquiryChannel,
 import { createServiceClient } from './resilience'
 
 type Client = ReturnType<typeof createServiceClient>
-export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type,quote_source,quote_type,help_type,additional_info'
+export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type,intake_channel,quote_source,quote_type,help_type,additional_info'
 
 export function quoteReminderHours(now = new Date()): boolean {
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(now)

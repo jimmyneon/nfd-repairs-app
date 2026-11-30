@@ -78,6 +78,16 @@ beforeEach(() => {
 afterEach(() => { if (root) act(() => root!.unmount()); root = null; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('enquiry inbox interactions', () => {
+  it('lets staff correct a legacy message channel without changing its quote intent or handling', async () => {
+    state.rows = [row('message', { enquiry_type: 'business', quote_source: null, intake_channel: null, help_type: 'Message for John' })]
+    await mount(); await open('message'); await click('Edit details')
+    await act(async () => root!.root.findByProps({ 'aria-label': 'Enquiry channel' }).props.onChange({ target: { value: 'phone' } }))
+    await click('Save Changes')
+    expect(state.rows[0].intake_channel).toBe('phone')
+    expect(state.rows[0].quote_source).toBeNull()
+    expect(state.rows[0].status).toBe('pending'); expect(state.rows[0].staff_handled_at).toBeUndefined()
+    expect(text(root!.toJSON())).toContain('Phone message')
+  })
   it('filters incoming type separately from channel without losing accepted phone quotes', async () => {
     state.rows = [row('message', { enquiry_type: 'business', quote_source: 'ai-desk-phone', help_type: 'Repair status query' }),
       row('phone-quote', { quote_source: 'ai-desk-quote-request', quoted_price: null }),
