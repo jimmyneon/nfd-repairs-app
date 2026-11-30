@@ -1,4 +1,4 @@
-import { getEnquiryQueue, enquiryNextStep, isEnquiryAccepted, latestCustomerActivity } from './enquiry-inbox'
+import { getEnquiryQueue, enquiryNextStep, enquiryActionLabel, enquiryChannel, isEnquiryAccepted, latestCustomerActivity } from './enquiry-inbox'
 import { hasCustomerArrived } from './job-utils'
 import type { Job } from './types-v3'
 
@@ -38,8 +38,8 @@ export function buildRepairListAlerts({ jobs, enquiries, reminder }: {
       id: `enquiry:${enquiry.id}`,
       // Staff notes/reminders update updated_at too; those must not revive an alert.
       revision: JSON.stringify([enquiry.created_at, latestCustomerActivity(enquiry), enquiry.staff_review_requested_at || '', enquiry.status, enquiry.quoted_price, !!enquiry.proceed_with_repair, !!enquiry.repair_reserved, !!enquiry.part_reserved, !!enquiry.hesitation_reason, enquiry.customer_budget ?? null]),
-      title: `${accepted ? 'Quote approved' : 'Enquiry to review'} · ${enquiry.customer_name}`,
-      detail: [enquiry.device_make, enquiry.device_model].filter(Boolean).join(' ') + ' — ' + enquiryNextStep(enquiry),
+      title: `${enquiryActionLabel(enquiry)} · ${enquiry.customer_name}`,
+      detail: [enquiryChannel(enquiry).label, [enquiry.device_make, enquiry.device_model].filter(Boolean).join(' '), enquiryNextStep(enquiry)].filter(Boolean).join(' · '),
       href: `/app/enquiries?ref=${encodeURIComponent(enquiry.enquiry_ref)}`,
       tone: accepted ? 'green' : 'purple', order: accepted ? 1 : 2,
     })

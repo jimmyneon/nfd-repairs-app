@@ -78,6 +78,26 @@ beforeEach(() => {
 afterEach(() => { if (root) act(() => root!.unmount()); root = null; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('enquiry inbox interactions', () => {
+  it('filters incoming type separately from channel without losing accepted phone quotes', async () => {
+    state.rows = [row('message', { enquiry_type: 'business', quote_source: 'ai-desk-phone', help_type: 'Repair status query' }),
+      row('phone-quote', { quote_source: 'ai-desk-quote-request', quoted_price: null }),
+      row('website', { quote_source: 'instant_quote_form', quote_type: 'personalized', quoted_price: null }),
+      row('accepted-phone', { status: 'approved', quote_source: 'ai-desk-phone' })]
+    await mount()
+    const filter = root!.root.findByProps({ 'aria-label': 'Filter enquiry stage' })
+    expect(text(filter)).toContain('Phone calls (3)')
+    expect(text(filter)).toContain('Phone messages (1)')
+    expect(text(filter)).not.toContain('Text messages')
+    await act(async () => filter.props.onChange({ target: { value: 'category:phone_message' } }))
+    expect(ids()).toEqual(['message'])
+    expect(text(root!.toJSON())).toContain('Phone message')
+    await act(async () => filter.props.onChange({ target: { value: 'channel:phone' } }))
+    expect(new Set(ids())).toEqual(new Set(['message', 'phone-quote', 'accepted-phone']))
+    await act(async () => filter.props.onChange({ target: { value: 'category:personalised_quote' } }))
+    expect(ids()).toEqual(['website'])
+    await act(async () => filter.props.onChange({ target: { value: 'accepted' } }))
+    expect(ids()).toEqual(['accepted-phone'])
+  })
   it('opens on outstanding work and separates waiting and history', async () => {
     await mount()
     expect(ids()).toEqual(['accepted', 'new'])
