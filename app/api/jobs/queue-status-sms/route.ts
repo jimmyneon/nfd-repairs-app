@@ -178,21 +178,38 @@ export async function POST(request: NextRequest) {
     const mapsLink = includeMapsLink ? googleMapsLink : ''
 
     // Only include price if it's > 0, the caller hasn't disabled it, and the customer hasn't already paid
-    const hasValidPrice = job.price_total && parseFloat(job.price_total.toString()) > 0
+    const totalPrice = Number(job.price_total)
+    const hasValidPrice = Number.isFinite(totalPrice) && totalPrice > 0
     const includePrice = hasValidPrice && sendPriceInSms !== false && !job.payment_received
-    const priceValue = includePrice ? job.price_total!.toString() : ''
+    const priceValue = includePrice ? totalPrice.toFixed(2) : ''
 
     // Calculate balance remaining after deposit (empty if 0 or already fully paid)
     const depositAmount = job.deposit_received ? parseFloat((job.deposit_amount || 0).toString()) : 0
-    const totalPrice = parseFloat((job.price_total || 0).toString())
     const balanceNum = totalPrice > 0 ? totalPrice - depositAmount : 0
-    const balanceRemaining = balanceNum > 0 ? balanceNum.toFixed(2) : ''
-    const depositPaidStr = job.deposit_received && depositAmount > 0 ? depositAmount.toFixed(2) : ''
+    const balanceRemaining = includePrice && balanceNum > 0 ? balanceNum.toFixed(2) : ''
+    const depositPaidStr = includePrice && job.deposit_received && depositAmount > 0 ? depositAmount.toFixed(2) : ''
+
+    // The collection template can be edited in Settings. Honour the price
+    // checkbox even when that template has no financial placeholders.
+    let templateBody = template.body
+    if (status === 'READY_TO_COLLECT' && includePrice && !/\{\{?(?:price_total|balance_remaining)\}\}?/i.test(templateBody)) {
+      const priceLine = 'Repair total: £{price_total}.'
+      templateBody = /\n\s*\n/.test(templateBody)
+        ? templateBody.replace(/\n\s*\n/, `\n\n${priceLine}\n\n`)
+        : `${templateBody}\n\n${priceLine}`
+    }
+    if (status === 'READY_TO_COLLECT' && !includePrice) {
+      // Remove optional financial lines before rendering so an omitted value
+      // cannot leave behind an empty price label or leak through the balance.
+      templateBody = templateBody.split('\n')
+        .filter((line: string) => !/\{\{?(?:price_total|balance_remaining|deposit_paid)\}\}?/i.test(line))
+        .join('\n')
+    }
 
     // Sanitise device labels so customers never see "your To be added is now booked in"
     const safeDevice = safeDeviceLabel(job.device_make, job.device_model)
 
-    let smsBody = renderSmsTemplate(template.body, {
+    let smsBody = renderSmsTemplate(templateBody, {
       customer_name: job.customer_name,
       first_name: getFirstName(job.customer_name),
       device_make: job.device_make,
