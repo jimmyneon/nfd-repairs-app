@@ -10,6 +10,7 @@ import FormErrorToast from '@/components/FormErrorToast'
 import ConversationPreview from '@/components/ConversationPreview'
 import QuickRepairPicker from '@/components/QuickRepairPicker'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
+import RepairPriceSuggestions from '@/components/RepairPriceSuggestions'
 import { applyQuickRepair, QuickRepair, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
 import { getIssuesForDeviceType, saveCustomIssue, getCustomIssues } from '@/lib/device-issues'
 
@@ -1172,6 +1173,13 @@ function CreateJobContent() {
                       min="0"
                       className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-semibold text-lg"
                       placeholder={quickWalkInMode ? "Add later" : "Can be added later"}
+                    />
+                    <RepairPriceSuggestions
+                      deviceType={formData.device_type}
+                      make={formData.device_make}
+                      model={formData.device_model}
+                      issue={formData.issue}
+                      onAccept={price => setFormData(prev => ({ ...prev, price_total: price }))}
                     />
                   </div>
                 )}
