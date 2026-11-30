@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { BellRing, Check, Loader2 } from 'lucide-react'
+import { enquiryTypeColour } from './enquiry-colours'
 import { getEnquiryQueue, isEnquiryAccepted, enquiryActionLabel, enquiryChannel } from '@/lib/enquiry-inbox'
 
 export default function QuoteActionBar({ enquiries, onAcknowledged, onReload }: { enquiries: any[]; onAcknowledged: (id: string) => void; onReload: () => void }) {
@@ -21,7 +22,7 @@ export default function QuoteActionBar({ enquiries, onAcknowledged, onReload }: 
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not mark dealt with'); onReload() }
     finally { setBusy(false) }
   }
-  return <div className={`${accepted.length ? 'bg-green-600' : 'bg-purple-600'} text-white px-3 py-2`} role="region" aria-label="Work needing acknowledgement">
+  return <div className={`${enquiryTypeColour(first).background} text-white px-3 py-2`} role="region" aria-label="Work needing acknowledgement">
     <div className="flex items-center gap-2">
       <BellRing className="h-5 w-5 shrink-0" />
       <Link href={`/app/enquiries?ref=${encodeURIComponent(first.enquiry_ref)}`} className="min-w-0 flex-1">

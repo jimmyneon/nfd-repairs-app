@@ -2,9 +2,9 @@
 
 import { useEffect, useRef } from 'react'
 import { CheckCircle, Circle } from 'lucide-react'
+import { enquiryTypeColour } from './enquiry-colours'
 import {
-  EnquiryInboxRecord, getEnquiryQueue, enquiryActionLabel, enquiryChannel,
-  isEnquiryAccepted, isEnquiryFollowUp, isEnquiryQuoteNeeded,
+  EnquiryInboxRecord, enquiryActionLabel, enquiryCategory, enquiryChannel,
 } from '@/lib/enquiry-inbox'
 
 export interface InboxListRecord extends EnquiryInboxRecord {
@@ -38,18 +38,15 @@ function EnquiryTile<T extends InboxListRecord>({ enquiry, selected, selecting, 
     held.current = true
     if (!selected) onSelect(enquiry.id)
   }
-  const queue = getEnquiryQueue(enquiry)
   const label = enquiryActionLabel(enquiry)
   const channel = enquiryChannel(enquiry)
-  const colour = queue === 'history' ? 'bg-gray-600 hover:bg-gray-700'
-    : isEnquiryAccepted(enquiry) ? 'bg-green-600 hover:bg-green-700'
-    : queue === 'waiting' ? 'bg-blue-600 hover:bg-blue-700'
-    : isEnquiryFollowUp(enquiry) ? 'bg-orange-600 hover:bg-orange-700'
-    : isEnquiryQuoteNeeded(enquiry) ? 'bg-purple-600 hover:bg-purple-700'
-    : 'bg-amber-600 hover:bg-amber-700'
+  const category = enquiryCategory(enquiry)
+  const colour = enquiryTypeColour(enquiry)
+  const description = category.label === label ? label : `${category.label} · ${label}`
   return <article data-enquiry-id={enquiry.id} className="aspect-square min-w-0">
     <button type="button" disabled={busy}
-      aria-label={`${selecting ? 'Select' : 'Open'} ${enquiry.customer_name} ${enquiry.enquiry_ref}`}
+      aria-label={`${selecting ? 'Select' : 'Open'} ${enquiry.customer_name} ${enquiry.enquiry_ref} · ${description}`}
+      title={description}
       aria-pressed={selecting ? selected : undefined}
       onPointerDown={event => {
         if (event.button !== 0 || event.isPrimary === false) return
@@ -69,7 +66,7 @@ function EnquiryTile<T extends InboxListRecord>({ enquiry, selected, selecting, 
         else onOpen(enquiry)
       }}
       style={{ touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
-      className={`relative h-full w-full rounded-xl shadow-md overflow-hidden p-3 flex flex-col text-left text-white transition-all select-none active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary disabled:opacity-50 ${colour} ${selected ? 'ring-4 ring-primary ring-offset-2 dark:ring-offset-gray-900' : ''}`}>
+      className={`relative h-full w-full rounded-xl shadow-md overflow-hidden p-3 flex flex-col text-left text-white transition-all select-none active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary disabled:opacity-50 ${colour.background} ${colour.hover} ${selected ? 'ring-4 ring-primary ring-offset-2 dark:ring-offset-gray-900' : ''}`}>
       <div className="flex w-full items-start gap-1 mb-2">
         <span className="min-w-0 flex-1 truncate text-[9px] min-[360px]:text-[10px] sm:text-xs font-black uppercase tracking-normal sm:tracking-wide opacity-90">{label}</span>
         {selecting && <span aria-hidden="true" className="shrink-0">{selected ? <CheckCircle className="h-5 w-5" /> : <Circle className="h-5 w-5 opacity-60" />}</span>}
