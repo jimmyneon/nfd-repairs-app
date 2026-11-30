@@ -26,18 +26,24 @@ const words = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
 const brand = (value: string) => {
   const v = words(value)
   if (/^(apple|iphone|ipad)$/.test(v)) return 'apple'
-  if (/^sony(?: playstation)?$/.test(v)) return 'sony'
+  if (/^sony(?: playstation| xperia)?$/.test(v)) return 'sony'
   if (/^microsoft(?: xbox)?$/.test(v)) return 'microsoft'
   if (/^samsung(?: galaxy(?: tab)?)?$/.test(v)) return 'samsung'
+  if (/^motorola(?: moto)?$/.test(v)) return 'motorola'
+  if (/^(nokia|hmd|nokia hmd)$/.test(v)) return 'nokia'
+  if (/^xiaomi(?: redmi)?$/.test(v)) return 'xiaomi'
+  if (/^nintendo(?: switch)?$/.test(v)) return 'nintendo'
+  if (/^amazon(?: fire)?$/.test(v)) return 'amazon'
+  if (/^lenovo(?: tab)?$/.test(v)) return 'lenovo'
   if (/^(unknown|unspecified|other)$/.test(v)) return ''
   return v
 }
 
 export function normalisePriceModel(value: string, make: string): string {
-  let v = words(value).replace(/^apple /, '').replace(/\bps\s*([345])\b/g, 'playstation $1')
+  let v = words(value.replace(/\+/g, ' plus ')).replace(/^apple /, '').replace(/\bps\s*([345])\b/g, 'playstation $1')
   v = v.replace(/\b(\d+)(st|nd|rd|th) generation\b/g, '$1')
   const b = brand(make)
-  for (const prefix of [b, b === 'samsung' ? 'galaxy' : '', b === 'google' ? 'google' : ''].filter(Boolean)) {
+  for (const prefix of [b, b === 'samsung' ? 'galaxy' : '', b === 'motorola' ? 'moto' : '', b === 'lenovo' ? 'tab' : ''].filter(Boolean)) {
     if (v.startsWith(prefix + ' ')) v = v.slice(prefix.length + 1)
   }
   return v

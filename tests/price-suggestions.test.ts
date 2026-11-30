@@ -29,6 +29,22 @@ describe('repair price matching', () => {
     expect(samePriceDevice(q, 'Samsung Galaxy', 'A15', 'Phone')).toBe(true)
     expect(samePriceDevice(q, 'Samsung Galaxy Tab', 'A15', 'Tablet')).toBe(false)
   })
+  it('keeps Plus models separate from the base model when staff type a +', () => {
+    const q = { ...query, make: 'Samsung', model: 'Galaxy S24+' }
+    expect(samePriceDevice(q, 'Samsung Galaxy', 'S24 Plus', 'Phone')).toBe(true)
+    expect(samePriceDevice(q, 'Samsung Galaxy', 'S24', 'Phone')).toBe(false)
+  })
+  it.each([
+    ['Motorola', 'Moto G22', 'Motorola Moto', 'G22', 'phone'],
+    ['Sony', 'Xperia 10 VI', 'Sony Xperia', 'Xperia 10 VI', 'phone'],
+    ['Nokia', 'Nokia G22', 'Nokia / HMD', 'Nokia G22', 'phone'],
+    ['Xiaomi', 'Redmi Note 13', 'Xiaomi / Redmi', 'Redmi Note 13', 'phone'],
+    ['Nintendo Switch', 'Switch OLED', 'Nintendo', 'Switch OLED', 'console'],
+    ['Amazon', 'Fire HD 10', 'Amazon Fire', 'Fire HD 10', 'tablet'],
+    ['Lenovo', 'Tab M10', 'Lenovo Tab', 'M10', 'tablet'],
+  ])('recognises the website brand spelling for %s %s', (make, model, websiteMake, websiteModel, deviceType) => {
+    expect(samePriceDevice({ ...query, make, model, deviceType }, websiteMake, websiteModel, deviceType)).toBe(true)
+  })
   it('keeps charging-port cleaning and replacement separate', () => {
     expect(priceRepairKind('Charging Port Service')).not.toBe(priceRepairKind('Charging port replacement'))
     expect(priceRepairKind('Port service')).toBe(priceRepairKind('Charging Port Service'))
