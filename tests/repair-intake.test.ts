@@ -68,6 +68,37 @@ afterEach(() => {
 })
 
 describe('quick repair intake', () => {
+  it('leaves the price blank until accepted, then lets staff edit it before handover', async () => {
+    const fetchPrice = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      website: [{ id: 'ps5-hdmi', label: 'HDMI port replacement', price: 75, detail: 'Website price' }],
+      history: [], websiteUnavailable: false, historyUnavailable: false,
+    }) })
+    vi.stubGlobal('fetch', fetchPrice)
+    await mount(); await choose('PS5 HDMI port replacement')
+    await act(async () => { await vi.advanceTimersByTimeAsync(450) })
+    expect(fetchPrice).toHaveBeenCalledOnce()
+    expect(field('price_total').props.value).toBe('')
+    await click('Use website price £75.00 for HDMI port replacement')
+    expect(field('price_total').props.value).toBe('75')
+    await change('price_total', '89'); await submit()
+    const params = new URL(mocks.push.mock.calls[0][0], 'https://example.test').searchParams
+    expect(params.get('price_total')).toBe('89')
+  })
+
+  it('does not overwrite a manually entered price when suggestions arrive or the model changes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      website: [{ id: 'battery', label: 'Battery', price: 55, detail: 'Website price' }],
+      history: [], websiteUnavailable: false, historyUnavailable: false,
+    }) }))
+    await mount(); await choose('iPhone battery'); await change('device_model', 'iPhone 12')
+    await change('price_total', '50')
+    await act(async () => { await vi.advanceTimersByTimeAsync(450) })
+    expect(field('price_total').props.value).toBe('50')
+    await change('device_model', 'iPhone 13')
+    await act(async () => { await vi.advanceTimersByTimeAsync(450) })
+    expect(field('price_total').props.value).toBe('50')
+  })
+
   it('keeps the ten shortcuts behind one button and closing changes nothing', async () => {
     await mount()
     expect(root!.root.findAllByType('aside')).toHaveLength(0)
