@@ -13,6 +13,7 @@ interface NavLink {
 }
 
 interface NavDropdownProps {
+  compactOnMobile?: boolean
   unreadCount?: number
   warrantyCount?: number
   sendInCount?: number
@@ -20,7 +21,7 @@ interface NavDropdownProps {
   unreadMessageCount?: number
 }
 
-export default function NavDropdown({ unreadCount = 0, warrantyCount = 0, sendInCount = 0, enquiryCount = 0, unreadMessageCount = 0 }: NavDropdownProps) {
+export default function NavDropdown({ compactOnMobile = false, unreadCount = 0, warrantyCount = 0, sendInCount = 0, enquiryCount = 0, unreadMessageCount = 0 }: NavDropdownProps) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -61,20 +62,20 @@ export default function NavDropdown({ unreadCount = 0, warrantyCount = 0, sendIn
     <div ref={ref} className="relative">
       {/* Primary actions always visible */}
       <div className="flex items-center gap-2">
-        <Link href="/app/jobs/create" className="w-14 h-14 flex items-center justify-center rounded-xl bg-primary text-white hover:bg-primary-dark transition-colors active:scale-90" title="Create New Job">
+        <Link href="/app/jobs/create" className={`${compactOnMobile ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-14 h-14'} flex items-center justify-center rounded-xl bg-primary text-white hover:bg-primary-dark transition-colors active:scale-90`} title="Create New Job">
           <Plus className="h-6 w-6" />
         </Link>
-        <Link href="/app/qr-display" className="w-14 h-14 flex items-center justify-center rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors active:scale-90" title="Walk-In QR Code">
+        <Link href="/app/qr-display" className={`w-14 h-14 ${compactOnMobile ? 'hidden sm:flex' : 'flex'} items-center justify-center rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors active:scale-90`} title="Walk-In QR Code">
           <Smartphone className="h-6 w-6" />
         </Link>
-        <Link href="/app/send-link" className="w-14 h-14 flex items-center justify-center rounded-xl bg-green-600 text-white hover:bg-green-700 transition-colors active:scale-90" title="Send Customer Form">
+        <Link href="/app/send-link" className={`w-14 h-14 ${compactOnMobile ? 'hidden sm:flex' : 'flex'} items-center justify-center rounded-xl bg-green-600 text-white hover:bg-green-700 transition-colors active:scale-90`} title="Send Customer Form">
           <MessageSquareText className="h-6 w-6" />
         </Link>
 
         {/* Dropdown trigger */}
         <button
           onClick={() => setOpen(!open)}
-          className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors active:scale-90"
+          className={`${compactOnMobile ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-14 h-14'} flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors active:scale-90`}
           title="More"
           aria-label="More menu"
           aria-expanded={open}

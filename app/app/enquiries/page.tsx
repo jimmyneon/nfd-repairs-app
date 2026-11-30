@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { renderSmsTemplate, getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
 import { ENQUIRY_SEARCH_MAX_LENGTH, matchesEnquirySearch } from '@/lib/enquiry-search'
-import { ENQUIRY_PAGE_SIZE, EnquiryView, compareEnquiries, enquiryNextStep, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
+import { EnquiryView, compareEnquiries, enquiryNextStep, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
 import EnquiryInboxList from '@/components/EnquiryInboxList'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import ConversationThread from '@/components/ConversationThread'
@@ -118,7 +118,6 @@ function EnquiriesContent() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [inboxView, setInboxView] = useState<EnquiryView>('inbox')
-  const [listPage, setListPage] = useState(1)
   const [reviewMessage, setReviewMessage] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [selectedEnquiry, setSelectedEnquiry] = useState<Enquiry | null>(null)
@@ -226,10 +225,15 @@ function EnquiriesContent() {
   }, [])
 
   useEffect(() => {
-    setListPage(1)
     setSelectedIds(new Set())
     setConfirmingDelete(false)
   }, [searchTerm, statusFilter, inboxView])
+
+  useEffect(() => {
+    if (!reviewMessage || /could not|failed/i.test(reviewMessage)) return
+    const timer = setTimeout(() => setReviewMessage(''), 4000)
+    return () => clearTimeout(timer)
+  }, [reviewMessage])
 
   const loadEnquiries = async () => {
     const loadState = enquiryLoad.current
@@ -394,9 +398,7 @@ function EnquiriesContent() {
     if (statusFilter !== 'all' && getJourneyStage(enquiry).key !== statusFilter) return false
     return true
   }).sort(compareEnquiries), [enquiries, inboxView, searchTerm, statusFilter])
-  const pageCount = Math.max(1, Math.ceil(filteredEnquiries.length / ENQUIRY_PAGE_SIZE))
-  const currentPage = Math.min(listPage, pageCount)
-  const visibleEnquiries = filteredEnquiries.slice((currentPage - 1) * ENQUIRY_PAGE_SIZE, currentPage * ENQUIRY_PAGE_SIZE)
+  const visibleEnquiries = filteredEnquiries
   const changeView = (view: EnquiryView) => { setInboxView(view); setStatusFilter('all') }
 
   const getTileSummary = (e: Enquiry): string => {
@@ -718,7 +720,7 @@ function EnquiriesContent() {
     const updated = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     const saved = new Map(updated.map(e => [e.id, e]))
     setEnquiries(current => current.map(e => saved.get(e.id) || e))
-    setSelectedIds(new Set(eligible.filter(e => !saved.has(e.id)).map(e => e.id)))
+    setSelectedIds(current => current.size ? new Set(eligible.filter(e => !saved.has(e.id)).map(e => e.id)) : current)
     if (selectedEnquiry && saved.has(selectedEnquiry.id)) {
       setShowDetail(false)
       setSelectedEnquiry(null)
@@ -863,22 +865,22 @@ function EnquiriesContent() {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2" aria-label="Enquiry queues">
+          <div className="flex gap-2" aria-label="Enquiry queues">
             {([
-              ['inbox', 'To deal with', queueCounts.inbox],
-              ['waiting', 'Waiting on customer', queueCounts.waiting],
+              ['inbox', 'To do', queueCounts.inbox],
+              ['waiting', 'Waiting', queueCounts.waiting],
               ['history', 'History', queueCounts.history],
             ] as const).map(([view, label, count]) => (
               <button key={view} type="button" onClick={() => changeView(view)} aria-pressed={inboxView === view}
-                className={`rounded-xl px-2 py-3 text-xs sm:text-sm font-bold transition-colors ${inboxView === view ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'}`}>
-                <span className="block">{label}</span><span className="mt-1 block text-lg">{count}</span>
+                className={`flex flex-1 min-w-0 items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs sm:text-sm font-bold transition-colors ${inboxView === view ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'}`}>
+                <span className="truncate">{label}</span><span className="shrink-0 opacity-75">{count}</span>
               </button>
             ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs text-gray-600 dark:text-gray-300">Show{' '}
               <select aria-label="Filter enquiry stage" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
-                className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 p-2 text-sm">
+                className="max-w-[140px] sm:max-w-none rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 p-2 text-sm">
                 <option value="all">All in this view</option>
                 {(inboxView === 'inbox' || inboxView === 'all') && <>
                 <option value="accepted">Accepted — check stock</option>
@@ -899,26 +901,23 @@ function EnquiriesContent() {
               </select>
             </label>
             <button type="button" onClick={() => changeView(inboxView === 'all' ? 'inbox' : 'all')}
+              aria-label={inboxView === 'all' ? 'Return to outstanding enquiries' : 'Search all enquiries, including history'}
+              aria-pressed={inboxView === 'all'}
               className="text-xs font-bold text-primary underline">
-              {inboxView === 'all' ? 'Back to outstanding work' : 'Search all enquiries, including history'}
+              {inboxView === 'all' ? 'Outstanding only' : 'Include history'}
             </button>
           </div>
         </div>
       </header>
 
       <main className={`mx-auto max-w-4xl p-4 ${selectedIds.size ? 'pb-40' : ''}`}>
-        <div className="mb-4">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-            {inboxView === 'inbox' ? 'To deal with' : inboxView === 'waiting' ? 'Waiting on customer' : inboxView === 'history' ? 'Enquiry history' : 'All enquiries'}
-          </h2>
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {inboxView === 'inbox' ? 'Review new enquiries, reply to customer updates and book accepted repairs. Dealt-with and dismissed items stay in history.'
-              : inboxView === 'waiting' ? 'Quotes and information have been sent. These are waiting for a customer response.'
-              : inboxView === 'history' ? 'Dealt-with, dismissed and booked enquiries. Open any record to review it or restore it.'
-              : 'Search every enquiry, including those already dealt with or dismissed.'}
-          </p>
+        <div className="mb-3 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <span>{filteredEnquiries.length} {searchTerm ? 'matches' : 'enquiries'}</span>
+          {reviewMessage ? <span role="status" className="flex min-w-0 items-center gap-1 text-primary">
+            <span className="truncate">{reviewMessage}</span>
+            <button type="button" aria-label="Dismiss enquiry status" onClick={() => setReviewMessage('')} className="p-1"><X className="h-3 w-3" /></button>
+          </span> : <span>{selectedIds.size ? `${selectedIds.size} selected` : 'Hold a tile to select'}</span>}
         </div>
-        {reviewMessage && <div role="status" className="mb-4 rounded-xl bg-blue-50 dark:bg-blue-900/20 p-3 text-sm text-blue-900 dark:text-blue-200">{reviewMessage}</div>}
         {loadFailed && <div role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
           Could not load all enquiries. <button type="button" onClick={loadEnquiries} className="font-bold underline">Try again</button>
         </div>}
@@ -927,15 +926,9 @@ function EnquiriesContent() {
             <Mail className="mx-auto h-10 w-10 text-gray-300" />
             {!loadFailed && <p className="mt-3 text-gray-600 dark:text-gray-300">{searchTerm || statusFilter !== 'all' ? 'No matching enquiries in this view.' : inboxView === 'inbox' ? 'You’re up to date — nothing to deal with.' : 'No enquiries in this view.'}</p>}
           </div> : <>
-            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">Showing {(currentPage - 1) * ENQUIRY_PAGE_SIZE + 1}–{Math.min(currentPage * ENQUIRY_PAGE_SIZE, filteredEnquiries.length)} of {filteredEnquiries.length}{searchTerm ? ' matches' : ' enquiries'}</p>
             <EnquiryInboxList enquiries={visibleEnquiries} selectedIds={selectedIds} busy={bulkUpdating}
-              onOpen={openDetail} onSelect={toggleSelected} onHandled={handleMarkDealtWith}
+              onOpen={openDetail} onSelect={toggleSelected}
               summary={getTileSummary} stage={getStatusLabel} />
-            {pageCount > 1 && <nav aria-label="Enquiry pages" className="mt-5 flex items-center justify-between gap-3">
-              <button type="button" disabled={currentPage === 1} onClick={() => { setListPage(currentPage - 1); setSelectedIds(new Set()) }} className="rounded-lg border px-4 py-2 font-bold text-primary disabled:opacity-40">Previous</button>
-              <span className="text-sm text-gray-600 dark:text-gray-300">Page {currentPage} of {pageCount}</span>
-              <button type="button" disabled={currentPage === pageCount} onClick={() => { setListPage(currentPage + 1); setSelectedIds(new Set()) }} className="rounded-lg border px-4 py-2 font-bold text-primary disabled:opacity-40">Next</button>
-            </nav>}
           </>}
       </main>
 
@@ -950,7 +943,7 @@ function EnquiriesContent() {
                   onClick={() => setSelectedIds(new Set(visibleEnquiries.map(e => e.id)))}
                   className="text-sm font-bold text-primary"
                 >
-                  Select this page
+                  Select all shown
                 </button>
                 <button
                   onClick={() => { setSelectedIds(new Set()); setConfirmingDelete(false) }}

@@ -54,15 +54,19 @@ const row = (id: string, extra: any = {}) => ({
 })
 const text = (node: any): string => typeof node === 'string' ? node : (node?.children || []).map(text).join('')
 const button = (label: string) => {
-  const found = root!.root.findAllByType('button').find(node => text(node).includes(label))
+  const found = root!.root.findAllByType('button').find(node => text(node).includes(label) || String(node.props['aria-label'] || '').includes(label))
   if (!found) throw Error('Missing button: ' + label)
   return found
 }
 const ids = () => root!.root.findAllByType('article').map(node => node.props['data-enquiry-id'])
 const click = async (label: string) => { await act(async () => { await button(label).props.onClick() }) }
+const tile = (id: string) => root!.root.findAllByType('article').find(node => node.props['data-enquiry-id'] === id)!.findByType('button')
+const open = async (id: string) => { await act(async () => tile(id).props.onClick({ preventDefault() {} })) }
+const hold = async (id: string) => { await act(async () => { tile(id).props.onPointerDown({ button: 0, isPrimary: true, clientX: 0, clientY: 0 }); await vi.advanceTimersByTimeAsync(500) }) }
 const mount = async () => { await act(async () => { root = TestRenderer.create(React.createElement(Page)) }) }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   state.rows = [row('new'), row('accepted', { status: 'approved', proceed_with_repair: true }),
     row('waiting', { quote_sent_at: '2026-11-29T10:00:00Z' }),
     row('handled', { staff_handled_at: '2026-11-29T11:00:00Z' }),
@@ -71,21 +75,20 @@ beforeEach(() => {
   vi.stubGlobal('window', { location: { search: '' } })
   vi.stubGlobal('alert', vi.fn())
 })
-afterEach(() => { if (root) act(() => root!.unmount()); root = null; vi.unstubAllGlobals() })
+afterEach(() => { if (root) act(() => root!.unmount()); root = null; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('enquiry inbox interactions', () => {
   it('opens on outstanding work and separates waiting and history', async () => {
     await mount()
     expect(ids()).toEqual(['accepted', 'new'])
-    await click('Waiting on customer')
+    await click('Waiting')
     expect(ids()).toEqual(['waiting'])
     await click('History')
     expect(new Set(ids())).toEqual(new Set(['handled', 'dismissed', 'booked']))
   })
   it('moves dealt-with quotes out immediately, persists across reloads and preserves acceptance', async () => {
     await mount()
-    const article = root!.root.findAllByType('article').find(node => node.props['data-enquiry-id'] === 'accepted')!
-    await act(async () => { await article.findAllByType('button').find(node => text(node) === 'Dealt with')!.props.onClick() })
+    await open('accepted'); await click('Mark dealt with')
     expect(ids()).toEqual(['new'])
     expect(state.rows.find(row => row.id === 'accepted')).toMatchObject({ status: 'approved', proceed_with_repair: true })
     expect(state.updates[0].payload).not.toHaveProperty('status')
@@ -96,7 +99,7 @@ describe('enquiry inbox interactions', () => {
   it('keeps records visible when saving fails or a new customer update wins the race', async () => {
     state.fail = true
     await mount()
-    await click('Dealt with')
+    await open('accepted'); await click('Mark dealt with')
     expect(ids()).toContain('accepted')
     expect(text(root!.toJSON())).toContain('could not be updated or have new activity')
     expect(state.updates[0].filters.updated_at).toBe('2026-11-29T10:00:00Z')
@@ -105,7 +108,7 @@ describe('enquiry inbox interactions', () => {
   it('detects a stale review without hiding a new reply', async () => {
     state.stale = true
     await mount()
-    await click('Dealt with')
+    await open('accepted'); await click('Mark dealt with')
     expect(ids()).toContain('accepted')
     expect(state.rows[1].staff_handled_at).toBeUndefined()
   })
@@ -115,8 +118,8 @@ describe('enquiry inbox interactions', () => {
     expect(ids()).toEqual([])
     await click('Search all enquiries')
     expect(ids()).toEqual(['handled'])
-    await click('Return to inbox')
-    await click('To deal with')
+    await open('handled'); await click('Return to inbox')
+    await click('To do')
     expect(ids()).toEqual(['handled'])
   })
   it('moves dismissed enquiries out and restores them without a deep link reopening the panel', async () => {
@@ -132,21 +135,32 @@ describe('enquiry inbox interactions', () => {
     const archived = root!.root.findAllByType('article').find(node => node.props['data-enquiry-id'] === 'new')!
     await act(async () => archived.findAllByType('button')[0].props.onClick())
     await click('Restore Enquiry')
-    await click('To deal with')
+    await click('To do')
     expect(ids()).toContain('new')
   })
-  it('limits each page and selects only visible records', async () => {
+  it('shows one continuous grid and only enters bulk selection on a long press', async () => {
     state.rows = Array.from({ length: 65 }, (_, index) => row(`quote-${String(index).padStart(2, '0')}`))
     await mount()
-    expect(ids()).toHaveLength(30)
-    await click('Next')
-    expect(ids()).toHaveLength(30)
-    expect(ids()[0]).toBe('quote-30')
-    await act(async () => root!.root.findAllByType('input').find(node => node.props.type === 'checkbox')!.props.onChange())
-    await click('Select this page')
-    await click('Dealt With')
-    expect(state.updates).toHaveLength(30)
-    expect(state.updates.every(update => Number(update.filters.id.slice(-2)) >= 30 && Number(update.filters.id.slice(-2)) < 60)).toBe(true)
+    expect(ids()).toHaveLength(65)
+    expect(root!.root.findAllByType('input').filter(node => node.props.type === 'checkbox')).toHaveLength(0)
+    expect(root!.root.findAllByType('nav')).toHaveLength(0)
+    expect(text(root!.toJSON())).not.toContain('Select all shown')
+    await hold('quote-00')
+    expect(text(root!.toJSON())).toContain('1 selected')
+    await click('Select all shown'); await click('Dealt With')
+    expect(state.updates).toHaveLength(65)
+    expect(text(root!.toJSON())).not.toContain('Select all shown')
+  })
+
+  it('opens details on a normal tap and cancels bulk mode back to normal tapping', async () => {
+    await mount(); await open('new')
+    expect(root!.root.findAllByType('aside')).toHaveLength(1)
+    // A separate mount represents closing the detail sheet.
+    act(() => root!.unmount()); root = null
+    await mount(); await hold('accepted')
+    expect(root!.root.findAllByType('aside')).toHaveLength(0)
+    await click('Cancel'); await open('new')
+    expect(root!.root.findAllByType('aside')).toHaveLength(1)
   })
 
   it('saves internal notes without pretending to have replied or changing customer approval', async () => {
