@@ -78,7 +78,7 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
           switch (table) {
             case 'enquiries':
               if (state.enquiriesError) return { data: null, error: state.enquiriesError }
-              return { data: state.enquiries ?? [], error: null }
+              return { data: (state.enquiries ?? []).filter(e => !e.status || !q._in.status || q._in.status.includes(e.status)), error: null }
             case 'jobs':
               if (q._count) return { data: null, count: state.jobCount ?? 0, error: null }
               if (q._in.status) return { data: state.workloadJobs ?? [], error: null }
@@ -159,6 +159,16 @@ describe('sms/reply routing', () => {
     mocks.smsConfigured.mockReturnValue(true)
   })
   afterEach(() => vi.unstubAllEnvs())
+
+  it.each(['pending', 'rejected'])('captures a new reply on a %s enquiry even when its existing notes are plain text', async status => {
+    setup({ enquiries: [openEnquiry({ status, customer_notes: 'Customer originally asked about cracked glass' })], jobs: [] })
+    const response = await post(PHONE, 'The glass is cracked on both sides')
+    expect(response.status).toBe(200)
+    expect((await response.json()).routed_to).toBe('enquiry_unclear')
+    const notes = caps.enquiries_updates.find(update => update.row.customer_notes)?.row.customer_notes
+    expect(notes[0]).toEqual({ type: 'note', message: 'Customer originally asked about cracked glass' })
+    expect(notes[1]).toMatchObject({ type: 'customer_sms', message: 'The glass is cracked on both sides' })
+  })
 
   it('links a superseded open enquiry to the job and handles SMS quote approval (staff in conversation → no SMS)', async () => {
     setup({ enquiries: [openEnquiry()], jobs: [realJob()], staffSmsCount: 2 })

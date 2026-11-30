@@ -11,6 +11,7 @@ import QRScanner from '@/components/QRScanner'
 import EnhancedJobTile from '@/components/EnhancedJobTile'
 import CustomerWaitingBanner from '@/components/CustomerWaitingBanner'
 import NavDropdown from '@/components/NavDropdown'
+import { getEnquiryQueue, isEnquiryAccepted, isEnquiryQuoteNeeded } from '@/lib/enquiry-inbox'
 import { groupJobsByAction, JobWithMetrics, ActionGroup, getHoursInStatus } from '@/lib/job-utils'
 
 export const dynamic = 'force-dynamic'
@@ -207,35 +208,22 @@ export default function JobsListPageV2() {
   }
 
   const loadEnquiryCount = async () => {
-    const { count } = await supabase
-      .from('enquiries')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'pending')
-
-    setEnquiryCount(count || 0)
-
-    // Load approved enquiries for banner
-    const { data: approved } = await supabase
-      .from('enquiries')
-      .select('enquiry_ref, customer_name, device_make, device_model, quoted_price, created_at, updated_at')
-      .eq('status', 'approved')
-      .order('updated_at', { ascending: false })
-    setApprovedEnquiries(approved || [])
-
-    // Load personalised-quote enquiries still awaiting a staff response:
-    // repair_quote, no price set yet, still 'pending' (excludes dismissed,
-    // converted, approved, and info/inspection-requested), and not already
-    // accepted/reserved/converted via flags — same rules as the enquiries page
-    const { data: pendingQuotes } = await supabase
-      .from('enquiries')
-      .select('enquiry_ref, customer_name, device_make, device_model, repair_type, repair_reserved, proceed_with_repair, converted_to_job, converted_job_id')
-      .eq('enquiry_type', 'repair_quote')
-      .is('quoted_price', null)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false })
-    setPendingQuoteEnquiries((pendingQuotes || []).filter((e: any) =>
-      !e.repair_reserved && !e.proceed_with_repair && !e.converted_to_job && !e.converted_job_id
-    ))
+    // Match the enquiry inbox exactly, including accepted repairs and replies.
+    // Paginate so older outstanding enquiries are not silently excluded.
+    const rows: any[] = []
+    const pageSize = 500
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase.from('enquiries')
+        .select('*').order('created_at', { ascending: false }).order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1)
+      if (error || !data) return
+      rows.push(...data)
+      if (data.length < pageSize) break
+    }
+    const outstanding = rows.filter(e => getEnquiryQueue(e) === 'inbox')
+    setEnquiryCount(outstanding.length)
+    setApprovedEnquiries(outstanding.filter(isEnquiryAccepted))
+    setPendingQuoteEnquiries(outstanding.filter(isEnquiryQuoteNeeded))
   }
 
   const loadUnreadMessageCount = async () => {

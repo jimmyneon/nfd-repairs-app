@@ -1,12 +1,14 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { Search, Home, Plus, Wrench, Briefcase, Code, MessageSquare, Mail, CheckCircle, Clock, ChevronDown, Send, ArrowRight, Phone, X, Stethoscope, Eye, PoundSterling, Store, Monitor, Pencil, Trash2, CalendarCheck } from 'lucide-react'
 import Link from 'next/link'
 import { renderSmsTemplate, getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
 import { ENQUIRY_SEARCH_MAX_LENGTH, matchesEnquirySearch } from '@/lib/enquiry-search'
+import { ENQUIRY_PAGE_SIZE, EnquiryView, compareEnquiries, enquiryNextStep, getEnquiryQueue, isEnquiryAccepted, isEnquiryConverted, isEnquiryFollowUp, isEnquiryQuoteNeeded, hasEnquiryQuoteBeenSent } from '@/lib/enquiry-inbox'
+import EnquiryInboxList from '@/components/EnquiryInboxList'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import ConversationThread from '@/components/ConversationThread'
 
@@ -75,6 +77,10 @@ interface Enquiry {
   dropoff_note?: string | null
   dropoff_status?: string | null
   additional_repairs?: Array<{ repair: string; display_name: string; price: number }> | null
+  staff_review_requested_at?: string | null
+  staff_handled_at?: string | null
+  customer_activity_at?: string | null
+  quote_sent_at?: string | null
   responded_at?: string | null
   updated_at?: string | null
   commitment_type?: string | null
@@ -108,16 +114,17 @@ const TYPE_CONFIG: Record<string, { label: string; icon: typeof Wrench; color: s
 
 function EnquiriesContent() {
   const [enquiries, setEnquiries] = useState<Enquiry[]>([])
-  const [filteredEnquiries, setFilteredEnquiries] = useState<Enquiry[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
+  const [inboxView, setInboxView] = useState<EnquiryView>('inbox')
+  const [listPage, setListPage] = useState(1)
+  const [reviewMessage, setReviewMessage] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [selectedEnquiry, setSelectedEnquiry] = useState<Enquiry | null>(null)
   const [showDetail, setShowDetail] = useState(false)
   const [responseText, setResponseText] = useState('')
   const [responding, setResponding] = useState(false)
-  const [showFilters, setShowFilters] = useState(false)
   const [smsTemplates, setSmsTemplates] = useState<{key: string, body: string}[]>([])
   const [showTemplatePicker, setShowTemplatePicker] = useState(false)
   const [smsMessage, setSmsMessage] = useState('')
@@ -175,8 +182,7 @@ function EnquiriesContent() {
   const [editStatus, setEditStatus] = useState('')
   const [editNotes, setEditNotes] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const didLongPress = useRef(false)
+  const openedEnquiryRef = useRef<string | null>(null)
   const enquiryLoad = useRef({ sequence: 0 })
   const supabase = createClient() as any
 
@@ -198,9 +204,10 @@ function EnquiriesContent() {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
     const ref = params.get('ref')
-    if (ref && enquiries.length > 0) {
+    if (ref && openedEnquiryRef.current !== ref && enquiries.length > 0) {
       const found = enquiries.find(e => e.enquiry_ref === ref)
       if (found) {
+        openedEnquiryRef.current = ref
         setSelectedEnquiry(found)
         setResponseText(found.staff_notes || '')
         setShowDetail(true)
@@ -219,40 +226,10 @@ function EnquiriesContent() {
   }, [])
 
   useEffect(() => {
-    let filtered = enquiries
-    if (searchTerm.trim()) {
-      filtered = filtered.filter(e => matchesEnquirySearch(e, searchTerm))
-    }
-    if (statusFilter !== 'all') {
-      if (statusFilter === 'action_needed') {
-        filtered = filtered.filter(e => isActionNeeded(e))
-      } else if (statusFilter === 'follow_up') {
-        filtered = filtered.filter(e => isFollowUp(e))
-      } else if (statusFilter === 'personalised_quote') {
-        filtered = filtered.filter(e => isPersonalisedQuoteNeeded(e))
-      } else if (statusFilter === 'accepted') {
-        filtered = filtered.filter(e => isAccepted(e))
-      } else if (statusFilter === 'quote_viewed') {
-        filtered = filtered.filter(e => getJourneyStage(e).key === 'quote_viewed')
-      } else if (statusFilter === 'quote_sent') {
-        filtered = filtered.filter(e => getJourneyStage(e).key === 'quote_sent')
-      } else if (statusFilter === 'booked') {
-        filtered = filtered.filter(e => isConverted(e))
-      } else if (statusFilter === 'dismissed') {
-        filtered = filtered.filter(e => e.status === 'rejected' && !isAccepted(e) && !isConverted(e))
-      } else {
-        filtered = filtered.filter(e => e.status === statusFilter)
-      }
-    }
-    // Sort by priority: action needed first, then pending, then everything else
-    const sorted = [...filtered].sort((a, b) => {
-      const aPriority = getPriority(a)
-      const bPriority = getPriority(b)
-      if (aPriority !== bPriority) return aPriority - bPriority
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    })
-    setFilteredEnquiries(sorted)
-  }, [enquiries, searchTerm, statusFilter])
+    setListPage(1)
+    setSelectedIds(new Set())
+    setConfirmingDelete(false)
+  }, [searchTerm, statusFilter, inboxView])
 
   const loadEnquiries = async () => {
     const loadState = enquiryLoad.current
@@ -279,13 +256,9 @@ function EnquiriesContent() {
     }
 
     setEnquiries(rows)
+    setSelectedEnquiry(current => current ? rows.find(e => e.id === current.id) || current : null)
     setLoadFailed(false)
     setLoading(false)
-  }
-
-  const handleStatusChange = async (enquiryId: string, newStatus: string) => {
-    await supabase.from('enquiries').update({ status: newStatus, updated_at: new Date().toISOString() }).eq('id', enquiryId)
-    loadEnquiries()
   }
 
   const handleDismissToggle = async (enquiry: Enquiry) => {
@@ -293,20 +266,24 @@ function EnquiriesContent() {
       alert('Accepted or booked enquiries cannot be dismissed.')
       return
     }
-
+    if (bulkUpdating) return
+    setBulkUpdating(true)
     const nextStatus = enquiry.status === 'rejected' ? 'pending' : 'rejected'
-    const updatedAt = new Date().toISOString()
-    const { error } = await supabase
-      .from('enquiries')
-      .update({ status: nextStatus, updated_at: updatedAt })
+    let query = supabase.from('enquiries')
+      .update({ status: nextStatus, staff_handled_at: null, ...(nextStatus === 'pending' ? { staff_review_requested_at: new Date().toISOString() } : {}), updated_at: new Date().toISOString() })
       .eq('id', enquiry.id)
-
-    if (error) {
-      alert('Could not update this enquiry. Please try again.')
+    query = enquiry.updated_at ? query.eq('updated_at', enquiry.updated_at) : query.is('updated_at', null)
+    const { data, error } = await query.select('*').maybeSingle()
+    setBulkUpdating(false)
+    if (error || !data) {
+      setReviewMessage(error ? 'Could not update this enquiry. Please try again.' : 'This enquiry changed while you were viewing it. Please review the latest update.')
+      loadEnquiries()
       return
     }
-
-    setSelectedEnquiry({ ...enquiry, status: nextStatus, updated_at: updatedAt })
+    setEnquiries(current => current.map(e => e.id === data.id ? data : e))
+    setShowDetail(false)
+    setSelectedEnquiry(null)
+    setReviewMessage(nextStatus === 'rejected' ? 'Dismissed — moved to history.' : 'Restored — ready to review.')
     loadEnquiries()
   }
 
@@ -315,22 +292,23 @@ function EnquiriesContent() {
     setResponding(true)
     const { error } = await supabase
       .from('enquiries')
-      .update({ staff_response: responseText, status: 'more_info_requested', responded_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .update({ staff_notes: responseText, updated_at: new Date().toISOString() })
       .eq('id', selectedEnquiry.id)
     if (!error) {
       setShowDetail(false)
       setResponseText('')
       setSelectedEnquiry(null)
+      loadEnquiries()
+    } else {
+      setReviewMessage('Could not save notes. Your changes are still here; please try again.')
     }
     setResponding(false)
   }
 
-  const isConverted = (e: Enquiry) => Boolean(e.converted_job_id || e.converted_to_job)
-  const isAccepted = (e: Enquiry) => !isConverted(e) && e.enquiry_type === 'repair_quote' && (
-    e.status === 'approved' || e.status === 'converted' || Boolean(e.repair_reserved || e.proceed_with_repair)
-  )
-  const isFollowUp = (e: Enquiry) => e.enquiry_type === 'repair_quote' && e.status !== 'rejected' && !isConverted(e) && !isAccepted(e) && Boolean(e.hesitation_reason || e.customer_budget != null || e.part_reserved)
-  const hasQuoteBeenSent = (e: Enquiry) => Boolean(e.quote_sent_method && e.quote_sent_method !== 'none')
+  const isConverted = isEnquiryConverted
+  const isAccepted = isEnquiryAccepted
+  const isFollowUp = isEnquiryFollowUp
+  const hasQuoteBeenSent = hasEnquiryQuoteBeenSent
 
   // Day the customer hopes to bring the device in — structured columns when
   // present (add-enquiry-dropoff.sql), else parsed from the note the site
@@ -379,14 +357,11 @@ function EnquiriesContent() {
     && !isConverted(e)
     && !isAccepted(e)
     && e.status !== 'rejected'
-    && e.status !== 'more_info_requested'
     && !e.quoted_price
   // A personalised quote that still needs staff action. Once staff respond
   // (status leaves 'pending' — e.g. inspection request sent, info requested)
   // it stops counting as "Quote Needed" even though no price was sent.
-  const isPersonalisedQuoteNeeded = (e: Enquiry) =>
-    canSendQuote(e) && e.status === 'pending'
-  const isActionNeeded = (e: Enquiry) => isAccepted(e) || isFollowUp(e) || isPersonalisedQuoteNeeded(e)
+  const isPersonalisedQuoteNeeded = isEnquiryQuoteNeeded
 
   const getJourneyStage = (e: Enquiry): { key: string; label: string; detail: string } => {
     if (isConverted(e)) return { key: 'booked', label: 'Booked In', detail: 'Transferred to a repair job' }
@@ -402,27 +377,27 @@ function EnquiriesContent() {
       const method = e.quote_sent_method === 'both' ? 'text and email' : e.quote_sent_method
       return { key: 'quote_sent', label: 'Quote Sent', detail: `Customer requested the quote by ${method}` }
     }
+    if (e.quote_sent_method && e.quote_sent_method !== 'none') {
+      return { key: 'quote_check', label: 'Check quote delivery', detail: 'A quote was requested, but successful delivery has not been recorded.' }
+    }
     return { key: 'quote_viewed', label: 'Viewed · No Action', detail: 'Details submitted and quote revealed; no next action selected' }
   }
-  const getPriority = (e: Enquiry) => {
-    if (isAccepted(e)) return 0
-    if (isFollowUp(e)) return 1
-    if (isPersonalisedQuoteNeeded(e)) return 2
-    if (getJourneyStage(e).key === 'quote_sent') return 3
-    if (getJourneyStage(e).key === 'quote_viewed') return 4
-    if (e.status === 'pending') return 5
-    if (isConverted(e)) return 7
-    return 6
-  }
+  const queueCounts = enquiries.reduce((counts, enquiry) => {
+    counts[getEnquiryQueue(enquiry)]++
+    return counts
+  }, { inbox: 0, waiting: 0, history: 0 })
 
-  const acceptedCount = enquiries.filter(e => isAccepted(e)).length
-  const followUpCount = enquiries.filter(e => isFollowUp(e)).length
-  const personalisedQuoteCount = enquiries.filter(e => isPersonalisedQuoteNeeded(e)).length
-  const actionNeededCount = enquiries.filter(e => isActionNeeded(e)).length
-  const quoteViewedCount = enquiries.filter(e => getJourneyStage(e).key === 'quote_viewed').length
-  const quoteSentCount = enquiries.filter(e => getJourneyStage(e).key === 'quote_sent').length
-  const bookedCount = enquiries.filter(e => isConverted(e)).length
-  const dismissedCount = enquiries.filter(e => e.status === 'rejected' && !isAccepted(e) && !isConverted(e)).length
+  const filteredEnquiries = useMemo(() => enquiries.filter(enquiry => {
+    if (inboxView !== 'all' && getEnquiryQueue(enquiry) !== inboxView) return false
+    if (searchTerm.trim() && !matchesEnquirySearch(enquiry, searchTerm)) return false
+    if (statusFilter === 'handled') return Boolean(enquiry.staff_handled_at)
+    if (statusFilter !== 'all' && getJourneyStage(enquiry).key !== statusFilter) return false
+    return true
+  }).sort(compareEnquiries), [enquiries, inboxView, searchTerm, statusFilter])
+  const pageCount = Math.max(1, Math.ceil(filteredEnquiries.length / ENQUIRY_PAGE_SIZE))
+  const currentPage = Math.min(listPage, pageCount)
+  const visibleEnquiries = filteredEnquiries.slice((currentPage - 1) * ENQUIRY_PAGE_SIZE, currentPage * ENQUIRY_PAGE_SIZE)
+  const changeView = (view: EnquiryView) => { setInboxView(view); setStatusFilter('all') }
 
   const getTileSummary = (e: Enquiry): string => {
     if (e.enquiry_type === 'repair_quote') return `${e.device_make || ''} ${e.device_model || ''}`.trim() || 'Repair quote'
@@ -434,15 +409,6 @@ function EnquiriesContent() {
 
   const getStatusLabel = (e: Enquiry): string => {
     return getJourneyStage(e).label
-  }
-
-  const getTileBadge = (e: Enquiry): { text: string; color: string } | null => {
-    if (e.repair_reserved || e.proceed_with_repair) return { text: 'RESERVED', color: 'bg-green-500' }
-    if (e.part_reserved) return { text: 'PART HELD', color: 'bg-blue-500' }
-    if (e.commitment_type === 'remind_later' && e.status === 'pending') return { text: 'REMIND LATER', color: 'bg-indigo-500' }
-    if (e.hesitation_reason) return { text: 'HESITATING', color: 'bg-orange-500' }
-    if (isPersonalisedQuoteNeeded(e)) return { text: 'QUOTE NEEDED', color: 'bg-purple-500' }
-    return null
   }
 
   const applySmsTemplate = (body: string) => {
@@ -723,25 +689,6 @@ function EnquiriesContent() {
     setSchedulingRemote(false)
   }
 
-  // Long-press (or right-click) enters multi-select mode with that tile selected
-  const enterSelection = (enquiry: Enquiry) => {
-    didLongPress.current = true
-    setConfirmingDelete(false)
-    setSelectedIds(new Set([enquiry.id]))
-  }
-
-  const tileHandlers = (enquiry: Enquiry) => ({
-    onPointerDown: () => {
-      didLongPress.current = false
-      longPressTimer.current = setTimeout(() => enterSelection(enquiry), 500)
-    },
-    onPointerUp: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current) },
-    onPointerLeave: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current) },
-    onPointerMove: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current) },
-    onPointerCancel: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current) },
-    onContextMenu: (e: { preventDefault: () => void }) => { e.preventDefault(); enterSelection(enquiry) },
-  })
-
   const toggleSelected = (id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev)
@@ -752,27 +699,35 @@ function EnquiriesContent() {
     })
   }
 
-  const handleTileClick = (enquiry: Enquiry) => {
-    if (didLongPress.current) { didLongPress.current = false; return }
-    if (selectedIds.size > 0) { toggleSelected(enquiry.id); return }
-    openDetail(enquiry)
-  }
-
-  const handleMarkDealtWith = async (enquiriesToMark: Enquiry[]) => {
-    const eligible = enquiriesToMark.filter(e => !isConverted(e) && e.status !== 'approved' && e.status !== 'rejected')
-    if (!eligible.length) { setSelectedIds(new Set()); return }
+  const handleMarkDealtWith = async (enquiriesToMark: Enquiry[], handled = true) => {
+    if (bulkUpdating) return
+    const eligible = enquiriesToMark.filter(e => !isConverted(e) && e.status !== 'rejected')
+    if (!eligible.length) return
     setBulkUpdating(true)
     const now = new Date().toISOString()
-    const { error } = await supabase
-      .from('enquiries')
-      .update({ status: 'approved', updated_at: now })
-      .in('id', eligible.map(e => e.id))
-    setBulkUpdating(false)
-    if (error) {
-      alert('Could not update some enquiries. Please try again.')
-      return
+    const results = await Promise.allSettled(eligible.map(async enquiry => {
+      let query = supabase.from('enquiries')
+        .update({ staff_handled_at: handled ? now : null, ...(!handled ? { staff_review_requested_at: now } : {}), updated_at: now })
+        .eq('id', enquiry.id)
+      // A new customer response must never be hidden by a stale staff click.
+      query = enquiry.updated_at ? query.eq('updated_at', enquiry.updated_at) : query.is('updated_at', null)
+      const { data, error } = await query.select('*').maybeSingle()
+      if (error || !data) throw new Error(error?.message || 'Enquiry changed')
+      return data as Enquiry
+    }))
+    const updated = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+    const saved = new Map(updated.map(e => [e.id, e]))
+    setEnquiries(current => current.map(e => saved.get(e.id) || e))
+    setSelectedIds(new Set(eligible.filter(e => !saved.has(e.id)).map(e => e.id)))
+    if (selectedEnquiry && saved.has(selectedEnquiry.id)) {
+      setShowDetail(false)
+      setSelectedEnquiry(null)
     }
-    setSelectedIds(new Set())
+    const failed = eligible.length - updated.length
+    setReviewMessage(failed
+      ? `${updated.length} updated; ${failed} could not be updated or have new activity. Review them and try again.`
+      : handled ? 'Marked dealt with — moved to history.' : 'Returned for review.')
+    setBulkUpdating(false)
     loadEnquiries()
   }
 
@@ -877,16 +832,6 @@ function EnquiriesContent() {
     }
   }
 
-  const fmtDate = (d: string) => {
-    const date = new Date(d)
-    const now = new Date()
-    const diffHrs = (now.getTime() - date.getTime()) / (1000 * 60 * 60)
-    if (diffHrs < 1) return 'Just now'
-    if (diffHrs < 24) return `${Math.floor(diffHrs)}h ago`
-    if (diffHrs < 48) return 'Yesterday'
-    return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-  }
-
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
       {/* Header */}
@@ -918,231 +863,80 @@ function EnquiriesContent() {
             />
           </div>
 
-          {/* Filter chips */}
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {actionNeededCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('action_needed')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'action_needed' ? 'bg-red-600 text-white' : 'bg-red-50 text-red-700'}`}
-              >
-                Action Needed ({actionNeededCount})
+          <div className="grid grid-cols-3 gap-2" aria-label="Enquiry queues">
+            {([
+              ['inbox', 'To deal with', queueCounts.inbox],
+              ['waiting', 'Waiting on customer', queueCounts.waiting],
+              ['history', 'History', queueCounts.history],
+            ] as const).map(([view, label, count]) => (
+              <button key={view} type="button" onClick={() => changeView(view)} aria-pressed={inboxView === view}
+                className={`rounded-xl px-2 py-3 text-xs sm:text-sm font-bold transition-colors ${inboxView === view ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'}`}>
+                <span className="block">{label}</span><span className="mt-1 block text-lg">{count}</span>
               </button>
-            )}
-            {personalisedQuoteCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('personalised_quote')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'personalised_quote' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'}`}
-              >
-                Quote Needed ({personalisedQuoteCount})
-              </button>
-            )}
-            <button
-              onClick={() => setStatusFilter('all')}
-              className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'all' ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`}
-            >
-              All ({enquiries.length})
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs text-gray-600 dark:text-gray-300">Show{' '}
+              <select aria-label="Filter enquiry stage" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+                className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 p-2 text-sm">
+                <option value="all">All in this view</option>
+                {(inboxView === 'inbox' || inboxView === 'all') && <>
+                <option value="accepted">Accepted — check stock</option>
+                <option value="personalised_quote">Price needed</option>
+                <option value="follow_up">Customer updates</option>
+                <option value="quote_viewed">New quotes to review</option>
+                <option value="quote_check">Check quote delivery</option>
+                </>}
+                {(inboxView === 'waiting' || inboxView === 'all') && <>
+                <option value="quote_sent">Quote sent</option>
+                <option value="more_info_requested">Info sent</option>
+                </>}
+                {(inboxView === 'history' || inboxView === 'all') && <>
+                <option value="handled">Dealt with</option>
+                <option value="dismissed">Dismissed</option>
+                <option value="booked">Booked in</option>
+                </>}
+              </select>
+            </label>
+            <button type="button" onClick={() => changeView(inboxView === 'all' ? 'inbox' : 'all')}
+              className="text-xs font-bold text-primary underline">
+              {inboxView === 'all' ? 'Back to outstanding work' : 'Search all enquiries, including history'}
             </button>
-            {quoteViewedCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('quote_viewed')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'quote_viewed' ? 'bg-yellow-500 text-white' : 'bg-yellow-50 text-yellow-700'}`}
-              >
-                Viewed · No Action ({quoteViewedCount})
-              </button>
-            )}
-            {quoteSentCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('quote_sent')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'quote_sent' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'}`}
-              >
-                Quote Sent ({quoteSentCount})
-              </button>
-            )}
-            {acceptedCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('accepted')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'accepted' ? 'bg-green-600 text-white' : 'bg-green-50 text-green-700'}`}
-              >
-                Accepted ({acceptedCount})
-              </button>
-            )}
-            {followUpCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('follow_up')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'follow_up' ? 'bg-orange-500 text-white' : 'bg-orange-50 text-orange-700'}`}
-              >
-                Follow-up ({followUpCount})
-              </button>
-            )}
-            {bookedCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('booked')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'booked' ? 'bg-gray-700 text-white' : 'bg-gray-100 text-gray-700'}`}
-              >
-                Booked ({bookedCount})
-              </button>
-            )}
-            {dismissedCount > 0 && (
-              <button
-                onClick={() => setStatusFilter('dismissed')}
-                className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors ${statusFilter === 'dismissed' ? 'bg-gray-700 text-white' : 'bg-gray-100 text-gray-700'}`}
-              >
-                Dismissed ({dismissedCount})
-              </button>
-            )}
           </div>
         </div>
       </header>
 
-      {/* Enquiry Tiles */}
-      <main className="p-4">
-        {loadFailed && (
-          <div role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
-            Could not load all enquiries.{' '}
-            <button type="button" onClick={loadEnquiries} className="font-bold underline">Try again</button>
-          </div>
-        )}
-        {loading ? (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-          </div>
-        ) : filteredEnquiries.length === 0 ? (
-          <div className="text-center py-12">
-            <Mail className="mx-auto h-12 w-12 text-gray-300" />
-            {!loadFailed && <p className="mt-2 text-gray-500">No enquiries found</p>}
-          </div>
-        ) : (
-          <>
-            {/* Enquiries that need a staff decision or reply */}
-            {filteredEnquiries.filter(e => isActionNeeded(e)).length > 0 && (
-              <section className="mb-6">
-                <div className="flex items-center gap-2 mb-3 p-3 rounded-xl bg-green-100 dark:bg-green-900/30 border-2 border-green-500">
-                  <CheckCircle className="h-6 w-6 text-green-600 dark:text-green-400" />
-                  <div className="flex-1">
-                    <h2 className="font-black text-lg text-green-700 dark:text-green-400">
-                      Action Needed ({filteredEnquiries.filter(e => isActionNeeded(e)).length})
-                    </h2>
-                    <p className="text-xs text-green-600 dark:text-green-500">Accepted repairs, personalised quotes, questions and budget follow-ups</p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                  {filteredEnquiries.filter(e => isActionNeeded(e)).map((enquiry) => {
-                    const typeCfg = TYPE_CONFIG[enquiry.enquiry_type] || TYPE_CONFIG.repair_quote
-                    const statusLabel = getStatusLabel(enquiry)
-                    const summary = getTileSummary(enquiry)
-                    const badge = getTileBadge(enquiry)
-                    const TypeIcon = typeCfg.icon
-                    const isPQ = isPersonalisedQuoteNeeded(enquiry)
-                    const tileBg = isPQ ? 'bg-purple-50 dark:bg-purple-900/20 border-purple-500' : 'bg-green-50 dark:bg-green-900/20 border-green-500'
-
-                    return (
-                      <button
-                        key={enquiry.id}
-                        {...tileHandlers(enquiry)}
-                        onClick={() => handleTileClick(enquiry)}
-                        style={{ WebkitTouchCallout: 'none' } as any}
-                        className={`relative block rounded-xl shadow-md overflow-hidden active:scale-95 transition-all cursor-pointer select-none aspect-square border-2 ${tileBg} ${selectedIds.has(enquiry.id) ? 'ring-4 ring-primary' : ''}`}
-                      >
-                        {selectedIds.size > 0 && (
-                          <span className={`absolute top-2 right-2 z-10 w-6 h-6 rounded-full border-2 flex items-center justify-center ${selectedIds.has(enquiry.id) ? 'bg-primary border-primary' : 'border-gray-400 bg-white/80 dark:bg-gray-800/80'}`}>
-                            {selectedIds.has(enquiry.id) && <CheckCircle className="h-4 w-4 text-white" />}
-                          </span>
-                        )}
-                        <div className="p-3 h-full flex flex-col">
-                          <div className="flex items-center justify-between mb-1">
-                            <div className={`flex items-center gap-1.5 ${typeCfg.color}`}>
-                              <TypeIcon className="h-4 w-4" />
-                              <p className="font-bold text-xs uppercase tracking-wide">{typeCfg.label}</p>
-                            </div>
-                            {badge && (
-                              <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full text-white ${badge.color}`}>
-                                {badge.text}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex-1 flex flex-col justify-center text-center">
-                            <p className="text-sm font-bold leading-tight mb-1 truncate text-gray-900 dark:text-white">{enquiry.customer_name}</p>
-                            <p className="text-xs font-medium truncate text-gray-500 dark:text-gray-400">{summary}</p>
-                            {enquiry.quoted_price != null && (
-                              <p className="text-lg font-black mt-1 text-green-700 dark:text-green-400">{enquiry.display_price || `£${enquiry.quoted_price}`}</p>
-                            )}
-                          </div>
-                          <div className={`flex items-center justify-between text-xs border-t pt-1.5 ${isPQ ? 'border-purple-200 dark:border-purple-800' : 'border-green-200 dark:border-green-800'}`}>
-                            <span className={`font-bold ${isPQ ? 'text-purple-700 dark:text-purple-400' : 'text-green-700 dark:text-green-400'}`}>{statusLabel}</span>
-                            <span className="text-gray-400 dark:text-gray-500">{fmtDate(enquiry.created_at)}</span>
-                          </div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Standard Inquiries Section */}
-            {filteredEnquiries.filter(e => !isActionNeeded(e)).length > 0 && (
-              <section>
-                {filteredEnquiries.filter(e => isActionNeeded(e)).length > 0 && (
-                  <div className="flex items-center gap-2 mb-3 p-3 rounded-xl bg-gray-100 dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700">
-                    <Mail className="h-5 w-5 text-gray-500" />
-                    <h2 className="font-bold text-sm text-gray-600 dark:text-gray-400">
-                      Inquiries ({filteredEnquiries.filter(e => !isActionNeeded(e)).length})
-                    </h2>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                  {filteredEnquiries.filter(e => !isActionNeeded(e)).map((enquiry) => {
-                    const typeCfg = TYPE_CONFIG[enquiry.enquiry_type] || TYPE_CONFIG.repair_quote
-                    const statusLabel = getStatusLabel(enquiry)
-                    const summary = getTileSummary(enquiry)
-                    const badge = getTileBadge(enquiry)
-                    const TypeIcon = typeCfg.icon
-
-                    return (
-                      <button
-                        key={enquiry.id}
-                        {...tileHandlers(enquiry)}
-                        onClick={() => handleTileClick(enquiry)}
-                        style={{ WebkitTouchCallout: 'none' } as any}
-                        className={`relative block rounded-xl shadow-sm overflow-hidden active:scale-95 transition-all cursor-pointer select-none aspect-square bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 border-l-4 border-l-gray-300 ${selectedIds.has(enquiry.id) ? 'ring-4 ring-primary' : ''}`}
-                      >
-                        {selectedIds.size > 0 && (
-                          <span className={`absolute top-2 right-2 z-10 w-6 h-6 rounded-full border-2 flex items-center justify-center ${selectedIds.has(enquiry.id) ? 'bg-primary border-primary' : 'border-gray-400 bg-white/80 dark:bg-gray-800/80'}`}>
-                            {selectedIds.has(enquiry.id) && <CheckCircle className="h-4 w-4 text-white" />}
-                          </span>
-                        )}
-                        <div className="p-3 h-full flex flex-col">
-                          <div className="flex items-center justify-between mb-1">
-                            <div className={`flex items-center gap-1.5 ${typeCfg.color}`}>
-                              <TypeIcon className="h-4 w-4" />
-                              <p className="font-bold text-xs uppercase tracking-wide">{typeCfg.label}</p>
-                            </div>
-                            {badge && (
-                              <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full text-white ${badge.color}`}>
-                                {badge.text}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex-1 flex flex-col justify-center text-center">
-                            <p className="text-sm font-bold leading-tight mb-1 truncate text-gray-900 dark:text-white">{enquiry.customer_name}</p>
-                            <p className="text-xs font-medium truncate text-gray-500 dark:text-gray-400">{summary}</p>
-                            {enquiry.quoted_price != null && (
-                              <p className="text-lg font-black mt-1 text-gray-900 dark:text-white">{enquiry.display_price || `£${enquiry.quoted_price}`}</p>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between text-xs border-t border-gray-100 dark:border-gray-700 pt-1.5">
-                            <span className="font-bold text-gray-600 dark:text-gray-400">{statusLabel}</span>
-                            <span className="text-gray-400 dark:text-gray-500">{fmtDate(enquiry.created_at)}</span>
-                          </div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-            )}
-          </>
-        )}
+      <main className={`mx-auto max-w-4xl p-4 ${selectedIds.size ? 'pb-40' : ''}`}>
+        <div className="mb-4">
+          <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+            {inboxView === 'inbox' ? 'To deal with' : inboxView === 'waiting' ? 'Waiting on customer' : inboxView === 'history' ? 'Enquiry history' : 'All enquiries'}
+          </h2>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            {inboxView === 'inbox' ? 'Review new enquiries, reply to customer updates and book accepted repairs. Dealt-with and dismissed items stay in history.'
+              : inboxView === 'waiting' ? 'Quotes and information have been sent. These are waiting for a customer response.'
+              : inboxView === 'history' ? 'Dealt-with, dismissed and booked enquiries. Open any record to review it or restore it.'
+              : 'Search every enquiry, including those already dealt with or dismissed.'}
+          </p>
+        </div>
+        {reviewMessage && <div role="status" className="mb-4 rounded-xl bg-blue-50 dark:bg-blue-900/20 p-3 text-sm text-blue-900 dark:text-blue-200">{reviewMessage}</div>}
+        {loadFailed && <div role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
+          Could not load all enquiries. <button type="button" onClick={loadEnquiries} className="font-bold underline">Try again</button>
+        </div>}
+        {loading ? <div className="py-12 text-center"><div className="inline-block h-8 w-8 animate-spin rounded-full border-b-2 border-primary" /></div>
+          : filteredEnquiries.length === 0 ? <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 py-12 text-center">
+            <Mail className="mx-auto h-10 w-10 text-gray-300" />
+            {!loadFailed && <p className="mt-3 text-gray-600 dark:text-gray-300">{searchTerm || statusFilter !== 'all' ? 'No matching enquiries in this view.' : inboxView === 'inbox' ? 'You’re up to date — nothing to deal with.' : 'No enquiries in this view.'}</p>}
+          </div> : <>
+            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">Showing {(currentPage - 1) * ENQUIRY_PAGE_SIZE + 1}–{Math.min(currentPage * ENQUIRY_PAGE_SIZE, filteredEnquiries.length)} of {filteredEnquiries.length}{searchTerm ? ' matches' : ' enquiries'}</p>
+            <EnquiryInboxList enquiries={visibleEnquiries} selectedIds={selectedIds} busy={bulkUpdating}
+              onOpen={openDetail} onSelect={toggleSelected} onHandled={handleMarkDealtWith}
+              summary={getTileSummary} stage={getStatusLabel} />
+            {pageCount > 1 && <nav aria-label="Enquiry pages" className="mt-5 flex items-center justify-between gap-3">
+              <button type="button" disabled={currentPage === 1} onClick={() => { setListPage(currentPage - 1); setSelectedIds(new Set()) }} className="rounded-lg border px-4 py-2 font-bold text-primary disabled:opacity-40">Previous</button>
+              <span className="text-sm text-gray-600 dark:text-gray-300">Page {currentPage} of {pageCount}</span>
+              <button type="button" disabled={currentPage === pageCount} onClick={() => { setListPage(currentPage + 1); setSelectedIds(new Set()) }} className="rounded-lg border px-4 py-2 font-bold text-primary disabled:opacity-40">Next</button>
+            </nav>}
+          </>}
       </main>
 
       {/* Multi-select action bar */}
@@ -1153,10 +947,10 @@ function EnquiriesContent() {
               <p className="text-sm font-bold text-gray-900 dark:text-white">{selectedIds.size} selected</p>
               <div className="flex gap-3">
                 <button
-                  onClick={() => setSelectedIds(new Set(filteredEnquiries.map(e => e.id)))}
+                  onClick={() => setSelectedIds(new Set(visibleEnquiries.map(e => e.id)))}
                   className="text-sm font-bold text-primary"
                 >
-                  Select all
+                  Select this page
                 </button>
                 <button
                   onClick={() => { setSelectedIds(new Set()); setConfirmingDelete(false) }}
@@ -1298,6 +1092,15 @@ function EnquiriesContent() {
             <div className="flex items-center justify-between">
               <span className="font-mono text-sm text-gray-500">{selectedEnquiry.enquiry_ref}</span>
               <span className="text-sm text-gray-500">{new Date(selectedEnquiry.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+
+            <div className="rounded-xl bg-gray-50 dark:bg-gray-700/50 p-3">
+              <p className="text-sm font-bold text-gray-800 dark:text-gray-100">{enquiryNextStep(selectedEnquiry)}</p>
+              {!isConverted(selectedEnquiry) && selectedEnquiry.status !== 'rejected' && <button type="button"
+                disabled={bulkUpdating} onClick={() => handleMarkDealtWith([selectedEnquiry], !selectedEnquiry.staff_handled_at)}
+                className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                {selectedEnquiry.staff_handled_at ? 'Return to inbox' : 'Mark dealt with'}
+              </button>}
             </div>
 
             {/* Status badge + price */}
@@ -2172,7 +1975,7 @@ function EnquiriesContent() {
                       </a>
                     )}
                     <button
-                      onClick={() => handleStatusChange(selectedEnquiry.id, 'approved')}
+                      onClick={() => handleMarkDealtWith([selectedEnquiry])}
                       className="flex items-center justify-center gap-2 py-3 bg-green-600 text-white font-bold rounded-xl hover:bg-green-700 transition-colors active:scale-95"
                     >
                       <CheckCircle className="h-4 w-4" /> Mark Handled

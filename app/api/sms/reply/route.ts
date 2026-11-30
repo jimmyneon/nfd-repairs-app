@@ -148,7 +148,7 @@ export async function POST(request: NextRequest) {
       .from('enquiries')
       .select('*')
       .eq('enquiry_type', 'repair_quote')
-      .in('status', ['pending', 'approved', 'more_info_requested'])
+      .in('status', ['pending', 'approved', 'more_info_requested', 'rejected'])
       .in('customer_phone', lookupPhones)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -692,6 +692,15 @@ async function handleEnquiryReply({
   // Log the customer's reply as a note on the enquiry. If this came after
   // the one-off quote follow-up, capture the first reply for recovery analytics.
   try {
+    // Website enquiries can have plain-text notes, whereas SMS replies use a
+    // JSON array. Preserve either format so a reply can always reopen review.
+    let existingNotes = enquiry.customer_notes || []
+    if (typeof existingNotes === 'string') {
+      try { existingNotes = JSON.parse(existingNotes) } catch { /* Preserve free text below. */ }
+    }
+    if (!Array.isArray(existingNotes)) {
+      existingNotes = [{ type: 'note', message: String(enquiry.customer_notes || '') }]
+    }
     const followupReplyFields =
       enquiry.quote_followup_at && !enquiry.quote_followup_reply_at
         ? { quote_followup_reply_at: now }
@@ -699,7 +708,7 @@ async function handleEnquiryReply({
 
     await supabase.from('enquiries').update({
       customer_notes: [
-        ...(enquiry.customer_notes ? (typeof enquiry.customer_notes === 'string' ? JSON.parse(enquiry.customer_notes) : enquiry.customer_notes) : []),
+        ...existingNotes,
         { type: 'customer_sms', message: message.substring(0, 500), timestamp: timestamp || now, classification: detection.classification },
       ],
       ...followupReplyFields,
