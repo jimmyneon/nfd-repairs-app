@@ -46,7 +46,6 @@ export async function POST(request: NextRequest) {
         job_id: job.id,
         type: 'NOTE',
         message: noteLine,
-        created_by: 'ai-desk',
       } as never)
       if (error) throw error
 
