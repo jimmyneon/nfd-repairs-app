@@ -15,15 +15,21 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     throw new Error('Please reload the form and try again.')
   }
+  const kind = input.kind === 'sale' ? 'sale' : 'repair'
   const device = typeof input.device_type === 'string' ? input.device_type : ''
   if (!QUICK_REPAIR_DEVICES.some(option => option.value === device)) throw new Error('Choose a device type.')
-  const issue = typeof input.issue === 'string' ? input.issue.trim() : ''
+  const issue = kind === 'sale'
+    ? 'Device sale'
+    : typeof input.issue === 'string' ? input.issue.trim() : ''
   if (!issue || issue.length > 500) throw new Error('Enter a short repair description (up to 500 characters).')
+  const notes = typeof input.notes === 'string' ? input.notes.trim() : ''
+  if (notes.length > 500) throw new Error('Keep the notes under 500 characters.')
   const model = typeof input.device_model === 'string' ? input.device_model.trim() : ''
   if (model.length > 120) throw new Error('Keep the device model under 120 characters.')
   const make = typeof input.device_make === 'string' ? input.device_make.trim() : ''
   if (make.length > 60) throw new Error('Keep the device make under 60 characters.')
-  const status = input.status
+  // A sale is always finished on the spot; a repair may still be in progress.
+  const status = kind === 'sale' ? 'COMPLETED' : input.status
   if (status !== 'COMPLETED' && status !== 'RECEIVED') throw new Error('Choose whether the repair is finished or still in progress.')
   const rawAmount = input.amount
   if (rawAmount !== undefined && rawAmount !== null && typeof rawAmount !== 'string' && typeof rawAmount !== 'number') {
@@ -32,8 +38,12 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
   const amountText = String(rawAmount ?? '').trim()
   if (amountText && !/^\d{1,8}(\.\d{1,2})?$/.test(amountText)) throw new Error('Enter a valid amount in pounds, with up to two decimal places.')
   const amount = amountText ? Number(amountText) : 0
+  if (kind === 'sale' && amount <= 0) throw new Error('Enter the sale price in pounds.')
   const completed = status === 'COMPLETED'
   const timestamp = now.toISOString()
+  const description = kind === 'sale'
+    ? `Device sale — customer details not recorded.${notes ? ` ${notes}` : ''}`
+    : 'Quick repair log — customer details not recorded.'
   return {
     id,
     customer_name: 'Walk-in (no details)',
@@ -43,16 +53,16 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
     device_make: make || 'Unspecified',
     device_model: model || 'Unspecified',
     issue,
-    repair_type: issue,
-    description: 'Quick repair log — customer details not recorded.',
-    type: 'repair',
+    repair_type: kind === 'sale' ? 'Device sale' : issue,
+    description,
+    type: kind === 'sale' ? 'sell' : 'repair',
     source: QUICK_REPAIR_SOURCE,
     status,
     price_total: amount,
     quoted_price: 0,
-    payment_received: false,
+    payment_received: kind === 'sale',
     device_in_shop: !completed,
-    repair_outcome: completed ? 'repaired' : null,
+    repair_outcome: kind === 'sale' ? null : completed ? 'repaired' : null,
     status_changed_at: timestamp,
     closed_at: completed ? timestamp : null,
     collected_at: completed ? timestamp : null,

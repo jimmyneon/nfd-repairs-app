@@ -41,11 +41,13 @@ export async function POST(request: NextRequest) {
     const event = await supabase.from('job_events').insert({
       job_id: job.id,
       type: 'SYSTEM',
-      message: 'Walk-in repair logged without customer details.',
+      message: jobData.type === 'sell'
+        ? 'Walk-in device sale logged without customer details.'
+        : 'Walk-in repair logged without customer details.',
     })
     if (event.error) console.error('Quick repair log event failed:', event.error)
     // A walk-in logged as finished has used its part — take it off stock.
-    if (jobData.status === 'COMPLETED') {
+    if (jobData.type === 'repair' && jobData.status === 'COMPLETED') {
       try { await applyJobStock(supabase, job.id) } catch (e) { console.error('Quick repair stock update failed:', e) }
     }
     // No customer notification, agreement link or review request is queued.

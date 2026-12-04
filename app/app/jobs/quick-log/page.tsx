@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { CheckCircle, ChevronDown, Loader2, Zap } from 'lucide-react'
+import { CheckCircle, ChevronDown, Loader2, ShoppingBag, Zap } from 'lucide-react'
 import { QUICK_REPAIR_DEVICES } from '@/lib/quick-repair-log'
 import { getIssuesForDeviceType } from '@/lib/device-issues'
 import RepairPriceSuggestions from '@/components/RepairPriceSuggestions'
@@ -65,10 +65,12 @@ function inferMake(model: string): string {
 type DeviceOption = { make: string; model: string }
 
 export default function QuickRepairLogPage() {
+  const [kind, setKind] = useState<'repair' | 'sale'>('repair')
   const [device, setDevice] = useState('')
   const [model, setModel] = useState('')
   const [make, setMake] = useState('')
   const [issue, setIssue] = useState('')
+  const [notes, setNotes] = useState('')
   const [amount, setAmount] = useState('')
   const [status, setStatus] = useState('COMPLETED')
   const [saving, setSaving] = useState(false)
@@ -129,10 +131,12 @@ export default function QuickRepairLogPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: requestId.current,
+          kind,
           device_type: device,
           device_make: effectiveMake,
           device_model: model,
-          issue,
+          issue: kind === 'sale' ? 'Device sale' : issue,
+          notes,
           amount,
           status,
         }),
@@ -153,6 +157,7 @@ export default function QuickRepairLogPage() {
     setModel('')
     setMake('')
     setIssue('')
+    setNotes('')
     setAmount('')
     setStatus('COMPLETED')
     setError('')
@@ -172,14 +177,18 @@ export default function QuickRepairLogPage() {
         {saved ? (
           <section className="rounded-2xl bg-white dark:bg-gray-800 p-6 shadow-sm space-y-4" aria-live="polite">
             <CheckCircle className="h-10 w-10 text-green-600" />
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">Repair saved · {saved.job_ref}</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-300">{status === 'COMPLETED' ? 'Added to job history and completed-job analytics.' : 'Added to your active jobs. You can add customer details later.'}</p>
+            <h2 className="text-xl font-bold text-gray-900 dark:text-white">{kind === 'sale' ? 'Sale' : 'Repair'} saved · {saved.job_ref}</h2>
+            <p className="text-sm text-gray-600 dark:text-gray-300">{kind === 'sale' ? 'Added to your sales records.' : status === 'COMPLETED' ? 'Added to job history and completed-job analytics.' : 'Added to your active jobs. You can add customer details later.'}</p>
             <button onClick={logAnother} className="w-full rounded-xl bg-primary px-4 py-3 font-bold text-white">Log another repair</button>
             <Link href={`/app/jobs/${saved.id}`} className="block text-center py-2 font-semibold text-primary">View repair</Link>
           </section>
         ) : (
           <form onSubmit={save} className="rounded-2xl bg-white dark:bg-gray-800 p-5 shadow-sm space-y-5">
             <fieldset disabled={saving} className="space-y-5 disabled:opacity-60">
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Entry type">
+                <button type="button" aria-pressed={kind === 'repair'} onClick={() => setKind('repair')} className={`flex items-center justify-center gap-2 rounded-xl border-2 px-2 py-3 text-sm font-semibold ${kind === 'repair' ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200'}`}><Zap className="h-4 w-4" />Repair</button>
+                <button type="button" aria-pressed={kind === 'sale'} onClick={() => setKind('sale')} className={`flex items-center justify-center gap-2 rounded-xl border-2 px-2 py-3 text-sm font-semibold ${kind === 'sale' ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200'}`}><ShoppingBag className="h-4 w-4" />Device sale</button>
+              </div>
               <div>
                 <label className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Device type</label>
                 <div className="grid grid-cols-3 gap-2" role="group" aria-label="Device type">
@@ -222,46 +231,55 @@ export default function QuickRepairLogPage() {
                   <button type="button" onClick={() => setPickerOpen(false)} className="mt-1 text-xs font-semibold text-gray-400">Close suggestions</button>
                 )}
               </div>
+              {kind === 'sale' ? (
+                <div>
+                  <label htmlFor="quick-notes" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Details <span className="font-normal text-gray-500">(optional — storage, condition, colour)</span></label>
+                  <input id="quick-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} placeholder="e.g. 128GB, good condition" className={inputClass} />
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="quick-issue" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair carried out / needed</label>
+                  {issueSuggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {issueSuggestions.map(s => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setIssue(s)}
+                          className={`rounded-full px-3 py-1.5 text-xs font-bold ${issue === s ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <input id="quick-issue" required value={issue} onChange={event => setIssue(event.target.value)} maxLength={500} placeholder="e.g. Battery replacement" className={inputClass} />
+                </div>
+              )}
               <div>
-                <label htmlFor="quick-issue" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair carried out / needed</label>
-                {issueSuggestions.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mb-2">
-                    {issueSuggestions.map(s => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => setIssue(s)}
-                        className={`rounded-full px-3 py-1.5 text-xs font-bold ${issue === s ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <input id="quick-issue" required value={issue} onChange={event => setIssue(event.target.value)} maxLength={500} placeholder="e.g. Battery replacement" className={inputClass} />
-              </div>
-              <div>
-                <label htmlFor="quick-amount" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Amount charged (£) <span className="font-normal text-gray-500">(optional)</span></label>
-                <input id="quick-amount" type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} placeholder="e.g. 55" className={inputClass} />
+                <label htmlFor="quick-amount" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">{kind === 'sale' ? 'Sale price (£)' : <>Amount charged (£) <span className="font-normal text-gray-500">(optional)</span></>}</label>
+                <input id="quick-amount" type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required={kind === 'sale'} value={amount} onChange={event => setAmount(event.target.value)} placeholder={kind === 'sale' ? 'e.g. 250' : 'e.g. 55'} className={inputClass} />
                 <RepairPriceSuggestions
                   deviceType={device || 'other'}
                   make={effectiveMake === 'Unspecified' ? '' : effectiveMake}
                   model={model}
-                  issue={issue}
+                  issue={kind === 'sale' ? 'Device sale' : issue}
                   onAccept={price => setAmount(price)}
                 />
               </div>
-              <div>
-                <label htmlFor="quick-status" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair status</label>
-                <select id="quick-status" value={status} onChange={event => setStatus(event.target.value)} className={inputClass}>
-                  <option value="COMPLETED">Finished and returned to customer</option>
-                  <option value="RECEIVED">Still in progress / device in shop</option>
-                </select>
-              </div>
+              {kind === 'repair' && (
+                <div>
+                  <label htmlFor="quick-status" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair status</label>
+                  <select id="quick-status" value={status} onChange={event => setStatus(event.target.value)} className={inputClass}>
+                    <option value="COMPLETED">Finished and returned to customer</option>
+                    <option value="RECEIVED">Still in progress / device in shop</option>
+                  </select>
+                </div>
+              )}
             </fieldset>
             {error && <p role="alert" className="rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
-            <button type="submit" disabled={saving || !device || !issue.trim()} className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-4 font-bold text-white disabled:opacity-50">
-              {saving && <Loader2 className="h-5 w-5 animate-spin" />}{saving ? 'Saving…' : 'Save repair'}
+            <button type="submit" disabled={saving || !device || (kind === 'sale' ? !amount : !issue.trim())} className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-4 font-bold text-white disabled:opacity-50">
+              {saving && <Loader2 className="h-5 w-5 animate-spin" />}{saving ? 'Saving…' : kind === 'sale' ? 'Save sale' : 'Save repair'}
             </button>
           </form>
         )}
