@@ -526,6 +526,19 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     // Optimistic update - update local state immediately
     setJob({ ...job, ...updateData } as Job)
 
+    // Repair finished → take the part off stock (once per job); collected
+    // unrepaired → put it back. Best-effort, recorded on the job timeline.
+    if (pendingWorkflowStatus === 'READY_TO_COLLECT' || pendingWorkflowStatus === 'COLLECTED') {
+      fetch('/api/stock/use-for-job', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId: job!.id,
+          outcome: pendingWorkflowStatus === 'COLLECTED' ? repairOutcome : null,
+        }),
+      }).catch(() => { /* stock is reconciled by the daily check */ })
+    }
+
     await supabase.from('job_events').insert({
       job_id: job!.id,
       type: 'STATUS_CHANGE',

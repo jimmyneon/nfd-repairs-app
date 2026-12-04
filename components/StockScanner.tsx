@@ -11,6 +11,8 @@ const ZXING_FORMATS = [
   BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E,
   BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.QR_CODE, BarcodeFormat.DATA_MATRIX,
 ]
+const CHECK_DIGIT_NATIVE = new Set(['ean_13', 'ean_8', 'upc_a', 'upc_e'])
+const CHECK_DIGIT_ZXING = new Set([BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E])
 const NATIVE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code', 'data_matrix']
 
 // 720p is plenty for a barcode and decodes far faster than a full-res frame;
@@ -84,11 +86,22 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
     let stream: MediaStream | null = null
     let frameTimer: ReturnType<typeof setTimeout> | null = null
 
-    const handleCode = (raw: string) => {
+    // EAN/UPC carry a check digit, so one read is trustworthy. Code 128/39
+    // labels (e.g. TXPRO-11-BAT) misread on blurry frames — "TXPcQ-1MPL-BIX" —
+    // so those need the same value on two reads in a row before counting.
+    let candidate = { code: '', at: 0 }
+    const handleCode = (raw: string, trusted: boolean) => {
       if (cancelled) return
       const code = raw.trim()
       if (!code) return
       const now = Date.now()
+      const alreadyCounted = lastScanRef.current.code === code && now - lastScanRef.current.seenAt < REARM_MS
+      if (!trusted && !alreadyCounted) {
+        if (candidate.code !== code || now - candidate.at > 800) {
+          candidate = { code, at: now }
+          return
+        }
+      }
       if (lastScanRef.current.code === code && now - lastScanRef.current.seenAt < REARM_MS) {
         lastScanRef.current.seenAt = now
         return
@@ -162,7 +175,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
               try {
                 if (!pausedRef.current && video.readyState >= 2) {
                   const found = await detector.detect(video)
-                  if (found?.length) handleCode(found[0].rawValue)
+                  if (found?.length) handleCode(found[0].rawValue, CHECK_DIGIT_NATIVE.has(found[0].format))
                 }
               } catch { /* a dropped frame is fine */ }
               frameTimer = setTimeout(loop, 60)
@@ -209,7 +222,8 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             canvas.height = Math.round(ch * scale)
             ctx.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, canvas.width, canvas.height)
             try {
-              handleCode(reader.decodeFromCanvas(canvas).getText())
+              const result = reader.decodeFromCanvas(canvas)
+              handleCode(result.getText(), CHECK_DIGIT_ZXING.has(result.getBarcodeFormat()))
             } catch { /* nothing in this frame */ }
           }
           frameTimer = setTimeout(loop, 120)

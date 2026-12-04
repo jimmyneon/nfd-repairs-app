@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Search, Home, Bell, Settings, ScanBarcode, Plus, Minus, Trash2, X, Barcode, ClipboardCheck, Check } from 'lucide-react'
+import { Search, Home, Bell, Settings, ScanBarcode, Plus, Minus, Trash2, X, Barcode, ClipboardCheck, Check, Pencil } from 'lucide-react'
 import Link from 'next/link'
 import StockScanner, { type ScanMode } from '@/components/StockScanner'
 import SlideUpPanel from '@/components/SlideUpPanel'
@@ -47,6 +47,7 @@ function describeCheck(iso: string | null) {
 }
 
 const PENDING_KEY = 'stock_pending_v1'
+const CHECK_KEY = 'stock_check_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
 
 export default function StockPage() {
@@ -67,6 +68,7 @@ export default function StockPage() {
   const [showStockCheck, setShowStockCheck] = useState(false)
   const [scannerMode, setScannerMode] = useState<ScanMode>('in')
   const [lastCheckAt, setLastCheckAt] = useState<string | null>(null)
+  const [editFromCheck, setEditFromCheck] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
   const [editItem, setEditItem] = useState<StockItem | null>(null)
   const [toast, setToast] = useState<Toast>(null)
@@ -122,10 +124,15 @@ export default function StockPage() {
     setPendingCount(pendingRef.current.length)
   }
 
+  const loadSeq = useRef(0)
   const loadItems = async () => {
+    // Overlapping reloads (realtime + post-sync) can return out of order —
+    // only the newest request may update the list.
+    const seq = ++loadSeq.current
     try {
       const res = await fetch('/api/stock')
       const data = await res.json().catch(() => ({}))
+      if (seq !== loadSeq.current) return
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
       setLastCheckAt(data.last_check_at ?? null)
@@ -133,6 +140,7 @@ export default function StockPage() {
       showItems(serverItemsRef.current)
       setLoadError('')
     } catch (e: any) {
+      if (seq !== loadSeq.current) return
       // Keep showing the cached list — scanning still works offline.
       if (itemsRef.current.length === 0) setLoadError(e.message || 'Could not load stock')
     }
@@ -232,6 +240,11 @@ export default function StockPage() {
     try {
       pendingRef.current = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]')
       setPendingCount(pendingRef.current.length)
+      const savedCheck = JSON.parse(localStorage.getItem(CHECK_KEY) || '[]')
+      if (Array.isArray(savedCheck) && savedCheck.length) {
+        countSessionRef.current = new Map(savedCheck)
+        setCountVersion(v => v + 1)
+      }
       const cached = JSON.parse(localStorage.getItem(ITEMS_CACHE_KEY) || 'null')
       if (Array.isArray(cached)) {
         serverItemsRef.current = cached
@@ -285,6 +298,15 @@ export default function StockPage() {
     const sum = (cat?: string) => items.filter(i => !cat || i.category === cat).reduce((n, i) => n + i.quantity, 0)
     return { units: sum(), screen: sum('screen'), battery: sum('battery'), other: sum('other') }
   }, [items])
+
+  // An in-progress check lives on the phone — closing the app (or Android
+  // killing it in the background) must not throw the count away.
+  useEffect(() => {
+    try {
+      if (countSessionRef.current.size) localStorage.setItem(CHECK_KEY, JSON.stringify([...countSessionRef.current]))
+      else localStorage.removeItem(CHECK_KEY)
+    } catch { /* ignore */ }
+  }, [countVersion])
 
   const checkInProgress = countVersion >= 0 && countSessionRef.current.size > 0
 
@@ -612,12 +634,22 @@ export default function StockPage() {
           onClose={() => { setPendingBarcode(null); setShowAddItem(false) }}
           onCreate={(draft) => {
             const item = queueCreate(draft)
+            // New item found mid-check: it's on the shelf, so it's counted.
+            if (scannerMode === 'count' || countSessionRef.current.size > 0) {
+              countSessionRef.current.set(item.id, item.quantity)
+              setCountVersion(v => v + 1)
+            }
             setPendingBarcode(null)
             setShowAddItem(false)
             flash(`${item.name} added — qty ${item.quantity}`)
           }}
           onAttach={(target, code) => {
             queueAttach(target.id, code)
+            // In Count mode the scan that opened this form was one box.
+            if (scannerMode === 'count' && showScanner) {
+              countSessionRef.current.set(target.id, (countSessionRef.current.get(target.id) ?? 0) + 1)
+              setCountVersion(v => v + 1)
+            }
             setPendingBarcode(null)
             setShowAddItem(false)
             flash(`Barcode added to ${target.name}`)
@@ -630,8 +662,14 @@ export default function StockPage() {
       {editItem && (
         <EditItemPanel
           item={items.find(i => i.id === editItem.id) || editItem}
-          onClose={() => setEditItem(null)}
-          onSaved={(msg) => { flash(msg); setEditItem(null); loadItems() }}
+          items={items}
+          onClose={() => { setEditItem(null); if (editFromCheck) { setEditFromCheck(false); setShowStockCheck(true) } }}
+          onSaved={(msg) => {
+            flash(msg)
+            setEditItem(null)
+            loadItems()
+            if (editFromCheck) { setEditFromCheck(false); setShowStockCheck(true) }
+          }}
           onError={(msg) => flash(msg, 'err')}
           onScanRequested={() => {
             // Attach another barcode to this item by scanning it
@@ -658,6 +696,11 @@ export default function StockPage() {
             setShowScanner(true)
           }}
           onSave={finishStockCheck}
+          onEdit={(item) => {
+            setShowStockCheck(false)
+            setEditFromCheck(true)
+            setEditItem(item)
+          }}
           onDiscard={() => {
             countSessionRef.current = new Map()
             setCountVersion(v => v + 1)
@@ -943,8 +986,9 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
 /*  Edit panel: details, barcodes, delete                              */
 /* ------------------------------------------------------------------ */
 
-function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
+function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested }: {
   item: StockItem
+  items: StockItem[]
   onClose: () => void
   onSaved: (msg: string) => void
   onError: (msg: string) => void
@@ -1010,6 +1054,21 @@ function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
   const removeBarcode = async (code: string) => {
     const saved = await patch({ remove_barcode: code })
     if (saved) onSaved('Barcode removed')
+  }
+
+  const [mergeInto, setMergeInto] = useState('')
+  const mergeItem = async () => {
+    const target = items.find(i => i.id === mergeInto)
+    if (!target) return
+    if (!window.confirm(`Merge "${item.name}" (qty ${item.quantity}) into "${target.name}"? Barcodes and stock move across and "${item.name}" is removed.`)) return
+    const res = await fetch(`/api/stock/${item.id}/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into: target.id }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (res.ok) onSaved(`Merged into ${target.name} — now ${data.quantity}`)
+    else onError(data.error || 'Could not merge')
   }
 
   const deleteItem = async () => {
@@ -1142,6 +1201,30 @@ function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
           {saving ? 'Saving…' : 'Save changes'}
         </button>
 
+        {/* Duplicate (e.g. from a misread barcode)? Fold it into the right item. */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3">
+          <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Duplicate? Merge into</label>
+          <div className="flex gap-2">
+            <select
+              value={mergeInto}
+              onChange={(e) => setMergeInto(e.target.value)}
+              className="flex-1 h-11 px-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm"
+            >
+              <option value="">Choose item…</option>
+              {items.filter(i => i.id !== item.id).map(i => (
+                <option key={i.id} value={i.id}>{i.name} ({i.quantity})</option>
+              ))}
+            </select>
+            <button
+              onClick={mergeItem}
+              disabled={!mergeInto}
+              className="px-4 h-11 rounded-xl bg-gray-800 dark:bg-gray-600 text-white font-bold text-sm disabled:opacity-40"
+            >
+              Merge
+            </button>
+          </div>
+        </div>
+
         <button
           onClick={deleteItem}
           className="w-full h-12 rounded-xl bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 font-bold"
@@ -1157,7 +1240,7 @@ function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
 /*  Stock check — go down the list ticking/correcting, or scan to count */
 /* ------------------------------------------------------------------ */
 
-function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, onSave, onDiscard, onClose }: {
+function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, onSave, onEdit, onDiscard, onClose }: {
   items: StockItem[]
   counted: Map<string, number>
   /** Re-render trigger — counted is a mutable map owned by the page. */
@@ -1165,6 +1248,7 @@ function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, o
   onSetCount: (itemId: string, n: number | null) => void
   onScanToCount: () => void
   onSave: (changes: { itemId: string; delta: number }[]) => void
+  onEdit: (item: StockItem) => void
   onDiscard: () => void
   onClose: () => void
 }) {
@@ -1213,7 +1297,7 @@ function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, o
         </div>
 
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Tap ✓ if the shelf matches, or −/+ to set what's actually there.
+          Tap the number if the shelf matches, or −/+ to set what's actually there. Tap a name to rename, fix barcodes, merge or delete.
         </p>
 
         <div className="space-y-2">
@@ -1232,15 +1316,17 @@ function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, o
                       : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20'
                 }`}
               >
-                <div className="flex-1 min-w-0">
-                  <p className="font-bold text-sm text-gray-900 dark:text-white truncate">{i.name}</p>
+                <button className="flex-1 min-w-0 text-left" onClick={() => onEdit(i)} aria-label={`Edit ${i.name}`}>
+                  <p className="font-bold text-sm text-gray-900 dark:text-white truncate">
+                    {i.name} <Pencil className="inline h-3 w-3 text-gray-400 -mt-0.5" />
+                  </p>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     on record {i.quantity}
                     {isChecked && diff !== 0 && (
                       <span className="font-bold text-amber-700 dark:text-amber-400"> · {diff > 0 ? `+${diff}` : diff}</span>
                     )}
                   </p>
-                </div>
+                </button>
                 <button
                   onClick={() => onSetCount(i.id, value - 1)}
                   disabled={value === 0}

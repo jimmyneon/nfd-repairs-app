@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffUser } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/resilience'
 import { buildQuickRepairJob, QUICK_REPAIR_SOURCE } from '@/lib/quick-repair-log'
+import { applyJobStock } from '@/lib/stock-jobs'
 
 export async function POST(request: NextRequest) {
   const { response: authResponse } = await requireStaffUser(request)
@@ -43,6 +44,10 @@ export async function POST(request: NextRequest) {
       message: 'Walk-in repair logged without customer details.',
     })
     if (event.error) console.error('Quick repair log event failed:', event.error)
+    // A walk-in logged as finished has used its part — take it off stock.
+    if (jobData.status === 'COMPLETED') {
+      try { await applyJobStock(supabase, job.id) } catch (e) { console.error('Quick repair stock update failed:', e) }
+    }
     // No customer notification, agreement link or review request is queued.
     return NextResponse.json({ success: true, ...job }, { status: 201 })
   } catch (error) {
