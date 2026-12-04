@@ -44,6 +44,7 @@ export async function PATCH(
       }
       update.reorder_level = level
     }
+    if (body.on_order !== undefined) update.on_order = Boolean(body.on_order)
 
     let delta: number | null = null
     if (body.quantity !== undefined) {
@@ -67,9 +68,10 @@ export async function PATCH(
       .select()
       .single()
 
-    // Older databases without the reorder_level column still save the rest.
-    if (error && update.reorder_level !== undefined && /reorder_level/i.test(error.message)) {
+    // Older databases missing these columns still save the rest.
+    if (error && /reorder_level|on_order/i.test(error.message)) {
       delete update.reorder_level
+      delete update.on_order
       const retry = await supabase.from('stock_items').update(update).eq('id', params.id).select().single()
       item = retry.data
       error = retry.error

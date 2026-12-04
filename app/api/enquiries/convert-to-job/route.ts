@@ -4,6 +4,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink, getAppUrl } from '@/lib/utils'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { sendViaMacroDroid } from '@/lib/resilience'
+import { partsForJob, matchJobPart, jobPartCandidates, jobScreenGrade } from '@/lib/stock-jobs'
 
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
@@ -487,10 +488,45 @@ export async function POST(request: NextRequest) {
       emailError = 'No customer email address'
     }
 
+    // Check shelf stock for the part(s) this job implies — warn at booking
+    // time if it's low or out, while there's still time to order alongside.
+    const stockWarnings: string[] = []
+    try {
+      const parts = partsForJob({
+        device_make: jobData.device_make,
+        device_model: jobData.device_model,
+        issue: jobData.issue,
+        additional_issues: jobData.additional_issues,
+      })
+      if (parts.length > 0) {
+        const { data: stockItems } = await supabase
+          .from('stock_items')
+          .select('id, name, category, device_make, device_model, quantity, reorder_level, on_order')
+        const rows = (stockItems || []) as any[]
+        const grade = jobScreenGrade(jobData, enquiry.part_option || enquiry.screen_option)
+        const partsExpected = stock_status === 'in_stock' || stock_status === 'device_in_shop'
+        for (const part of parts) {
+          const item = matchJobPart(rows, part, part.category === 'screen' ? grade : null)
+          if (item) {
+            if (item.quantity <= 0) {
+              stockWarnings.push(`${item.name} is out of stock${item.on_order ? ' — already ordered' : ''}`)
+            } else if (item.quantity <= (item.reorder_level ?? 0)) {
+              stockWarnings.push(`${item.name} — only ${item.quantity} left${item.on_order ? ' (more already ordered)' : ''}`)
+            }
+          } else if (jobPartCandidates(rows, part).length === 0 && partsExpected) {
+            stockWarnings.push(`No ${part.category} for ${jobData.device_model} in the stock list — check the shelf or order it`)
+          }
+        }
+      }
+    } catch {
+      // Advisory only — never block a conversion on stock lookup.
+    }
+
     return NextResponse.json({
       success: true,
       job_id: job.id,
       job_ref: job.job_ref,
+      stock_warnings: stockWarnings,
       tracking_token: job.tracking_token,
       tracking_url: shortTrackingLink(job.short_token || job.tracking_token),
       fast_dropoff_url: fastDropoffUrl,

@@ -142,6 +142,7 @@ function EnquiriesContent() {
     fast_dropoff_url?: string | null
     status: string
     kind?: string
+    stock_warnings?: string[]
     sms_sent: boolean
     sms_error?: string | null
     email_sent: boolean
@@ -462,6 +463,7 @@ function EnquiriesContent() {
           fast_dropoff_url: data.fast_dropoff_url || null,
           status: data.status,
           kind: stockStatus,
+          stock_warnings: Array.isArray(data.stock_warnings) ? data.stock_warnings : [],
           sms_sent: data.sms_sent === true,
           sms_error: data.sms_error || null,
           email_sent: data.email_sent === true,
@@ -1233,6 +1235,14 @@ function EnquiriesContent() {
                         ? 'No parts needed · ready to book in'
                         : 'In stock · ready to book in'}
                   </p>
+                  {(convertResult.stock_warnings?.length ?? 0) > 0 && (
+                    <div className="mt-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 px-4 py-3 text-left">
+                      <p className="text-xs font-bold text-amber-700 dark:text-amber-300 mb-1">Stock heads-up</p>
+                      {convertResult.stock_warnings!.map((w, i) => (
+                        <p key={i} className="text-sm font-semibold text-amber-800 dark:text-amber-200">• {w}</p>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-3 space-y-1">
                     {selectedEnquiry?.customer_email && (
                       convertResult.email_sent ? (

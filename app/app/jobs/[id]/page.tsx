@@ -149,9 +149,53 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [partsTrackingNumber, setPartsTrackingNumber] = useState('')
   const [showPartsTrackingForm, setShowPartsTrackingForm] = useState(false)
   const [savingPartsInfo, setSavingPartsInfo] = useState(false)
+  // Manual "part used" — for jobs the auto-matcher can't confidently place.
+  const [showStockPicker, setShowStockPicker] = useState(false)
+  const [stockPickerItems, setStockPickerItems] = useState<{ id: string; name: string; category: string; quantity: number }[]>([])
+  const [stockPickerSearch, setStockPickerSearch] = useState('')
+  const [stockPickerMsg, setStockPickerMsg] = useState('')
+  const [stockPickerBusy, setStockPickerBusy] = useState(false)
   const router = useRouter()
   const searchParams = useSearchParams()
   const supabase = createClient() as any
+
+  const openStockPicker = async () => {
+    setShowStockPicker(true)
+    setStockPickerMsg('')
+    setStockPickerSearch('')
+    try {
+      const res = await fetch('/api/stock')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not load stock')
+      setStockPickerItems(data.items || [])
+    } catch (e: any) {
+      setStockPickerMsg(e.message || 'Could not load stock')
+    }
+  }
+
+  const takeStockItem = async (itemId: string, name: string) => {
+    setStockPickerBusy(true)
+    setStockPickerMsg('')
+    try {
+      const res = await fetch('/api/stock/use-for-job', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: params.id, itemId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        setStockPickerMsg(data.error || 'Could not update stock')
+      } else if (data.already) {
+        setStockPickerMsg(`${name} was already counted for this job`)
+      } else {
+        setShowStockPicker(false)
+        loadJobData()
+      }
+    } catch {
+      setStockPickerMsg('No connection — try again')
+    }
+    setStockPickerBusy(false)
+  }
 
   const getDeviceIcon = (deviceMake: string, deviceModel: string) => {
     const combined = `${deviceMake} ${deviceModel}`.toLowerCase()
@@ -1370,34 +1414,46 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </button>
         </div>
 
-        {/* Mini Action Buttons Row 3 - contextual (parts tracking) */}
-        {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED') && (
+        {/* Mini Action Buttons Row 3 - contextual (parts tracking, stock) */}
+        {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED' || (job!.status !== 'COLLECTED' && job!.status !== 'CANCELLED')) && (
         <div className="grid grid-cols-5 gap-2">
           <button
-            onClick={() => setShowPartsTrackingForm(!showPartsTrackingForm)}
-            className={`aspect-square flex flex-col items-center justify-center gap-1 border-2 font-bold rounded-xl transition-colors active:scale-95 ${
-              showPartsTrackingForm
-                ? 'bg-purple-600 text-white border-purple-700'
-                : job!.parts_tracking_number
-                ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300'
-                : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300'
-            }`}
-            title={job!.parts_tracking_number ? `Tracking: ${job!.parts_tracking_number}` : 'Add parts tracking'}
+            onClick={openStockPicker}
+            className="aspect-square flex flex-col items-center justify-center gap-1 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white font-bold rounded-xl hover:border-primary transition-colors active:scale-95"
+            title="Take a part off stock for this job"
           >
-            <Truck className="h-5 w-5" />
-            <span className="text-[10px]">{job!.parts_tracking_number ? 'Parcel' : 'Parts'}</span>
+            <Package className="h-5 w-5 text-primary" />
+            <span className="text-[10px] text-gray-700 dark:text-gray-300">Part</span>
           </button>
-          {job!.parts_tracking_number && (
-            <a
-              href={getCarrierTrackingUrl(partsCarrier === 'auto' ? (getCarrierFromJob() || 'auto') : partsCarrier, job!.parts_tracking_number)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="aspect-square flex flex-col items-center justify-center gap-1 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 transition-colors active:scale-95"
-              title="Open carrier tracking page"
-            >
-              <ExternalLink className="h-5 w-5" />
-              <span className="text-[10px]">Track</span>
-            </a>
+          {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED') && (
+            <>
+              <button
+                onClick={() => setShowPartsTrackingForm(!showPartsTrackingForm)}
+                className={`aspect-square flex flex-col items-center justify-center gap-1 border-2 font-bold rounded-xl transition-colors active:scale-95 ${
+                  showPartsTrackingForm
+                    ? 'bg-purple-600 text-white border-purple-700'
+                    : job!.parts_tracking_number
+                    ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300'
+                    : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300'
+                }`}
+                title={job!.parts_tracking_number ? `Tracking: ${job!.parts_tracking_number}` : 'Add parts tracking'}
+              >
+                <Truck className="h-5 w-5" />
+                <span className="text-[10px]">{job!.parts_tracking_number ? 'Parcel' : 'Parts'}</span>
+              </button>
+              {job!.parts_tracking_number && (
+                <a
+                  href={getCarrierTrackingUrl(partsCarrier === 'auto' ? (getCarrierFromJob() || 'auto') : partsCarrier, job!.parts_tracking_number)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="aspect-square flex flex-col items-center justify-center gap-1 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 transition-colors active:scale-95"
+                  title="Open carrier tracking page"
+                >
+                  <ExternalLink className="h-5 w-5" />
+                  <span className="text-[10px]">Track</span>
+                </a>
+              )}
+            </>
           )}
         </div>
         )}
@@ -2161,6 +2217,58 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 >
                   Confirm
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Stock picker — take a part off the shelf for this job */}
+        {showStockPicker && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-5 shadow-2xl">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-lg font-black text-gray-900 dark:text-white">Take part from stock</h2>
+                <button onClick={() => setShowStockPicker(false)} className="p-2 text-gray-400 hover:text-gray-600" aria-label="Close">
+                  <XCircle className="h-5 w-5" />
+                </button>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                Pick the part fitted on this job — it comes off the shelf count and is logged on the timeline.
+              </p>
+              <input
+                autoFocus
+                type="text"
+                placeholder="Search items…"
+                value={stockPickerSearch}
+                onChange={(e) => setStockPickerSearch(e.target.value)}
+                className="w-full h-11 px-3 mb-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+              {stockPickerMsg && (
+                <p className="mb-2 text-sm font-semibold text-red-600 dark:text-red-400">{stockPickerMsg}</p>
+              )}
+              <div className="max-h-72 overflow-y-auto space-y-1">
+                {stockPickerItems
+                  .filter(i => {
+                    const tokens = stockPickerSearch.toLowerCase().split(/\s+/).filter(Boolean)
+                    return tokens.every(t => `${i.name} ${i.category}`.toLowerCase().includes(t))
+                  })
+                  .map(i => (
+                    <button
+                      key={i.id}
+                      onClick={() => takeStockItem(i.id, i.name)}
+                      disabled={stockPickerBusy || i.quantity <= 0}
+                      className="w-full text-left flex items-center justify-between bg-gray-50 dark:bg-gray-700 rounded-xl px-3 py-2.5 disabled:opacity-40"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-gray-900 dark:text-white text-sm truncate">{i.name}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{i.quantity} in stock</p>
+                      </div>
+                      <Package className="h-4 w-4 text-primary flex-shrink-0 ml-2" />
+                    </button>
+                  ))}
+                {stockPickerItems.length === 0 && !stockPickerMsg && (
+                  <p className="text-sm text-gray-500 dark:text-gray-400 py-4 text-center">Loading stock…</p>
+                )}
               </div>
             </div>
           </div>

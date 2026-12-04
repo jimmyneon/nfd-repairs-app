@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
     const { data: items, error } = await supabase
       .from('stock_items')
-      .select('name, category, quantity, reorder_level')
+      .select('name, category, quantity, reorder_level, on_order')
       .order('name')
 
     if (error) {
@@ -62,15 +62,25 @@ export async function GET(request: NextRequest) {
     }
 
     const low = (items || []).filter(i => i.quantity <= (i.reorder_level ?? 0))
+    // "On order" items are already with the supplier — don't nag daily.
+    const toOrder = low.filter(i => !i.on_order)
+    const onOrder = low.length - toOrder.length
 
-    if (low.length === 0) {
-      return NextResponse.json({ success: true, skipped: true, reason: 'nothing to order', checked: (items || []).length })
+    if (toOrder.length === 0) {
+      return NextResponse.json({
+        success: true,
+        skipped: true,
+        reason: low.length > 0 ? 'all low items already on order' : 'nothing to order',
+        checked: (items || []).length,
+        on_order: onOrder,
+      })
     }
 
     const body = [
-      `Order these ${low.length} part${low.length === 1 ? '' : 's'} today:`,
-      ...low.slice(0, 12).map(i => `• ${i.name} — ${i.quantity} left`),
-      ...(low.length > 12 ? [`…and ${low.length - 12} more`] : []),
+      `Order these ${toOrder.length} part${toOrder.length === 1 ? '' : 's'} today:`,
+      ...toOrder.slice(0, 12).map(i => `• ${i.name} — ${i.quantity} left`),
+      ...(toOrder.length > 12 ? [`…and ${toOrder.length - 12} more`] : []),
+      ...(onOrder > 0 ? [`(${onOrder} already on order)`] : []),
     ].join('\n')
 
     const notification = {
@@ -102,7 +112,7 @@ export async function GET(request: NextRequest) {
 
       const payload = JSON.stringify({
         title: 'Stock order list',
-        body: `${low.length} part${low.length === 1 ? '' : 's'} to order — ${low.slice(0, 3).map(i => i.name).join(', ')}${low.length > 3 ? '…' : ''}`,
+        body: `${toOrder.length} part${toOrder.length === 1 ? '' : 's'} to order — ${toOrder.slice(0, 3).map(i => i.name).join(', ')}${toOrder.length > 3 ? '…' : ''}`,
         url: '/app/stock?order=1',
         type: 'ACTION_REQUIRED',
         timestamp: Date.now(),
@@ -128,8 +138,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      to_order: low.length,
-      items: low.map(i => ({ name: i.name, quantity: i.quantity, reorder_level: i.reorder_level })),
+      to_order: toOrder.length,
+      already_on_order: onOrder,
+      items: toOrder.map(i => ({ name: i.name, quantity: i.quantity, reorder_level: i.reorder_level })),
       push_sent: sent,
     })
   } catch (error: any) {

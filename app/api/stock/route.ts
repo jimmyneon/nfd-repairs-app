@@ -26,7 +26,19 @@ export async function GET(request: NextRequest) {
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle()
-    return NextResponse.json({ items, last_check_at: lastCheck?.created_at ?? null })
+    const { data: scans } = await supabase
+      .from('stock_scans')
+      .select('created_at, delta, action, barcode, stock_items(name)')
+      .order('created_at', { ascending: false })
+      .limit(12)
+    const recent = (scans || []).map((s: any) => ({
+      at: s.created_at,
+      delta: s.delta,
+      action: s.action,
+      scanned: Boolean(s.barcode),
+      item: s.stock_items?.name || null,
+    }))
+    return NextResponse.json({ items, last_check_at: lastCheck?.created_at ?? null, recent })
   } catch (error: any) {
     console.error('[stock] list failed:', error)
     return NextResponse.json({ error: 'Could not load stock' }, { status: 500 })

@@ -46,6 +46,18 @@ function describeCheck(iso: string | null) {
   return days === 1 ? `yesterday ${time}` : `${days} days ago`
 }
 
+type RecentScan = { at: string; delta: number; action: string; scanned: boolean; item: string | null }
+
+function timeAgo(iso: string) {
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.round(hours / 24)
+  return `${days}d ago`
+}
+
 const PENDING_KEY = 'stock_pending_v1'
 const CHECK_KEY = 'stock_check_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
@@ -74,6 +86,8 @@ export default function StockPage() {
   const [toast, setToast] = useState<Toast>(null)
   // Per-item demand from jobs + scans (id → per_week / suggested minimum).
   const [usage, setUsage] = useState<Record<string, { per_week: number; suggested: number }>>({})
+  const [recent, setRecent] = useState<RecentScan[]>([])
+  const [showRecent, setShowRecent] = useState(false)
 
   const supabase = createClient() as any
 
@@ -138,6 +152,7 @@ export default function StockPage() {
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
       setLastCheckAt(data.last_check_at ?? null)
+      if (Array.isArray(data.recent)) setRecent(data.recent)
       fetch('/api/stock/usage').then(r => r.ok ? r.json() : null).then(d => {
         if (d?.usage) setUsage(d.usage)
       }).catch(() => { /* suggestions are best-effort */ })
@@ -430,20 +445,44 @@ export default function StockPage() {
     [items, usage]
   )
 
-  const saveMinimum = async (item: StockItem, level: number) => {
+  // Suggested order quantity ≈ a week of demand minus what's on the shelf.
+  const orderQty = (i: StockItem) =>
+    usage[i.id] ? Math.max(1, Math.ceil(usage[i.id].per_week) - i.quantity) : null
+
+  const patchItem = async (item: StockItem, body: Record<string, any>) => {
     const res = await fetch(`/api/stock/${item.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reorder_level: level }),
+      body: JSON.stringify(body),
     })
     if (!res.ok) {
-      flash(`Could not save ${item.name}'s minimum`, 'err')
+      flash(`Could not save ${item.name}`, 'err')
       return false
     }
-    const upd = (l: StockItem[]) => l.map(i => i.id === item.id ? { ...i, reorder_level: level } : i)
-    serverItemsRef.current = upd(serverItemsRef.current)
+    serverItemsRef.current = serverItemsRef.current.map(i => i.id === item.id ? { ...i, ...body } : i)
     showItems(serverItemsRef.current)
     return true
+  }
+
+  const saveMinimum = (item: StockItem, level: number) => patchItem(item, { reorder_level: level })
+  const toggleOnOrder = (item: StockItem) => patchItem(item, { on_order: !item.on_order })
+
+  /** Order list as plain text for pasting into the supplier's order. */
+  const copyOrderList = async () => {
+    const lines = filtered.filter(i => !i.on_order).map(i =>
+      `${i.name} — ${i.quantity} left${orderQty(i) ? ` — order ~${orderQty(i)}` : ''}`
+    )
+    if (lines.length === 0) {
+      flash('Nothing to copy', 'err')
+      return
+    }
+    const text = `Stock order ${new Date().toLocaleDateString('en-GB')}\n${lines.join('\n')}`
+    try {
+      await navigator.clipboard.writeText(text)
+      flash(`${lines.length} item order list copied`)
+    } catch {
+      flash('Could not copy — long-press to select instead', 'err')
+    }
   }
 
   const applySuggestions = async () => {
@@ -587,13 +626,25 @@ export default function StockPage() {
             </p>
           )}
 
-          {category === 'order' && suggestions.length > 0 && (
-            <button
-              onClick={applySuggestions}
-              className="mt-2 w-full py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-bold text-sm"
-            >
-              Job history suggests higher minimums on {suggestions.length} item{suggestions.length === 1 ? '' : 's'} — apply
-            </button>
+          {category === 'order' && (
+            <div className="mt-2 flex gap-2">
+              {filtered.length > 0 && (
+                <button
+                  onClick={copyOrderList}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 font-bold text-sm"
+                >
+                  Copy order list
+                </button>
+              )}
+              {suggestions.length > 0 && (
+                <button
+                  onClick={applySuggestions}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-bold text-sm"
+                >
+                  Apply {suggestions.length} minimum{suggestions.length === 1 ? '' : 's'} from job history
+                </button>
+              )}
+            </div>
           )}
         </div>
       </header>
@@ -636,6 +687,7 @@ export default function StockPage() {
                   {item.device_model ? ` · ${[item.device_make, item.device_model].filter(Boolean).join(' ')}` : ''}
                   {' · '}{item.barcodes.length} barcode{item.barcodes.length === 1 ? '' : 's'}
                   {category === 'order' && ` · order at ${item.reorder_level ?? 0}`}
+                  {item.on_order && <span className="text-green-600 dark:text-green-400 font-bold"> · ordered ✓</span>}
                 </p>
               </button>
 
@@ -670,23 +722,68 @@ export default function StockPage() {
               </div>
             </div>
 
-            {category === 'order' && usage[item.id] && (
-              <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between gap-2">
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  used ~{usage[item.id].per_week}×/week over the last 8 weeks
-                </span>
-                {usage[item.id].suggested > (item.reorder_level ?? 0) && (
-                  <button
-                    onClick={() => saveMinimum(item, usage[item.id].suggested)}
-                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap"
-                  >
-                    Set min {usage[item.id].suggested}
-                  </button>
-                )}
+            {category === 'order' && (
+              <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-700 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
+                    {usage[item.id]
+                      ? `used ~${usage[item.id].per_week}×/week over the last 8 weeks`
+                      : 'no recent usage'}
+                    {orderQty(item) ? ` · order ~${orderQty(item)}` : ''}
+                  </span>
+                  {usage[item.id] && usage[item.id].suggested > (item.reorder_level ?? 0) && (
+                    <button
+                      onClick={() => saveMinimum(item, usage[item.id].suggested)}
+                      className="text-xs font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap"
+                    >
+                      Set min {usage[item.id].suggested}
+                    </button>
+                  )}
+                </div>
+                <button
+                  onClick={() => toggleOnOrder(item)}
+                  className={`w-full py-2 rounded-xl text-xs font-bold ${
+                    item.on_order
+                      ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300'
+                      : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                  }`}
+                >
+                  {item.on_order ? 'Ordered ✓ — tap if it hasn\'t been' : 'Mark as ordered'}
+                </button>
               </div>
             )}
           </div>
         ))}
+
+        {/* Recent movements — why the numbers are what they are */}
+        {recent.length > 0 && (
+          <div className="mt-4">
+            <button
+              onClick={() => setShowRecent(v => !v)}
+              className="w-full text-left text-xs font-bold text-gray-500 dark:text-gray-400 py-2"
+            >
+              Recent activity {showRecent ? '▲' : '▼'}
+            </button>
+            {showRecent && (
+              <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700">
+                {recent.slice(0, 10).map((r, i) => (
+                  <div key={i} className="flex items-center justify-between px-3 py-2 text-sm">
+                    <span className="text-gray-700 dark:text-gray-300 min-w-0 truncate">
+                      <span className={`font-black ${r.delta > 0 ? 'text-green-600' : r.delta < 0 ? 'text-red-500' : 'text-gray-500'}`}>
+                        {r.delta > 0 ? `+${r.delta}` : r.delta}
+                      </span>{' '}
+                      {r.item || 'unknown item'}
+                      <span className="text-gray-400 dark:text-gray-500 text-xs">
+                        {' '}· {r.action === 'check' ? 'stock check' : r.scanned ? 'scan' : r.action === 'create' ? 'new item' : 'job/manual'}
+                      </span>
+                    </span>
+                    <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2">{timeAgo(r.at)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       {/* Scanner overlay */}

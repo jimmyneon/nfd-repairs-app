@@ -10,6 +10,8 @@ export type StockItem = {
   /** Order more when the count falls to this or lower. Column may not exist
    *  yet on older databases — treat missing/undefined as 1. */
   reorder_level?: number | null
+  /** Replenishment ordered from the supplier — cleared on scan-in. */
+  on_order?: boolean | null
   notes: string | null
   barcodes: string[]
   created_at?: string
@@ -147,10 +149,20 @@ export async function adjustStockQuantity(
   if (error || !item) return { error: 'Item not found' }
 
   const quantity = Math.max(0, (item.quantity || 0) + delta)
-  const { error: updateErr } = await supabase
+  const update: Record<string, any> = { quantity, updated_at: new Date().toISOString() }
+  // Stock arriving clears the "on order" flag — the delivery is here.
+  if (delta > 0) update.on_order = false
+  let { error: updateErr } = await supabase
     .from('stock_items')
-    .update({ quantity, updated_at: new Date().toISOString() })
+    .update(update)
     .eq('id', itemId)
+
+  // Older databases without the on_order column still record the quantity.
+  if (updateErr && update.on_order !== undefined && /on_order/i.test(updateErr.message)) {
+    delete update.on_order
+    const retry = await supabase.from('stock_items').update(update).eq('id', itemId)
+    updateErr = retry.error
+  }
 
   if (updateErr) return { error: updateErr.message }
 

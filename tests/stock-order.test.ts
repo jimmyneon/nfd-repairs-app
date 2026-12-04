@@ -14,11 +14,24 @@ describe('daily stock order list', () => {
     expect(route).toContain('reorder_level')
     expect(route).toContain("'Stock order list'")
     expect(route).toContain('/app/stock?order=1')
+    // Items already ordered with the supplier don't nag daily
+    expect(route).toContain('on_order')
     // Dedupe: one order list per London day
     expect(route).toContain('londonDateKey')
 
     const cron = vercel.crons.find((c: any) => c.path === '/api/cron/stock-order')
     expect(cron?.schedule).toBe('0 16 * * *')
+  })
+
+  it('suggests minimums and order quantities from job + scan usage', () => {
+    const usage = read('app/api/stock/usage/route.ts')
+    expect(usage).toContain('partsForJob')
+    expect(usage).toContain('stock_scans')
+    expect(usage).toContain('READY_TO_COLLECT')
+    const page = read('app/app/stock/page.tsx')
+    expect(page).toContain('orderQty')
+    expect(page).toContain('Copy order list')
+    expect(page).toContain('toggleOnOrder')
   })
 
   it('stores a per-item reorder level', () => {

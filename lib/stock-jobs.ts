@@ -97,7 +97,16 @@ export function jobScreenGrade(job: { issue?: string | null; additional_issues?:
   return null
 }
 
-type StockRow = { id: string; name: string; category: string; device_make: string | null; device_model: string | null; quantity: number }
+type StockRow = {
+  id: string
+  name: string
+  category: string
+  device_make: string | null
+  device_model: string | null
+  quantity: number
+  reorder_level?: number | null
+  on_order?: boolean | null
+}
 
 /**
  * Pick the single stock item a job part maps to. When the same model has two
@@ -135,7 +144,8 @@ export function matchJobPart(items: StockRow[], part: JobPart, grade?: 'lcd' | '
 export async function applyJobStock(
   supabase: SupabaseClient<any, any, any>,
   jobId: string,
-  outcome?: string | null
+  outcome?: string | null,
+  manualItemId?: string | null
 ) {
   const { data: job } = await supabase
     .from('jobs')
@@ -169,6 +179,27 @@ export async function applyJobStock(
       await logEvent(`Stock returned: ${item?.name || 'part'} (now ${res.quantity}) — not repaired`, { stock_action: 'return', item_id: itemId })
       applied.push(`returned ${item?.name}`)
     }
+    return { applied }
+  }
+
+  // Manual pick: staff chose the exact part on the job page. Still deduped —
+  // a part already counted for this job is never taken twice.
+  if (manualItemId) {
+    if ((net.get(manualItemId) ?? 0) > 0) return { applied, already: true }
+    const { data: item } = await supabase
+      .from('stock_items')
+      .select('id, name, quantity')
+      .eq('id', manualItemId)
+      .maybeSingle()
+    if (!item) return { applied, error: 'Item not found' }
+    if (item.quantity <= 0) {
+      await logEvent(`Stock: ${item.name} marked used but already showing 0 — recount it`, { stock_action: 'use_at_zero', item_id: item.id, manual: true })
+      return { applied, error: `${item.name} is already at 0 — recount it on the Stock page` }
+    }
+    const res = await adjustStockQuantity(supabase, item.id, -1, 'out')
+    if ('error' in res) return { applied, error: res.error }
+    await logEvent(`Stock used: ${item.name} (${item.quantity} → ${res.quantity}) — picked manually`, { stock_action: 'use', item_id: item.id, manual: true })
+    applied.push(`used ${item.name}`)
     return { applied }
   }
 
