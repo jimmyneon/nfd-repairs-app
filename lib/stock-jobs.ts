@@ -73,15 +73,53 @@ export function itemModelKey(item: { name: string; device_model: string | null }
   return canonicalModel((item.device_model || item.name).replace(PART_WORDS, ' '))
 }
 
+/** Which screen grade a stock item is, from its name/model. */
+export function itemGrade(item: { name: string; device_model: string | null }): 'lcd' | 'oled' | 'unknown' {
+  const text = ` ${item.name} ${item.device_model || ''} `.toLowerCase()
+  if (/\boled\b/.test(text)) return 'oled'
+  if (/\b(lcd|incell|in[-\s]?cell|tft)\b/.test(text)) return 'lcd'
+  return 'unknown'
+}
+
+/** Screen grade a job calls for — from its repair text or the linked quote's
+ *  chosen part option ("Budget LCD" / "Premium OLED"). */
+export function jobScreenGrade(job: { issue?: string | null; additional_issues?: any }, partOption?: string | null): 'lcd' | 'oled' | null {
+  const extras = Array.isArray(job.additional_issues)
+    ? job.additional_issues.map((a: any) => `${a?.display_name || ''} ${a?.repair || ''}`).join(' ')
+    : ''
+  const text = ` ${job.issue || ''} ${extras} `.toLowerCase()
+  const option = ` ${partOption || ''} `.toLowerCase()
+  // The customer's chosen option outranks whatever the issue text says.
+  if (/\boled\b/.test(option)) return 'oled'
+  if (/\blcd\b/.test(option)) return 'lcd'
+  if (/\boled\b/.test(text)) return 'oled'
+  if (/\blcd\b/.test(text)) return 'lcd'
+  return null
+}
+
 type StockRow = { id: string; name: string; category: string; device_make: string | null; device_model: string | null; quantity: number }
 
-export function matchJobPart(items: StockRow[], part: JobPart): StockRow | null {
+/**
+ * Pick the single stock item a job part maps to. When the same model has two
+ * screen grades on the shelf, the job's grade (from its linked quote option
+ * or repair text) decides — no grade and no single match → leave stock alone.
+ */
+export function matchJobPart(items: StockRow[], part: JobPart, grade?: 'lcd' | 'oled' | null): StockRow | null {
   const hits = items.filter(i =>
     i.category === part.category &&
     (i.device_make || '').toLowerCase() === part.make.toLowerCase() &&
     itemModelKey(i) === part.model
   )
-  return hits.length === 1 ? hits[0] : null
+  if (hits.length === 1) {
+    // A single ungraded item always fits; a graded one only when it agrees.
+    if (grade && itemGrade(hits[0]) !== 'unknown' && itemGrade(hits[0]) !== grade) return null
+    return hits[0]
+  }
+  if (grade) {
+    const graded = hits.filter(i => itemGrade(i) === grade)
+    if (graded.length === 1) return graded[0]
+  }
+  return null
 }
 
 /**
@@ -96,7 +134,7 @@ export async function applyJobStock(
 ) {
   const { data: job } = await supabase
     .from('jobs')
-    .select('id, device_make, device_model, issue, additional_issues')
+    .select('id, device_make, device_model, issue, additional_issues, quote_request_id')
     .eq('id', jobId)
     .maybeSingle()
   if (!job) return { applied: [] as string[] }
@@ -135,8 +173,22 @@ export async function applyJobStock(
     .from('stock_items')
     .select('id, name, category, device_make, device_model, quantity')
 
+  // The enquiry the job came from records the customer's part choice
+  // ("Budget LCD" / "Premium OLED") — that's what picks between the two
+  // screen grades when both are on the shelf.
+  let partOption: string | null = null
+  if (job.quote_request_id) {
+    const { data: enquiry } = await supabase
+      .from('enquiries')
+      .select('part_option, screen_option')
+      .eq('id', job.quote_request_id)
+      .maybeSingle()
+    partOption = enquiry?.part_option || enquiry?.screen_option || null
+  }
+  const screenGrade = jobScreenGrade(job, partOption)
+
   for (const part of parts) {
-    const item = matchJobPart((items || []) as StockRow[], part)
+    const item = matchJobPart((items || []) as StockRow[], part, part.category === 'screen' ? screenGrade : null)
     if (!item) {
       const already = stockEvents.some((m: any) => m.stock_action === 'nomatch' && m.category === part.category)
       if (!already) {

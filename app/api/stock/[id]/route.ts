@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
  *
  * Update an item's details, adjust its quantity, or add/remove barcodes.
  *   { name?, category?, device_make?, device_model?, quantity?, notes?,
- *     add_barcode?, remove_barcode? }
+ *     reorder_level?, add_barcode?, remove_barcode? }
  */
 export async function PATCH(
   request: NextRequest,
@@ -37,6 +37,13 @@ export async function PATCH(
     if (body.device_make !== undefined) update.device_make = String(body.device_make || '').trim() || null
     if (body.device_model !== undefined) update.device_model = String(body.device_model || '').trim() || null
     if (body.notes !== undefined) update.notes = String(body.notes || '').trim() || null
+    if (body.reorder_level !== undefined) {
+      const level = Math.max(0, Math.round(Number(body.reorder_level)))
+      if (!Number.isFinite(level)) {
+        return NextResponse.json({ error: 'Invalid reorder level' }, { status: 400 })
+      }
+      update.reorder_level = level
+    }
 
     let delta: number | null = null
     if (body.quantity !== undefined) {
@@ -53,12 +60,20 @@ export async function PATCH(
       update.quantity = next
     }
 
-    const { data: item, error } = await supabase
+    let { data: item, error } = await supabase
       .from('stock_items')
       .update(update)
       .eq('id', params.id)
       .select()
       .single()
+
+    // Older databases without the reorder_level column still save the rest.
+    if (error && update.reorder_level !== undefined && /reorder_level/i.test(error.message)) {
+      delete update.reorder_level
+      const retry = await supabase.from('stock_items').update(update).eq('id', params.id).select().single()
+      item = retry.data
+      error = retry.error
+    }
 
     if (error || !item) {
       return NextResponse.json({ error: error?.message || 'Item not found' }, { status: 404 })

@@ -7,6 +7,9 @@ export type StockItem = {
   device_make: string | null
   device_model: string | null
   quantity: number
+  /** Order more when the count falls to this or lower. Column may not exist
+   *  yet on older databases — treat missing/undefined as 1. */
+  reorder_level?: number | null
   notes: string | null
   barcodes: string[]
   created_at?: string

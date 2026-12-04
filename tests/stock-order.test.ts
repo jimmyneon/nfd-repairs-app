@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+
+const root = process.cwd()
+const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf-8')
+
+describe('daily stock order list', () => {
+  it('has a 4pm cron that lists items at or below their reorder level', () => {
+    const route = read('app/api/cron/stock-order/route.ts')
+    const vercel = JSON.parse(read('vercel.json'))
+
+    expect(route).toContain('requireCronSecret')
+    expect(route).toContain('reorder_level')
+    expect(route).toContain("'Stock order list'")
+    expect(route).toContain('/app/stock?order=1')
+    // Dedupe: one order list per London day
+    expect(route).toContain('londonDateKey')
+
+    const cron = vercel.crons.find((c: any) => c.path === '/api/cron/stock-order')
+    expect(cron?.schedule).toBe('0 16 * * *')
+  })
+
+  it('stores a per-item reorder level', () => {
+    const migration = read('supabase/migrations/20261204170000_stock_reorder_level.sql')
+    expect(migration).toContain('reorder_level')
+    expect(migration).toContain('DEFAULT 1')
+
+    const patchRoute = read('app/api/stock/[id]/route.ts')
+    expect(patchRoute).toContain('body.reorder_level')
+  })
+
+  it('exposes a To order view on the stock page', () => {
+    const page = read('app/app/stock/page.tsx')
+    expect(page).toContain("category === 'order'")
+    expect(page).toContain('To order')
+    expect(page).toContain('i.reorder_level ?? 1')
+    expect(page).toContain("get('order')")
+  })
+})

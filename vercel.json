@@ -26,6 +26,10 @@
     {
       "path": "/api/cron/stock-reminder",
       "schedule": "30 8 * * 1-6"
+    },
+    {
+      "path": "/api/cron/stock-order",
+      "schedule": "0 16 * * *"
     }
   ]
 }

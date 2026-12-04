@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canonicalModel, partsForJob, matchJobPart, itemModelKey } from '@/lib/stock-jobs'
+import { canonicalModel, partsForJob, matchJobPart, itemModelKey, itemGrade, jobScreenGrade } from '@/lib/stock-jobs'
 
 const item = (name: string, category: string, device_model: string | null, make = 'iPhone') =>
   ({ id: name, name, category, device_make: make, device_model, quantity: 2 })
@@ -60,6 +60,32 @@ describe('matchJobPart', () => {
     expect(matchJobPart(only, part)?.name).toBe('iPhone 16 Lcd Screen')
     // stock has both "16 Lcd" and "16" screens → ambiguous → untouched
     expect(match('iPhone 16', 'Screen Replacement')).toBeNull()
+  })
+  it('picks the grade the job asked for when both are stocked', () => {
+    const both = [
+      item('iPhone 16 LCD Screen', 'screen', '16'),
+      item('iPhone 16 OLED Screen', 'screen', '16'),
+    ]
+    const [part] = partsForJob({ device_model: 'iPhone 16', issue: 'Screen Replacement' })
+    expect(matchJobPart(both, part, 'lcd')?.name).toBe('iPhone 16 LCD Screen')
+    expect(matchJobPart(both, part, 'oled')?.name).toBe('iPhone 16 OLED Screen')
+    expect(matchJobPart(both, part, null)).toBeNull()
+  })
+  it('a single graded item is not taken for the other grade', () => {
+    const only = [item('iPhone 16 OLED Screen', 'screen', '16')]
+    const [part] = partsForJob({ device_model: 'iPhone 16', issue: 'Screen Replacement' })
+    expect(matchJobPart(only, part, 'lcd')).toBeNull()
+    expect(matchJobPart(only, part, 'oled')?.name).toBe('iPhone 16 OLED Screen')
+    expect(matchJobPart(only, part, null)?.name).toBe('iPhone 16 OLED Screen')
+  })
+  it('reads the grade from the quote option or the repair text', () => {
+    expect(jobScreenGrade({ issue: 'Screen replacement' }, 'Budget LCD')).toBe('lcd')
+    expect(jobScreenGrade({ issue: 'Screen replacement' }, 'Premium OLED')).toBe('oled')
+    expect(jobScreenGrade({ issue: 'Lcd' }, null)).toBe('lcd')
+    expect(jobScreenGrade({ issue: 'Screen replacement' }, null)).toBeNull()
+    expect(itemGrade({ name: 'iPhone 16 OLED Screen', device_model: '16' })).toBe('oled')
+    expect(itemGrade({ name: 'iPhone 16 Lcd Screen', device_model: '16 Lcd' })).toBe('lcd')
+    expect(itemGrade({ name: 'iPhone 16 Screen', device_model: '16' })).toBe('unknown')
   })
   it('never takes a different variant', () => {
     expect(match('iPhone 14 pro', 'Battery')).toBeNull()

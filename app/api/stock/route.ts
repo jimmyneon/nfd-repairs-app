@@ -62,6 +62,9 @@ export async function POST(request: NextRequest) {
   // The stock page creates items offline-first with its own UUID and
   // retries until it lands — the same id must never create a duplicate.
   const clientId = typeof body.id === 'string' && /^[0-9a-f-]{36}$/i.test(body.id) ? body.id : undefined
+  const reorderLevel = Number.isFinite(Number(body.reorder_level))
+    ? Math.max(0, Math.round(Number(body.reorder_level)))
+    : null
 
   try {
     const supabase = createServiceClient()
@@ -78,19 +81,30 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const { data: item, error } = await supabase
+    const insert: Record<string, any> = {
+      ...(clientId ? { id: clientId } : {}),
+      name,
+      category,
+      device_make: String(body.device_make || '').trim() || null,
+      device_model: String(body.device_model || '').trim() || null,
+      quantity,
+      notes: String(body.notes || '').trim() || null,
+    }
+    if (reorderLevel !== null) insert.reorder_level = reorderLevel
+
+    let { data: item, error } = await supabase
       .from('stock_items')
-      .insert({
-        ...(clientId ? { id: clientId } : {}),
-        name,
-        category,
-        device_make: String(body.device_make || '').trim() || null,
-        device_model: String(body.device_model || '').trim() || null,
-        quantity,
-        notes: String(body.notes || '').trim() || null,
-      })
+      .insert(insert)
       .select()
       .single()
+
+    // Older databases without the reorder_level column still save the item.
+    if (error && reorderLevel !== null && /reorder_level/i.test(error.message)) {
+      delete insert.reorder_level
+      const retry = await supabase.from('stock_items').insert(insert).select().single()
+      item = retry.data
+      error = retry.error
+    }
 
     if (error || !item) {
       return NextResponse.json({ error: error?.message || 'Could not create item' }, { status: 500 })

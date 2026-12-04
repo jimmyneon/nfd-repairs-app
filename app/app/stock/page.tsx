@@ -251,6 +251,8 @@ export default function StockPage() {
         showItems(cached)
         setLoading(false)
       }
+      // The 4pm order-list notification links here with ?order=1.
+      if (new URLSearchParams(window.location.search).get('order')) setCategory('order')
     } catch { /* corrupt cache — fall back to network */ }
     loadItems()
     flushQueue()
@@ -272,9 +274,16 @@ export default function StockPage() {
     }
   }, [])
 
+  // Items at or below their reorder level — the order list the 4pm check
+  // and the "To order" chip both use.
+  const lowItems = useMemo(
+    () => items.filter(i => i.quantity <= (i.reorder_level ?? 1)),
+    [items]
+  )
+
   const filtered = useMemo(() => {
-    let list = items
-    if (category !== 'all') list = list.filter(i => i.category === category)
+    let list = category === 'order' ? lowItems : items
+    if (category !== 'all' && category !== 'order') list = list.filter(i => i.category === category)
     if (searchTerm) {
       const tokens = searchTerm.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
       list = list.filter(i => {
@@ -283,14 +292,15 @@ export default function StockPage() {
       })
     }
     return list
-  }, [items, category, searchTerm])
+  }, [items, category, searchTerm, lowItems])
 
   const counts = useMemo(() => ({
     all: items.length,
+    order: lowItems.length,
     screen: items.filter(i => i.category === 'screen').length,
     battery: items.filter(i => i.category === 'battery').length,
     other: items.filter(i => i.category === 'other').length,
-  }), [items])
+  }), [items, lowItems])
 
   const outOfStock = items.filter(i => i.quantity === 0).length
 
@@ -511,17 +521,19 @@ export default function StockPage() {
 
           {/* Category chips */}
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {(['all', ...STOCK_CATEGORIES] as const).map(c => (
+            {(['all', 'order', ...STOCK_CATEGORIES] as const).map(c => (
               <button
                 key={c}
                 onClick={() => setCategory(c)}
                 className={`px-4 py-2 rounded-full font-bold text-sm whitespace-nowrap ${
                   category === c
-                    ? 'bg-primary text-white'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
+                    ? c === 'order' ? 'bg-amber-500 text-white' : 'bg-primary text-white'
+                    : c === 'order' && counts.order > 0
+                      ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+                      : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
                 }`}
               >
-                {c === 'all' ? 'All' : CATEGORY_LABELS[c]} ({counts[c]})
+                {c === 'all' ? 'All' : c === 'order' ? 'To order' : CATEGORY_LABELS[c]} ({counts[c]})
               </button>
             ))}
           </div>
@@ -554,7 +566,11 @@ export default function StockPage() {
           <div className="text-center py-12">
             <ScanBarcode className="h-12 w-12 text-gray-300 dark:text-gray-600 mx-auto mb-3" />
             <p className="text-gray-500 dark:text-gray-400 font-medium">
-              {items.length === 0 ? 'No stock yet — scan your first barcode to add an item' : 'Nothing matches that search'}
+              {items.length === 0
+                ? 'No stock yet — scan your first barcode to add an item'
+                : category === 'order'
+                  ? 'Nothing to order — everything is above its reorder level'
+                  : 'Nothing matches that search'}
             </p>
           </div>
         )}
@@ -591,10 +607,12 @@ export default function StockPage() {
                 <span className={`w-10 text-center text-xl font-black ${
                   item.quantity === 0
                     ? 'text-red-600 dark:text-red-400'
-                    : item.quantity === 1
+                    : item.quantity <= (item.reorder_level ?? 1)
                       ? 'text-amber-600 dark:text-amber-400'
                       : 'text-gray-900 dark:text-white'
-                }`}>
+                }`}
+                  title={item.quantity <= (item.reorder_level ?? 1) ? 'On the order list' : undefined}
+                >
                   {item.quantity}
                 </span>
                 <button
@@ -752,15 +770,30 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
     setMake(m)
     try { localStorage.setItem('stock_last_make', m) } catch { /* ignore */ }
   }
+  // Screens come in two grades — part of the item name ("iPhone 16 OLED
+  // Screen") so Alex and job matching can tell them apart. Remembered too.
+  const [grade, setGrade] = useState<'LCD' | 'OLED'>(() =>
+    (typeof window !== 'undefined' && localStorage.getItem('stock_last_grade') === 'OLED') ? 'OLED' : 'LCD'
+  )
+  const pickGrade = (g: 'LCD' | 'OLED') => {
+    setGrade(g)
+    try { localStorage.setItem('stock_last_grade', g) } catch { /* ignore */ }
+  }
   const pickCategory = (c: string) => {
     setCategory(c)
     try { localStorage.setItem('stock_last_category', c) } catch { /* ignore */ }
   }
   const [saving, setSaving] = useState(false)
   // Strip a typed "iPhone"/"iPad" prefix — the make is already chosen.
-  const cleanModel = deviceModel.trim().replace(new RegExp(`^${make}\\s*`, 'i'), '').trim()
+  // Strip a typed make prefix and any typed grade — both are chosen above.
+  const cleanModel = deviceModel.trim()
+    .replace(new RegExp(`^${make}\\s*`, 'i'), '')
+    .replace(/\b(lcd|oled)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
   const isOther = category === 'other'
-  const autoName = [make === 'Other' ? '' : make, cleanModel, isOther ? '' : CATEGORY_SINGULAR[category]]
+  const isScreen = category === 'screen'
+  const autoName = [make === 'Other' ? '' : make, cleanModel, isScreen ? grade : '', isOther ? '' : CATEGORY_SINGULAR[category]]
     .filter(Boolean).join(' ')
   const finalName = isOther ? name.trim() : autoName
   // 'new' creates an item; 'existing' attaches the scanned barcode to an
@@ -809,6 +842,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
       device_make: make === 'Other' ? null : make,
       device_model: cleanModel || null,
       quantity,
+      reorder_level: 1,
       notes: null,
       barcodes: barcode ? [barcode] : [],
     })
@@ -914,6 +948,22 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
           ))}
         </div>
 
+        {isScreen && (
+          <>
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Screen type</label>
+            <div className="flex gap-2 mb-3">
+              {(['LCD', 'OLED'] as const).map(g => (
+                <button key={g} onClick={() => pickGrade(g)}
+                  className={`flex-1 py-2.5 rounded-xl font-bold text-sm ${
+                    grade === g ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                  }`}>
+                  {g}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">
           Model{isOther ? ' (optional)' : ''}
         </label>
@@ -999,6 +1049,7 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
   const [deviceMake, setDeviceMake] = useState(item.device_make || '')
   const [deviceModel, setDeviceModel] = useState(item.device_model || '')
   const [notes, setNotes] = useState(item.notes || '')
+  const [reorderLevel, setReorderLevel] = useState(item.reorder_level ?? 1)
   const [newBarcode, setNewBarcode] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -1008,6 +1059,7 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
     setDeviceMake(item.device_make || '')
     setDeviceModel(item.device_model || '')
     setNotes(item.notes || '')
+    setReorderLevel(item.reorder_level ?? 1)
   }, [item.id])
 
   const patch = async (body: Record<string, any>): Promise<StockItem | null> => {
@@ -1036,6 +1088,7 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
       device_make: deviceMake.trim() || null,
       device_model: deviceModel.trim() || null,
       notes: notes.trim() || null,
+      reorder_level: reorderLevel,
     })
     if (saved) onSaved(`${saved.name} updated`)
     setSaving(false)
@@ -1180,6 +1233,32 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
             <ScanBarcode className="h-4 w-4" />
             Scan a barcode onto this item
           </button>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Order more when down to</label>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setReorderLevel(l => Math.max(0, l - 1))}
+              className="w-11 h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
+              aria-label="Lower reorder level"
+            >
+              <Minus className="h-5 w-5" />
+            </button>
+            <span className="text-2xl font-black text-gray-900 dark:text-white w-12 text-center">{reorderLevel}</span>
+            <button
+              onClick={() => setReorderLevel(l => Math.min(20, l + 1))}
+              className="w-11 h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
+              aria-label="Raise reorder level"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+            <p className="text-xs text-gray-500 dark:text-gray-400 flex-1">
+              {reorderLevel === 0
+                ? 'Goes on the order list when it runs out'
+                : `Goes on the order list at ${reorderLevel} or fewer left`}
+            </p>
+          </div>
         </div>
 
         <div>
