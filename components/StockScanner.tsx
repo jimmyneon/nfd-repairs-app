@@ -68,6 +68,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
   onScanRef.current = onScan
 
   const [attempt, setAttempt] = useState(0)
+  const [engine, setEngine] = useState<'' | 'native' | 'zxing'>('')
 
   useEffect(() => {
     let cancelled = false
@@ -122,6 +123,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             if (cancelled) return
             video.srcObject = stream
             await video.play()
+            setEngine('native')
             const loop = async () => {
               if (cancelled) return
               try {
@@ -159,6 +161,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
         }
         const hints = new Map<DecodeHintType, any>([[DecodeHintType.POSSIBLE_FORMATS, ZXING_FORMATS]])
         const reader = new BrowserMultiFormatReader(hints)
+        setEngine('zxing')
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { willReadFrequently: true })
         const loop = () => {
@@ -205,7 +208,14 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
     <div className={`fixed inset-0 bg-black bg-opacity-90 ${zIndex} flex flex-col`}>
       {/* Header */}
       <div className="bg-gray-900 p-4 flex items-center justify-between">
-        <h2 className="text-white text-lg font-bold">Scan Barcode</h2>
+        <div>
+          <h2 className="text-white text-lg font-bold">Scan Barcode</h2>
+          {engine && (
+            <p className={`text-[11px] font-semibold ${engine === 'native' ? 'text-green-400' : 'text-amber-400'}`}>
+              {engine === 'native' ? 'Fast scanner (built-in)' : 'Compatibility scanner'}
+            </p>
+          )}
+        </div>
         <button
           onClick={onClose}
           className="text-white p-2 hover:bg-gray-800 rounded-lg"
