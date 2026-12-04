@@ -52,12 +52,29 @@ export async function POST(request: NextRequest) {
     : body.barcode ? [body.barcode] : []
   const barcodes: string[] = [...new Set<string>(barcodeList.map((b: any) => String(b).trim()).filter(Boolean))]
 
+  // The stock page creates items offline-first with its own UUID and
+  // retries until it lands — the same id must never create a duplicate.
+  const clientId = typeof body.id === 'string' && /^[0-9a-f-]{36}$/i.test(body.id) ? body.id : undefined
+
   try {
     const supabase = createServiceClient()
+
+    if (clientId) {
+      const { data: existingItem } = await supabase
+        .from('stock_items')
+        .select('*')
+        .eq('id', clientId)
+        .maybeSingle()
+      if (existingItem) {
+        const { data: bcs } = await supabase.from('stock_barcodes').select('barcode').eq('item_id', clientId)
+        return NextResponse.json({ item: { ...existingItem, barcodes: (bcs || []).map((b: any) => b.barcode) }, duplicate: true })
+      }
+    }
 
     const { data: item, error } = await supabase
       .from('stock_items')
       .insert({
+        ...(clientId ? { id: clientId } : {}),
         name,
         category,
         device_make: String(body.device_make || '').trim() || null,

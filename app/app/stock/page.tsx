@@ -26,7 +26,12 @@ const STOCK_MAKES = ['iPhone', 'iPad', 'Other'] as const
 
 type Toast = { text: string; kind: 'ok' | 'err' } | null
 
-type PendingChange = { id: string; itemId: string; delta: number; barcode?: string }
+// Queued offline-first operations, synced to the server in order.
+// (Entries saved before 'kind' existed are count changes.)
+type PendingChange =
+  | { id: string; kind?: 'delta'; itemId: string; delta: number; barcode?: string }
+  | { id: string; kind: 'create'; itemId: string; item: StockItem }
+  | { id: string; kind: 'attach'; itemId: string; barcode: string }
 
 const PENDING_KEY = 'stock_pending_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
@@ -70,9 +75,23 @@ export default function StockPage() {
   const [syncOffline, setSyncOffline] = useState(false)
 
   const applyPending = (base: StockItem[]) => {
-    const deltas = new Map<string, number>()
-    for (const p of pendingRef.current) deltas.set(p.itemId, (deltas.get(p.itemId) ?? 0) + p.delta)
-    return base.map(i => deltas.has(i.id) ? { ...i, quantity: Math.max(0, i.quantity + deltas.get(i.id)!) } : i)
+    let list = [...base]
+    const known = new Set(base.map(i => i.id))
+    for (const p of pendingRef.current) {
+      if (p.kind === 'create' && !known.has(p.item.id)) {
+        list.push(p.item)
+        known.add(p.item.id)
+      }
+    }
+    for (const p of pendingRef.current) {
+      if (p.kind === 'attach') {
+        list = list.map(i => i.id === p.itemId && !i.barcodes.includes(p.barcode)
+          ? { ...i, barcodes: [...i.barcodes, p.barcode] } : i)
+      } else if (p.kind !== 'create') {
+        list = list.map(i => i.id === p.itemId ? { ...i, quantity: Math.max(0, i.quantity + p.delta) } : i)
+      }
+    }
+    return list.sort((a, b) => a.name.localeCompare(b.name))
   }
 
   const showItems = (base: StockItem[]) => {
@@ -118,11 +137,23 @@ export default function StockPage() {
         const change = pendingRef.current[0]
         let res: Response
         try {
-          res = await fetch('/api/stock/scan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item_id: change.itemId, delta: change.delta, barcode: change.barcode }),
-          })
+          res = change.kind === 'create'
+            ? await fetch('/api/stock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...change.item, id: change.item.id }),
+              })
+            : change.kind === 'attach'
+              ? await fetch(`/api/stock/${change.itemId}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ add_barcode: change.barcode }),
+                })
+              : await fetch('/api/stock/scan', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ item_id: change.itemId, delta: change.delta, barcode: change.barcode }),
+                })
         } catch {
           setSyncOffline(true)
           retryTimer.current = setTimeout(flushQueue, 4000)
@@ -134,7 +165,9 @@ export default function StockPage() {
           return
         }
         // 2xx = saved; other 4xx (e.g. item deleted) can never succeed — drop it.
-        if (!res.ok) flash('A scan could not be saved — item no longer exists', 'err')
+        const data = await res.json().catch(() => ({} as any))
+        if (!res.ok) flash(data.error || 'A change could not be saved', 'err')
+        else if (data.warning) flash(data.warning, 'err')
         pendingRef.current = pendingRef.current.filter(p => p.id !== change.id)
         persistPending()
         setSyncOffline(false)
@@ -146,13 +179,28 @@ export default function StockPage() {
     if (synced) scheduleReload()
   }
 
-  /** Record a quantity change locally right now, sync it in the background. */
-  const queueChange = (itemId: string, delta: number, barcode?: string) => {
-    pendingRef.current = [...pendingRef.current, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, itemId, delta, barcode }]
+  const enqueue = (op: PendingChange) => {
+    pendingRef.current = [...pendingRef.current, op]
     persistPending()
     showItems(serverItemsRef.current)
     flushQueue()
   }
+  const opId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+  /** Record a quantity change locally right now, sync it in the background. */
+  const queueChange = (itemId: string, delta: number, barcode?: string) =>
+    enqueue({ id: opId(), kind: 'delta', itemId, delta, barcode })
+
+  /** New item exists on this phone immediately; created on the server behind the scenes. */
+  const queueCreate = (draft: Omit<StockItem, 'id'>) => {
+    const item: StockItem = { ...draft, id: crypto.randomUUID() }
+    enqueue({ id: opId(), kind: 'create', itemId: item.id, item })
+    return item
+  }
+
+  /** Attach a barcode to an item locally now, server behind the scenes. */
+  const queueAttach = (itemId: string, barcode: string) =>
+    enqueue({ id: opId(), kind: 'attach', itemId, barcode })
 
   const loadUnreadNotifications = async () => {
     const { count } = await supabase
@@ -261,24 +309,16 @@ export default function StockPage() {
     // Scanning from the edit panel attaches the code to that item instead
     // of counting stock.
     if (attachBarcodeTo) {
-      try {
-        const res = await fetch(`/api/stock/${attachBarcodeTo}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ add_barcode: barcode }),
-        })
-        const data = await res.json()
-        if (!res.ok) {
-          flash(data.error || 'Could not add barcode', 'err')
-        } else {
-          flash(`Barcode added to ${data.item.name}`)
-          setAttachBarcodeTo(null)
-          setShowScanner(false)
-          loadItems()
-        }
-      } catch {
-        flash('Could not add barcode', 'err')
+      const owner = itemsRef.current.find(i => i.barcodes.includes(barcode))
+      const target = itemsRef.current.find(i => i.id === attachBarcodeTo)
+      if (owner && owner.id !== attachBarcodeTo) {
+        flash(`That barcode is already on ${owner.name}`, 'err')
+        return
       }
+      queueAttach(attachBarcodeTo, barcode)
+      flash(`Barcode added to ${target?.name || 'item'}`)
+      setAttachBarcodeTo(null)
+      setShowScanner(false)
       return
     }
     // In/Out: look the barcode up in the local list — no network wait.
@@ -480,6 +520,7 @@ export default function StockPage() {
           }}
           onScan={handleScan}
           onBulk={handleBulk}
+          paused={Boolean(pendingBarcode) || showStockCheck}
           zIndex={attachBarcodeTo ? 'z-[60]' : 'z-50'}
         />
       )}
@@ -490,17 +531,17 @@ export default function StockPage() {
           barcode={pendingBarcode}
           items={items}
           onClose={() => { setPendingBarcode(null); setShowAddItem(false) }}
-          onCreated={(item) => {
+          onCreate={(draft) => {
+            const item = queueCreate(draft)
             setPendingBarcode(null)
             setShowAddItem(false)
             flash(`${item.name} added — qty ${item.quantity}`)
-            loadItems()
           }}
-          onAttached={(item) => {
+          onAttach={(target, code) => {
+            queueAttach(target.id, code)
             setPendingBarcode(null)
             setShowAddItem(false)
-            flash(`Barcode added to ${item.name}`)
-            loadItems()
+            flash(`Barcode added to ${target.name}`)
           }}
           onError={(msg) => flash(msg, 'err')}
         />
@@ -562,12 +603,12 @@ export default function StockPage() {
 /*  Quick-add: name a scanned (or manual) new item                     */
 /* ------------------------------------------------------------------ */
 
-function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }: {
+function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
   barcode: string | null
   items: StockItem[]
   onClose: () => void
-  onCreated: (item: StockItem) => void
-  onAttached: (item: StockItem) => void
+  onCreate: (draft: Omit<StockItem, 'id'>) => void
+  onAttach: (target: StockItem, barcode: string) => void
   onError: (msg: string) => void
 }) {
   const [name, setName] = useState('')
@@ -597,28 +638,12 @@ function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }
       })
     : items
 
-  const attachTo = async (target: StockItem) => {
-    if (!barcode) return
-    setSaving(true)
-    try {
-      const res = await fetch(`/api/stock/${target.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ add_barcode: barcode }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        onError(data.error || 'Could not add barcode')
-      } else {
-        onAttached(data.item)
-      }
-    } catch {
-      onError('Could not add barcode')
-    }
-    setSaving(false)
+  // Both save to the phone instantly — the page syncs them in the background.
+  const attachTo = (target: StockItem) => {
+    if (barcode) onAttach(target, barcode)
   }
 
-  const save = async () => {
+  const save = () => {
     if (!isOther && !cleanModel) {
       onError('Type the model, e.g. 11 or 12 Pro Max')
       return
@@ -627,31 +652,26 @@ function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }
       onError('Give the item a name first')
       return
     }
-    setSaving(true)
-    localStorage.setItem('stock_last_make', make)
-    try {
-      const res = await fetch('/api/stock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: finalName,
-          category,
-          device_make: make === 'Other' ? null : make,
-          device_model: cleanModel || null,
-          quantity,
-          ...(barcode ? { barcodes: [barcode] } : {}),
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        onError(data.error || 'Could not save item')
-      } else {
-        onCreated(data.item)
-      }
-    } catch {
-      onError('Could not save item')
+    const duplicate = items.find(i => i.name.toLowerCase() === finalName.toLowerCase())
+    if (duplicate && barcode) {
+      // Same part, new barcode — attach rather than making a second item.
+      onAttach(duplicate, barcode)
+      return
     }
-    setSaving(false)
+    if (duplicate) {
+      onError(`${duplicate.name} is already on the list — use its + button`)
+      return
+    }
+    try { localStorage.setItem('stock_last_make', make) } catch { /* ignore */ }
+    onCreate({
+      name: finalName,
+      category,
+      device_make: make === 'Other' ? null : make,
+      device_model: cleanModel || null,
+      quantity,
+      notes: null,
+      barcodes: barcode ? [barcode] : [],
+    })
   }
 
   return (

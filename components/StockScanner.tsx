@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { X, ScanBarcode, Keyboard } from 'lucide-react'
-import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser'
+import { BrowserMultiFormatReader } from '@zxing/browser'
 import { BarcodeFormat, DecodeHintType } from '@zxing/library'
 
 // Only the formats on part packaging — every extra format ZXing tries
@@ -32,6 +32,8 @@ interface StockScannerProps {
   onScan: (barcode: string, mode: ScanMode) => void
   /** Add `extra` more of the last-scanned barcode in one go (scan one box, tap ×10). */
   onBulk?: (barcode: string, extra: number, mode: ScanMode) => void
+  /** Stop decoding while a form sits on top — keeps typing smooth. */
+  paused?: boolean
   /** Raise above other overlays when scanning from inside the edit panel (also z-50). */
   zIndex?: string
 }
@@ -49,13 +51,14 @@ export type ScanMode = 'in' | 'out' | 'count'
  * handful of parcels can be scanned back-to-back; the same code is ignored
  * for 3 seconds to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, onBulk, zIndex = 'z-50' }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, paused = false, zIndex = 'z-50' }: StockScannerProps) {
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
   const [error, setError] = useState('')
   const [mode, setMode] = useState<ScanMode>('in')
   const [manual, setManual] = useState('')
   const [lastCode, setLastCode] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
-  const controlsRef = useRef<IScannerControls | null>(null)
   // seenAt refreshes on every frame the code is visible; it only counts again
   // after it has left the frame for REARM_MS.
   const lastScanRef = useRef<{ code: string; seenAt: number }>({ code: '', seenAt: 0 })
@@ -122,7 +125,7 @@ export default function StockScanner({ onClose, onScan, onBulk, zIndex = 'z-50' 
             const loop = async () => {
               if (cancelled) return
               try {
-                if (video.readyState >= 2) {
+                if (!pausedRef.current && video.readyState >= 2) {
                   const found = await detector.detect(video)
                   if (found?.length) handleCode(found[0].rawValue)
                 }
@@ -144,16 +147,38 @@ export default function StockScanner({ onClose, onScan, onBulk, zIndex = 'z-50' 
         }
       }
 
-      // Fallback: ZXing, restricted to packaging formats and polling fast.
+      // Fallback (iPhone): ZXing runs on the main thread, so keep each look
+      // cheap — decode only the aim-box strip, downscaled, ~8 times a second,
+      // and never while a form is open on top.
       try {
+        if (!stream) {
+          stream = await navigator.mediaDevices.getUserMedia(VIDEO_CONSTRAINTS)
+          if (cancelled) return
+          video.srcObject = stream
+          await video.play()
+        }
         const hints = new Map<DecodeHintType, any>([[DecodeHintType.POSSIBLE_FORMATS, ZXING_FORMATS]])
-        const reader = new BrowserMultiFormatReader(hints, {
-          delayBetweenScanAttempts: 60,
-          delayBetweenScanSuccess: 300,
-        })
-        controlsRef.current = await reader.decodeFromConstraints(VIDEO_CONSTRAINTS, video, (result) => {
-          if (result) handleCode(result.getText())
-        })
+        const reader = new BrowserMultiFormatReader(hints)
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        const loop = () => {
+          if (cancelled) return
+          if (!pausedRef.current && ctx && video.readyState >= 2 && video.videoWidth) {
+            const vw = video.videoWidth
+            const vh = video.videoHeight
+            const cw = vw * 0.8
+            const ch = vh * 0.5
+            const scale = Math.min(1, 800 / cw)
+            canvas.width = Math.round(cw * scale)
+            canvas.height = Math.round(ch * scale)
+            ctx.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, canvas.width, canvas.height)
+            try {
+              handleCode(reader.decodeFromCanvas(canvas).getText())
+            } catch { /* nothing in this frame */ }
+          }
+          frameTimer = setTimeout(loop, 120)
+        }
+        loop()
       } catch (e: any) {
         console.error('[StockScanner] camera failed:', e)
         setError(describeError(e))
@@ -165,8 +190,6 @@ export default function StockScanner({ onClose, onScan, onBulk, zIndex = 'z-50' 
       cancelled = true
       if (frameTimer) clearTimeout(frameTimer)
       stream?.getTracks().forEach(t => t.stop())
-      controlsRef.current?.stop()
-      controlsRef.current = null
     }
   }, [attempt])
 
