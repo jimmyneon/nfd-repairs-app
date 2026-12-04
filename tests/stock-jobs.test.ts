@@ -91,4 +91,18 @@ describe('matchJobPart', () => {
     expect(match('iPhone 14 pro', 'Battery')).toBeNull()
     expect(match('iPhone 11 Pro Max', 'Battery')).toBeNull()
   })
+  it('shared parts match each model they cover', () => {
+    const shared = [item('iPhone 8/SE2020/SE2022 LCD Screen', 'screen', '8/SE2020/SE2022')]
+    expect(matchJobPart(shared, partsForJob({ device_model: 'iPhone 8', issue: 'Screen' })[0])?.name).toBe('iPhone 8/SE2020/SE2022 LCD Screen')
+    expect(matchJobPart(shared, partsForJob({ device_model: 'iPhone SE 2020', issue: 'Screen' })[0])?.name).toBe('iPhone 8/SE2020/SE2022 LCD Screen')
+    expect(matchJobPart(shared, partsForJob({ device_model: 'iPhone SE 2022', issue: 'Screen' })[0])?.name).toBe('iPhone 8/SE2020/SE2022 LCD Screen')
+    expect(matchJobPart(shared, partsForJob({ device_model: 'iPhone 7', issue: 'Screen' })[0])).toBeNull()
+    // same for the existing shared items
+    const duo = [item('iPhone 12/12 Pro LCD Screen', 'screen', '12/12 Pro')]
+    expect(matchJobPart(duo, partsForJob({ device_model: 'iPhone 12', issue: 'Screen' })[0])?.name).toBe('iPhone 12/12 Pro LCD Screen')
+    expect(matchJobPart(duo, partsForJob({ device_model: 'iPhone 12 Pro', issue: 'Screen' })[0])?.name).toBe('iPhone 12/12 Pro LCD Screen')
+    // but a shared item must never match a model it doesn't list
+    const se = [item('iPhone 8/SE2020/SE2022 LCD Screen', 'screen', '8/SE2020/SE2022')]
+    expect(matchJobPart(se, partsForJob({ device_model: 'iPhone SE', issue: 'Screen' })[0])).toBeNull()
+  })
 })

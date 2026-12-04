@@ -73,6 +73,20 @@ export function itemModelKey(item: { name: string; device_model: string | null }
   return canonicalModel((item.device_model || item.name).replace(PART_WORDS, ' '))
 }
 
+/** All canonical models a stock item covers — shared parts named
+ *  "12/12 Pro" or "8/SE2020/SE2022" genuinely fit each listed model,
+ *  so a job for either should match the same shelf item. */
+export function itemModelKeys(item: { name: string; device_model: string | null }): Set<string> {
+  const raw = (item.device_model || item.name).replace(PART_WORDS, ' ')
+  const keys = new Set<string>()
+  for (const piece of raw.split('/')) {
+    const key = canonicalModel(piece)
+    if (key) keys.add(key)
+  }
+  if (keys.size === 0) keys.add(itemModelKey(item))
+  return keys
+}
+
 /** Which screen grade a stock item is, from its name/model. */
 export function itemGrade(item: { name: string; device_model: string | null }): 'lcd' | 'oled' | 'unknown' {
   const text = ` ${item.name} ${item.device_model || ''} `.toLowerCase()
@@ -120,7 +134,7 @@ export function jobPartCandidates(items: StockRow[], part: JobPart): StockRow[] 
   return items.filter(i =>
     i.category === part.category &&
     (i.device_make || '').toLowerCase() === part.make.toLowerCase() &&
-    itemModelKey(i) === part.model
+    itemModelKeys(i).has(part.model)
   )
 }
 
