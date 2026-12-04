@@ -160,8 +160,7 @@ BEGIN
         closed_at = NOW()
     WHERE 
         status = 'COLLECTED'
-        AND collected_at IS NOT NULL
-        AND collected_at < NOW() - INTERVAL '3 days'
+        AND COALESCE(collected_at, status_changed_at, updated_at, created_at) < NOW() - INTERVAL '3 days'
         AND closed_at IS NULL;
     
     -- Log the auto-closure events
