@@ -16,6 +16,14 @@ const CATEGORY_LABELS: Record<string, string> = {
   other: 'Other',
 }
 
+const CATEGORY_SINGULAR: Record<string, string> = {
+  screen: 'Screen',
+  battery: 'Battery',
+  other: 'Other',
+}
+
+const STOCK_MAKES = ['iPhone', 'iPad', 'Other'] as const
+
 type Toast = { text: string; kind: 'ok' | 'err' } | null
 
 export default function StockPage() {
@@ -443,10 +451,20 @@ function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }
   onError: (msg: string) => void
 }) {
   const [name, setName] = useState('')
+  // Remember the last make so a run of iPad stock doesn't need re-picking.
+  const [make, setMake] = useState<string>(() =>
+    (typeof window !== 'undefined' && localStorage.getItem('stock_last_make')) || 'iPhone'
+  )
   const [category, setCategory] = useState<string>('screen')
   const [deviceModel, setDeviceModel] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [saving, setSaving] = useState(false)
+  // Strip a typed "iPhone"/"iPad" prefix — the make is already chosen.
+  const cleanModel = deviceModel.trim().replace(new RegExp(`^${make}\\s*`, 'i'), '').trim()
+  const isOther = category === 'other'
+  const autoName = [make === 'Other' ? '' : make, cleanModel, isOther ? '' : CATEGORY_SINGULAR[category]]
+    .filter(Boolean).join(' ')
+  const finalName = isOther ? name.trim() : autoName
   // 'new' creates an item; 'existing' attaches the scanned barcode to an
   // item already on the list (a second supplier barcode on the same part).
   const [formMode, setFormMode] = useState<'new' | 'existing'>('new')
@@ -481,20 +499,25 @@ function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }
   }
 
   const save = async () => {
-    if (!name.trim()) {
+    if (!isOther && !cleanModel) {
+      onError('Type the model, e.g. 11 or 12 Pro Max')
+      return
+    }
+    if (!finalName) {
       onError('Give the item a name first')
       return
     }
     setSaving(true)
+    localStorage.setItem('stock_last_make', make)
     try {
       const res = await fetch('/api/stock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: name.trim(),
+          name: finalName,
           category,
-          device_make: 'iPhone',
-          device_model: deviceModel.trim() || null,
+          device_make: make === 'Other' ? null : make,
+          device_model: cleanModel || null,
           quantity,
           ...(barcode ? { barcodes: [barcode] } : {}),
         }),
@@ -587,40 +610,66 @@ function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }
           </>
         ) : (
           <>
-        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Name</label>
-        <input
-          autoFocus
-          type="text"
-          placeholder="e.g. iPhone 11 Screen"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && save()}
-          className="w-full h-12 px-3 mb-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
-        />
-
-        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Type</label>
+        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Device</label>
         <div className="flex gap-2 mb-3">
-          {STOCK_CATEGORIES.map(c => (
-            <button
-              key={c}
-              onClick={() => setCategory(c)}
-              className={`flex-1 py-2 rounded-xl font-bold text-sm ${
-                category === c ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-              }`}
-            >
-              {CATEGORY_LABELS[c]}
+          {STOCK_MAKES.map(m => (
+            <button key={m} onClick={() => setMake(m)}
+              className={`flex-1 py-2.5 rounded-xl font-bold text-sm ${
+                make === m ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+              }`}>
+              {m}
             </button>
           ))}
         </div>
 
-        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Device model (optional)</label>
-        <input
-          type="text"
-          placeholder="e.g. 11, 12 Pro Max, SE 2020"
-          value={deviceModel}
-          onChange={(e) => setDeviceModel(e.target.value)}
-          className="w-full h-12 px-3 mb-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
-        />
+        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Part</label>
+        <div className="flex gap-2 mb-3">
+          {STOCK_CATEGORIES.map(c => (
+            <button key={c} onClick={() => setCategory(c)}
+              className={`flex-1 py-2.5 rounded-xl font-bold text-sm ${
+                category === c ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+              }`}>
+              {CATEGORY_SINGULAR[c]}
+            </button>
+          ))}
+        </div>
+
+        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">
+          Model{isOther ? ' (optional)' : ''}
+        </label>
+        <div className="flex items-center mb-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 focus-within:ring-2 focus-within:ring-primary overflow-hidden">
+          {make !== 'Other' && (
+            <span className="pl-3 pr-1 font-bold text-gray-500 dark:text-gray-400">{make}</span>
+          )}
+          <input
+            autoFocus
+            type="text"
+            inputMode="text"
+            autoCapitalize="words"
+            placeholder={make === 'iPad' ? 'e.g. 9, Air 4, Pro 11' : 'e.g. 11, 12 Pro Max, SE 2020'}
+            value={deviceModel}
+            onChange={(e) => setDeviceModel(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && save()}
+            className="flex-1 h-12 px-2 bg-transparent text-gray-900 dark:text-white focus:outline-none"
+          />
+        </div>
+
+        {isOther ? (
+          <>
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Name</label>
+            <input
+              type="text"
+              placeholder="e.g. Charging port flex"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full h-12 px-3 mb-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+            />
+          </>
+        ) : (
+          <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
+            Saves as <span className="font-bold text-gray-900 dark:text-white">{autoName || '…'}</span>
+          </p>
+        )}
 
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Quantity scanned in</label>
         <div className="flex items-center gap-3 mb-5">
