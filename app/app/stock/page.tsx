@@ -72,6 +72,8 @@ export default function StockPage() {
   const [showAddItem, setShowAddItem] = useState(false)
   const [editItem, setEditItem] = useState<StockItem | null>(null)
   const [toast, setToast] = useState<Toast>(null)
+  // Per-item demand from jobs + scans (id → per_week / suggested minimum).
+  const [usage, setUsage] = useState<Record<string, { per_week: number; suggested: number }>>({})
 
   const supabase = createClient() as any
 
@@ -136,6 +138,9 @@ export default function StockPage() {
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
       setLastCheckAt(data.last_check_at ?? null)
+      fetch('/api/stock/usage').then(r => r.ok ? r.json() : null).then(d => {
+        if (d?.usage) setUsage(d.usage)
+      }).catch(() => { /* suggestions are best-effort */ })
       try { localStorage.setItem(ITEMS_CACHE_KEY, JSON.stringify(serverItemsRef.current)) } catch { /* ignore */ }
       showItems(serverItemsRef.current)
       setLoadError('')
@@ -277,7 +282,7 @@ export default function StockPage() {
   // Items at or below their reorder level — the order list the 4pm check
   // and the "To order" chip both use.
   const lowItems = useMemo(
-    () => items.filter(i => i.quantity <= (i.reorder_level ?? 1)),
+    () => items.filter(i => i.quantity <= (i.reorder_level ?? 0)),
     [items]
   )
 
@@ -419,6 +424,36 @@ export default function StockPage() {
     queueChange(item.id, delta)
   }
 
+  // Items whose proven demand suggests a higher minimum than they have.
+  const suggestions = useMemo(
+    () => items.filter(i => (usage[i.id]?.suggested ?? 0) > (i.reorder_level ?? 0)),
+    [items, usage]
+  )
+
+  const saveMinimum = async (item: StockItem, level: number) => {
+    const res = await fetch(`/api/stock/${item.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reorder_level: level }),
+    })
+    if (!res.ok) {
+      flash(`Could not save ${item.name}'s minimum`, 'err')
+      return false
+    }
+    const upd = (l: StockItem[]) => l.map(i => i.id === item.id ? { ...i, reorder_level: level } : i)
+    serverItemsRef.current = upd(serverItemsRef.current)
+    showItems(serverItemsRef.current)
+    return true
+  }
+
+  const applySuggestions = async () => {
+    let done = 0
+    for (const i of suggestions) {
+      if (await saveMinimum(i, usage[i.id].suggested)) done++
+    }
+    flash(done ? `${done} minimum${done === 1 ? '' : 's'} updated from job history` : 'Could not save minimums', done ? 'ok' : 'err')
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
@@ -551,6 +586,15 @@ export default function StockPage() {
               {outOfStock} item{outOfStock === 1 ? '' : 's'} out of stock
             </p>
           )}
+
+          {category === 'order' && suggestions.length > 0 && (
+            <button
+              onClick={applySuggestions}
+              className="mt-2 w-full py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-bold text-sm"
+            >
+              Job history suggests higher minimums on {suggestions.length} item{suggestions.length === 1 ? '' : 's'} — apply
+            </button>
+          )}
         </div>
       </header>
 
@@ -591,7 +635,7 @@ export default function StockPage() {
                   {CATEGORY_LABELS[item.category] || item.category}
                   {item.device_model ? ` · ${[item.device_make, item.device_model].filter(Boolean).join(' ')}` : ''}
                   {' · '}{item.barcodes.length} barcode{item.barcodes.length === 1 ? '' : 's'}
-                  {category === 'order' && ` · order at ${item.reorder_level ?? 1}`}
+                  {category === 'order' && ` · order at ${item.reorder_level ?? 0}`}
                 </p>
               </button>
 
@@ -608,11 +652,11 @@ export default function StockPage() {
                 <span className={`w-10 text-center text-xl font-black ${
                   item.quantity === 0
                     ? 'text-red-600 dark:text-red-400'
-                    : item.quantity <= (item.reorder_level ?? 1)
+                    : item.quantity <= (item.reorder_level ?? 0)
                       ? 'text-amber-600 dark:text-amber-400'
                       : 'text-gray-900 dark:text-white'
                 }`}
-                  title={item.quantity <= (item.reorder_level ?? 1) ? 'On the order list' : undefined}
+                  title={item.quantity <= (item.reorder_level ?? 0) ? 'On the order list' : undefined}
                 >
                   {item.quantity}
                 </span>
@@ -625,6 +669,22 @@ export default function StockPage() {
                 </button>
               </div>
             </div>
+
+            {category === 'order' && usage[item.id] && (
+              <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between gap-2">
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  used ~{usage[item.id].per_week}×/week over the last 8 weeks
+                </span>
+                {usage[item.id].suggested > (item.reorder_level ?? 0) && (
+                  <button
+                    onClick={() => saveMinimum(item, usage[item.id].suggested)}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap"
+                  >
+                    Set min {usage[item.id].suggested}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ))}
       </main>
@@ -682,6 +742,7 @@ export default function StockPage() {
         <EditItemPanel
           item={items.find(i => i.id === editItem.id) || editItem}
           items={items}
+          usage={usage[editItem.id] || null}
           onClose={() => { setEditItem(null); if (editFromCheck) { setEditFromCheck(false); setShowStockCheck(true) } }}
           onSaved={(msg) => {
             flash(msg)
@@ -768,7 +829,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
   // Reorder minimum — remembered like the other choices so a whole batch
   // gets the same "order more at" level.
   const [reorderLevel, setReorderLevel] = useState(() =>
-    Number(localStorage.getItem('stock_last_reorder') ?? 1) || 0
+    Number(localStorage.getItem('stock_last_reorder') ?? 0) || 0
   )
   const pickReorderLevel = (n: number) => {
     const level = Math.max(0, Math.min(20, n))
@@ -1067,9 +1128,10 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
 /*  Edit panel: details, barcodes, delete                              */
 /* ------------------------------------------------------------------ */
 
-function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested }: {
+function EditItemPanel({ item, items, usage, onClose, onSaved, onError, onScanRequested }: {
   item: StockItem
   items: StockItem[]
+  usage: { per_week: number; suggested: number } | null
   onClose: () => void
   onSaved: (msg: string) => void
   onError: (msg: string) => void
@@ -1080,7 +1142,7 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
   const [deviceMake, setDeviceMake] = useState(item.device_make || '')
   const [deviceModel, setDeviceModel] = useState(item.device_model || '')
   const [notes, setNotes] = useState(item.notes || '')
-  const [reorderLevel, setReorderLevel] = useState(item.reorder_level ?? 1)
+  const [reorderLevel, setReorderLevel] = useState(item.reorder_level ?? 0)
   const [newBarcode, setNewBarcode] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -1090,7 +1152,7 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
     setDeviceMake(item.device_make || '')
     setDeviceModel(item.device_model || '')
     setNotes(item.notes || '')
-    setReorderLevel(item.reorder_level ?? 1)
+    setReorderLevel(item.reorder_level ?? 0)
   }, [item.id])
 
   const patch = async (body: Record<string, any>): Promise<StockItem | null> => {
@@ -1290,6 +1352,19 @@ function EditItemPanel({ item, items, onClose, onSaved, onError, onScanRequested
                 : `Goes on the order list at ${reorderLevel} or fewer left`}
             </p>
           </div>
+          {usage && usage.suggested > reorderLevel && (
+            <button
+              onClick={() => setReorderLevel(usage.suggested)}
+              className="mt-2 text-xs font-bold text-indigo-600 dark:text-indigo-400"
+            >
+              Used ~{usage.per_week}×/week recently — set minimum to {usage.suggested}?
+            </button>
+          )}
+          {usage && usage.suggested <= reorderLevel && (
+            <p className="mt-2 text-xs text-gray-400 dark:text-gray-500">
+              Used ~{usage.per_week}×/week recently — current minimum covers it
+            </p>
+          )}
         </div>
 
         <div>

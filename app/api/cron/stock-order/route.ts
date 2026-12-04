@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, skipped: true, reason: 'stock_items not available' })
     }
 
-    const low = (items || []).filter(i => i.quantity <= (i.reorder_level ?? 1))
+    const low = (items || []).filter(i => i.quantity <= (i.reorder_level ?? 0))
 
     if (low.length === 0) {
       return NextResponse.json({ success: true, skipped: true, reason: 'nothing to order', checked: (items || []).length })

@@ -34,7 +34,7 @@ describe('daily stock order list', () => {
     const page = read('app/app/stock/page.tsx')
     expect(page).toContain("category === 'order'")
     expect(page).toContain('To order')
-    expect(page).toContain('i.reorder_level ?? 1')
+    expect(page).toContain('i.reorder_level ?? 0')
     expect(page).toContain("get('order')")
   })
 })

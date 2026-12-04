@@ -104,12 +104,17 @@ type StockRow = { id: string; name: string; category: string; device_make: strin
  * screen grades on the shelf, the job's grade (from its linked quote option
  * or repair text) decides — no grade and no single match → leave stock alone.
  */
-export function matchJobPart(items: StockRow[], part: JobPart, grade?: 'lcd' | 'oled' | null): StockRow | null {
-  const hits = items.filter(i =>
+/** All stock items a job part could map to — before grade disambiguation. */
+export function jobPartCandidates(items: StockRow[], part: JobPart): StockRow[] {
+  return items.filter(i =>
     i.category === part.category &&
     (i.device_make || '').toLowerCase() === part.make.toLowerCase() &&
     itemModelKey(i) === part.model
   )
+}
+
+export function matchJobPart(items: StockRow[], part: JobPart, grade?: 'lcd' | 'oled' | null): StockRow | null {
+  const hits = jobPartCandidates(items, part)
   if (hits.length === 1) {
     // A single ungraded item always fits; a graded one only when it agrees.
     if (grade && itemGrade(hits[0]) !== 'unknown' && itemGrade(hits[0]) !== grade) return null
