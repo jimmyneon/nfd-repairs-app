@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
     const { data: items, error } = await supabase
       .from('stock_items')
-      .select('name, category, quantity, reorder_level, on_order')
+      .select('id, name, category, quantity, reorder_level, on_order')
       .order('name')
 
     if (error) {
@@ -66,21 +66,35 @@ export async function GET(request: NextRequest) {
     const toOrder = low.filter(i => !i.on_order)
     const onOrder = low.length - toOrder.length
 
-    if (toOrder.length === 0) {
+    // Order-on-demand placeholders (e.g. old iPhones listed at 0) sit on the
+    // To order view so staff know what to buy when a job lands — but they were
+    // never stocked, so a daily nag about them would drown out the parts that
+    // actually ran out. Anything with stock activity still gets listed.
+    const lowIds = toOrder.map(i => i.id)
+    const { data: scanRows } = lowIds.length
+      ? await supabase.from('stock_scans').select('item_id').in('item_id', lowIds).limit(5000)
+      : { data: [] as any[] }
+    const hasActivity = new Set((scanRows || []).map(r => r.item_id))
+    const nagList = toOrder.filter(i => hasActivity.has(i.id))
+    const placeholders = toOrder.length - nagList.length
+
+    if (nagList.length === 0) {
       return NextResponse.json({
         success: true,
         skipped: true,
-        reason: low.length > 0 ? 'all low items already on order' : 'nothing to order',
+        reason: placeholders > 0 ? 'only order-on-demand placeholders low' : (low.length > 0 ? 'all low items already on order' : 'nothing to order'),
         checked: (items || []).length,
         on_order: onOrder,
+        placeholders,
       })
     }
 
     const body = [
-      `Order these ${toOrder.length} part${toOrder.length === 1 ? '' : 's'} today:`,
-      ...toOrder.slice(0, 12).map(i => `• ${i.name} — ${i.quantity} left`),
-      ...(toOrder.length > 12 ? [`…and ${toOrder.length - 12} more`] : []),
+      `Order these ${nagList.length} part${nagList.length === 1 ? '' : 's'} today:`,
+      ...nagList.slice(0, 12).map(i => `• ${i.name} — ${i.quantity} left`),
+      ...(nagList.length > 12 ? [`…and ${nagList.length - 12} more`] : []),
       ...(onOrder > 0 ? [`(${onOrder} already on order)`] : []),
+      ...(placeholders > 0 ? [`(${placeholders} order-on-demand parts on the To order list)`] : []),
     ].join('\n')
 
     const notification = {
@@ -112,7 +126,7 @@ export async function GET(request: NextRequest) {
 
       const payload = JSON.stringify({
         title: 'Stock order list',
-        body: `${toOrder.length} part${toOrder.length === 1 ? '' : 's'} to order — ${toOrder.slice(0, 3).map(i => i.name).join(', ')}${toOrder.length > 3 ? '…' : ''}`,
+        body: `${nagList.length} part${nagList.length === 1 ? '' : 's'} to order — ${nagList.slice(0, 3).map(i => i.name).join(', ')}${nagList.length > 3 ? '…' : ''}`,
         url: '/app/stock?order=1',
         type: 'ACTION_REQUIRED',
         timestamp: Date.now(),
@@ -138,9 +152,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      to_order: toOrder.length,
+      to_order: nagList.length,
+      order_on_demand: placeholders,
       already_on_order: onOrder,
-      items: toOrder.map(i => ({ name: i.name, quantity: i.quantity, reorder_level: i.reorder_level })),
+      items: nagList.map(i => ({ name: i.name, quantity: i.quantity, reorder_level: i.reorder_level })),
       push_sent: sent,
     })
   } catch (error: any) {
