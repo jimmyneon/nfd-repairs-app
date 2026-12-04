@@ -113,7 +113,7 @@ export function matchStockItems(items: StockItem[], q: string): StockItem[] {
 /** Record a stock movement in the audit log. Best-effort — never throws. */
 export async function logStockScan(
   supabase: SupabaseClient,
-  entry: { barcode?: string | null; itemId?: string | null; delta: number; action: 'in' | 'out' | 'adjust' | 'create' }
+  entry: { barcode?: string | null; itemId?: string | null; delta: number; action: 'in' | 'out' | 'adjust' | 'create' | 'check' }
 ) {
   try {
     await supabase.from('stock_scans').insert({

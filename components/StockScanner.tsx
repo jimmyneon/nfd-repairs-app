@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { X, ScanBarcode, Keyboard } from 'lucide-react'
+import { X, ScanBarcode, Keyboard, SwitchCamera, Flashlight } from 'lucide-react'
 import { BrowserMultiFormatReader } from '@zxing/browser'
 import { BarcodeFormat, DecodeHintType } from '@zxing/library'
 
@@ -15,16 +15,19 @@ const NATIVE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_3
 
 // 720p is plenty for a barcode and decodes far faster than a full-res frame;
 // continuous autofocus stops the "hold it still for ages" problem.
-const VIDEO_CONSTRAINTS: MediaStreamConstraints = {
+// A remembered camera wins — phones with several back lenses often default
+// to the ultra-wide, which can't focus up close on a barcode.
+const CAMERA_KEY = 'stock_camera_id'
+const videoConstraints = (deviceId?: string | null): MediaStreamConstraints => ({
   video: {
-    facingMode: { ideal: 'environment' },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }),
     width: { ideal: 1280 },
     height: { ideal: 720 },
     // @ts-expect-error focusMode is supported on most phones but missing from TS DOM types
     advanced: [{ focusMode: 'continuous' }],
   },
   audio: false,
-}
+})
 
 interface StockScannerProps {
   onClose: () => void
@@ -34,6 +37,8 @@ interface StockScannerProps {
   onBulk?: (barcode: string, extra: number, mode: ScanMode) => void
   /** Stop decoding while a form sits on top — keeps typing smooth. */
   paused?: boolean
+  /** Mode to open in — stock checks open straight into Count. */
+  initialMode?: ScanMode
   /** Raise above other overlays when scanning from inside the edit panel (also z-50). */
   zIndex?: string
 }
@@ -51,18 +56,22 @@ export type ScanMode = 'in' | 'out' | 'count'
  * handful of parcels can be scanned back-to-back; the same code is ignored
  * for 3 seconds to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, onBulk, paused = false, zIndex = 'z-50' }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50' }: StockScannerProps) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
   const [error, setError] = useState('')
-  const [mode, setMode] = useState<ScanMode>('in')
+  const [mode, setMode] = useState<ScanMode>(initialMode)
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
+  const [torchAvailable, setTorchAvailable] = useState(false)
+  const [torchOn, setTorchOn] = useState(false)
+  const trackRef = useRef<MediaStreamTrack | null>(null)
   const [manual, setManual] = useState('')
   const [lastCode, setLastCode] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
   // seenAt refreshes on every frame the code is visible; it only counts again
   // after it has left the frame for REARM_MS.
   const lastScanRef = useRef<{ code: string; seenAt: number }>({ code: '', seenAt: 0 })
-  const modeRef = useRef<ScanMode>('in')
+  const modeRef = useRef<ScanMode>(initialMode)
   modeRef.current = mode
   const onScanRef = useRef(onScan)
   onScanRef.current = onScan
@@ -101,6 +110,30 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       return 'The camera did not start — tap Retry, or type the code below.'
     }
 
+    const openCamera = async () => {
+      const saved = localStorage.getItem(CAMERA_KEY)
+      let media: MediaStream
+      try {
+        media = await navigator.mediaDevices.getUserMedia(videoConstraints(saved))
+      } catch (e: any) {
+        // Remembered camera gone (new phone / OS update) — forget it.
+        if (!saved || e?.name === 'NotAllowedError') throw e
+        localStorage.removeItem(CAMERA_KEY)
+        media = await navigator.mediaDevices.getUserMedia(videoConstraints())
+      }
+      const track = media.getVideoTracks()[0]
+      trackRef.current = track || null
+      setTorchOn(false)
+      setTorchAvailable(Boolean((track?.getCapabilities?.() as any)?.torch))
+      // Labels are only readable once permission is granted.
+      navigator.mediaDevices.enumerateDevices().then(devices => {
+        const video = devices.filter(d => d.kind === 'videoinput')
+        const back = video.filter(d => /back|rear|environment/i.test(d.label))
+        setCameras(back.length > 1 ? back : video)
+      }).catch(() => {})
+      return media
+    }
+
     const start = async () => {
       setError('')
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -119,7 +152,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
           const formats = NATIVE_FORMATS.filter(f => supported.includes(f))
           if (formats.includes('ean_13') || formats.includes('code_128')) {
             const detector = new Detector({ formats })
-            stream = await navigator.mediaDevices.getUserMedia(VIDEO_CONSTRAINTS)
+            stream = await openCamera()
             if (cancelled) return
             video.srcObject = stream
             await video.play()
@@ -154,7 +187,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       // and never while a form is open on top.
       try {
         if (!stream) {
-          stream = await navigator.mediaDevices.getUserMedia(VIDEO_CONSTRAINTS)
+          stream = await openCamera()
           if (cancelled) return
           video.srcObject = stream
           await video.play()
@@ -196,6 +229,24 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
     }
   }, [attempt])
 
+  const switchCamera = () => {
+    if (cameras.length < 2) return
+    const current = trackRef.current?.getSettings().deviceId
+    const idx = cameras.findIndex(c => c.deviceId === current)
+    const next = cameras[(idx + 1) % cameras.length]
+    localStorage.setItem(CAMERA_KEY, next.deviceId)
+    setAttempt(a => a + 1)
+  }
+
+  const toggleTorch = async () => {
+    const track = trackRef.current
+    if (!track) return
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !torchOn } as any] })
+      setTorchOn(!torchOn)
+    } catch { setTorchAvailable(false) }
+  }
+
   const submitManual = () => {
     const code = manual.trim()
     if (!code) return
@@ -216,13 +267,34 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             </p>
           )}
         </div>
-        <button
-          onClick={onClose}
-          className="text-white p-2 hover:bg-gray-800 rounded-lg"
-          aria-label="Close scanner"
-        >
-          <X className="h-6 w-6" />
-        </button>
+        <div className="flex items-center gap-1">
+          {torchAvailable && (
+            <button
+              onClick={toggleTorch}
+              className={`p-2 rounded-lg ${torchOn ? 'bg-yellow-400 text-gray-900' : 'text-white hover:bg-gray-800'}`}
+              aria-label="Toggle torch"
+            >
+              <Flashlight className="h-6 w-6" />
+            </button>
+          )}
+          {cameras.length > 1 && (
+            <button
+              onClick={switchCamera}
+              className="flex items-center gap-1 text-white px-2 py-2 hover:bg-gray-800 rounded-lg text-xs font-bold"
+              aria-label="Switch camera"
+            >
+              <SwitchCamera className="h-6 w-6" />
+              {Math.max(1, cameras.findIndex(c => c.deviceId === trackRef.current?.getSettings().deviceId) + 1)}/{cameras.length}
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="text-white p-2 hover:bg-gray-800 rounded-lg"
+            aria-label="Close scanner"
+          >
+            <X className="h-6 w-6" />
+          </button>
+        </div>
       </div>
 
       {/* In / Out / Count toggle */}
@@ -313,6 +385,11 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             ? 'Count mode — scan every item on the shelf, then close to review'
             : 'Point at the barcode — keep scanning for multiple items'}
         </p>
+        {cameras.length > 1 && (
+          <p className="text-gray-400 text-center text-[11px]">
+            Slow to read or blurry up close? Tap <SwitchCamera className="inline h-3 w-3 -mt-0.5" /> to try another lens — it's remembered.
+          </p>
+        )}
         <div className="flex gap-2">
           <div className="relative flex-1">
             <Keyboard className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />

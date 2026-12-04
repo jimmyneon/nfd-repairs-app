@@ -19,7 +19,14 @@ export async function GET(request: NextRequest) {
       q: request.nextUrl.searchParams.get('q') || undefined,
       category: request.nextUrl.searchParams.get('category') || undefined,
     })
-    return NextResponse.json({ items })
+    const { data: lastCheck } = await supabase
+      .from('stock_scans')
+      .select('created_at')
+      .eq('action', 'check')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    return NextResponse.json({ items, last_check_at: lastCheck?.created_at ?? null })
   } catch (error: any) {
     console.error('[stock] list failed:', error)
     return NextResponse.json({ error: 'Could not load stock' }, { status: 500 })

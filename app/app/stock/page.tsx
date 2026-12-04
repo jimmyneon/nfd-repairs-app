@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Search, Home, Bell, Settings, ScanBarcode, Plus, Minus, Trash2, X, Barcode } from 'lucide-react'
+import { Search, Home, Bell, Settings, ScanBarcode, Plus, Minus, Trash2, X, Barcode, ClipboardCheck, Check } from 'lucide-react'
 import Link from 'next/link'
 import StockScanner, { type ScanMode } from '@/components/StockScanner'
 import SlideUpPanel from '@/components/SlideUpPanel'
@@ -33,6 +33,19 @@ type PendingChange =
   | { id: string; kind: 'create'; itemId: string; item: StockItem }
   | { id: string; kind: 'attach'; itemId: string; barcode: string }
 
+function isToday(iso: string | null) {
+  return Boolean(iso) && new Date(iso!).toDateString() === new Date().toDateString()
+}
+
+function describeCheck(iso: string | null) {
+  if (!iso) return 'never'
+  const d = new Date(iso)
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  if (isToday(iso)) return `today ${time}`
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 864e5)
+  return days === 1 ? `yesterday ${time}` : `${days} days ago`
+}
+
 const PENDING_KEY = 'stock_pending_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
 
@@ -49,7 +62,11 @@ export default function StockPage() {
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null)
   // Stocktake: barcode → counted tally built during Count mode, applied on review.
   const countSessionRef = useRef<Map<string, number>>(new Map())
+  // Bumped whenever countSessionRef changes so the check panel re-renders.
+  const [countVersion, setCountVersion] = useState(0)
   const [showStockCheck, setShowStockCheck] = useState(false)
+  const [scannerMode, setScannerMode] = useState<ScanMode>('in')
+  const [lastCheckAt, setLastCheckAt] = useState<string | null>(null)
   const [showAddItem, setShowAddItem] = useState(false)
   const [editItem, setEditItem] = useState<StockItem | null>(null)
   const [toast, setToast] = useState<Toast>(null)
@@ -111,6 +128,7 @@ export default function StockPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
+      setLastCheckAt(data.last_check_at ?? null)
       try { localStorage.setItem(ITEMS_CACHE_KEY, JSON.stringify(serverItemsRef.current)) } catch { /* ignore */ }
       showItems(serverItemsRef.current)
       setLoadError('')
@@ -263,6 +281,27 @@ export default function StockPage() {
 
   const outOfStock = items.filter(i => i.quantity === 0).length
 
+  const totals = useMemo(() => {
+    const sum = (cat?: string) => items.filter(i => !cat || i.category === cat).reduce((n, i) => n + i.quantity, 0)
+    return { units: sum(), screen: sum('screen'), battery: sum('battery'), other: sum('other') }
+  }, [items])
+
+  const checkInProgress = countVersion >= 0 && countSessionRef.current.size > 0
+
+  const startStockCheck = () => setShowStockCheck(true)
+
+  const finishStockCheck = (changes: { itemId: string; delta: number }[]) => {
+    for (const c of changes) if (c.delta !== 0) queueChange(c.itemId, c.delta)
+    countSessionRef.current = new Map()
+    setCountVersion(v => v + 1)
+    setShowStockCheck(false)
+    setLastCheckAt(new Date().toISOString())
+    fetch('/api/stock/check', { method: 'POST' }).catch(() => { /* stamp is best-effort */ })
+    flash(changes.length
+      ? `Stock check saved — ${changes.length} item${changes.length === 1 ? '' : 's'} corrected`
+      : 'Stock check done — everything matched')
+  }
+
   /** "+5 more of the same" from the scanner — one queued change, not five. */
   const handleBulk = (barcode: string, extra: number, mode: ScanMode) => {
     if (attachBarcodeTo) return
@@ -274,6 +313,7 @@ export default function StockPage() {
     if (mode === 'count') {
       const counted = (countSessionRef.current.get(found.id) ?? 0) + extra
       countSessionRef.current.set(found.id, counted)
+      setCountVersion(v => v + 1)
       flash(`${found.name}: counted ${counted}`)
       return
     }
@@ -302,6 +342,7 @@ export default function StockPage() {
       }
       const counted = (countSessionRef.current.get(found.id) ?? 0) + 1
       countSessionRef.current.set(found.id, counted)
+      setCountVersion(v => v + 1)
       flash(`${found.name}: counted ${counted}`)
       return
     }
@@ -382,20 +423,57 @@ export default function StockPage() {
           {/* Scan + Add buttons */}
           <div className="flex gap-2 mb-3">
             <button
-              onClick={() => setShowScanner(true)}
+              onClick={() => { setScannerMode('in'); setShowScanner(true) }}
               className="flex-1 h-14 bg-primary text-white rounded-xl font-bold text-lg shadow-md flex items-center justify-center gap-2 active:scale-95 transition-transform"
             >
               <ScanBarcode className="h-6 w-6" />
               Scan
             </button>
             <button
+              onClick={startStockCheck}
+              className="h-14 px-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center gap-2 active:scale-95 transition-transform"
+            >
+              <ClipboardCheck className="h-5 w-5" />
+              Check
+            </button>
+            <button
               onClick={() => setShowAddItem(true)}
-              className="h-14 px-5 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-white rounded-xl font-bold flex items-center gap-2"
+              className="h-14 px-4 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-white rounded-xl font-bold flex items-center gap-2"
             >
               <Plus className="h-5 w-5" />
               New
             </button>
           </div>
+
+          {/* Totals */}
+          {items.length > 0 && (
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              {[
+                { label: 'Total units', value: totals.units, cls: 'text-gray-900 dark:text-white' },
+                { label: 'Screens', value: totals.screen, cls: 'text-blue-600 dark:text-blue-400' },
+                { label: 'Batteries', value: totals.battery, cls: 'text-green-600 dark:text-green-400' },
+              ].map(t => (
+                <div key={t.label} className="bg-gray-50 dark:bg-gray-700/60 rounded-xl px-3 py-2 text-center">
+                  <p className={`text-2xl font-black leading-tight ${t.cls}`}>{t.value}</p>
+                  <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{t.label}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {items.length > 0 && (
+            <p className={`mb-3 text-xs font-semibold ${isToday(lastCheckAt) ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              {items.length} item{items.length === 1 ? '' : 's'}{totals.other ? ` · ${totals.other} other part${totals.other === 1 ? '' : 's'}` : ''} · Last stock check: {describeCheck(lastCheckAt)}
+            </p>
+          )}
+
+          {checkInProgress && !showStockCheck && (
+            <button
+              onClick={startStockCheck}
+              className="w-full mb-3 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-bold text-sm"
+            >
+              Stock check in progress — {countSessionRef.current.size} of {items.length} checked · Resume
+            </button>
+          )}
 
           {/* Search */}
           <div className="relative mb-3">
@@ -516,10 +594,11 @@ export default function StockPage() {
           onClose={() => {
             setShowScanner(false)
             setAttachBarcodeTo(null)
-            if (countSessionRef.current.size > 0) setShowStockCheck(true)
+            if (scannerMode === 'count' || countSessionRef.current.size > 0) setShowStockCheck(true)
           }}
           onScan={handleScan}
           onBulk={handleBulk}
+          initialMode={scannerMode}
           paused={Boolean(pendingBarcode) || showStockCheck}
           zIndex={attachBarcodeTo ? 'z-[60]' : 'z-50'}
         />
@@ -562,28 +641,29 @@ export default function StockPage() {
         />
       )}
 
-      {/* Stocktake review — shown after a Count-mode scanning session */}
+      {/* Stock check — tick through the list and/or scan to count */}
       {showStockCheck && (
         <StockCheckPanel
           items={items}
           counted={countSessionRef.current}
-          beforeApply={(ids) => {
-            // Counted figures are the physical truth — unsynced ± changes
-            // for those items must not be added on top of them.
-            pendingRef.current = pendingRef.current.filter(p => !ids.includes(p.itemId))
-            persistPending()
+          version={countVersion}
+          onSetCount={(id, n) => {
+            if (n === null) countSessionRef.current.delete(id)
+            else countSessionRef.current.set(id, Math.max(0, n))
+            setCountVersion(v => v + 1)
           }}
-          onClose={() => {
+          onScanToCount={() => {
             setShowStockCheck(false)
-            countSessionRef.current = new Map()
+            setScannerMode('count')
+            setShowScanner(true)
           }}
-          onApplied={(msg) => {
-            flash(msg)
+          onSave={finishStockCheck}
+          onDiscard={() => {
+            countSessionRef.current = new Map()
+            setCountVersion(v => v + 1)
             setShowStockCheck(false)
-            countSessionRef.current = new Map()
-            loadItems()
           }}
-          onError={(msg) => flash(msg, 'err')}
+          onClose={() => setShowStockCheck(false)}
         />
       )}
 
@@ -616,7 +696,11 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
   const [make, setMake] = useState<string>(() =>
     (typeof window !== 'undefined' && localStorage.getItem('stock_last_make')) || 'iPhone'
   )
-  const [category, setCategory] = useState<string>('screen')
+  // Remember the part type too — a batch of batteries shouldn't need
+  // "Battery" tapped on every single one.
+  const [category, setCategory] = useState<string>(() =>
+    (typeof window !== 'undefined' && localStorage.getItem('stock_last_category')) || 'screen'
+  )
   const [deviceModel, setDeviceModel] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [saving, setSaving] = useState(false)
@@ -662,7 +746,10 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
       onError(`${duplicate.name} is already on the list — use its + button`)
       return
     }
-    try { localStorage.setItem('stock_last_make', make) } catch { /* ignore */ }
+    try {
+      localStorage.setItem('stock_last_make', make)
+      localStorage.setItem('stock_last_category', category)
+    } catch { /* ignore */ }
     onCreate({
       name: finalName,
       category,
@@ -1057,130 +1144,148 @@ function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Stocktake review — after Count mode, set counts to what was seen   */
+/*  Stock check — go down the list ticking/correcting, or scan to count */
 /* ------------------------------------------------------------------ */
 
-function StockCheckPanel({ items, counted, beforeApply, onClose, onApplied, onError }: {
+function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, onSave, onDiscard, onClose }: {
   items: StockItem[]
   counted: Map<string, number>
-  beforeApply: (itemIds: string[]) => void
+  /** Re-render trigger — counted is a mutable map owned by the page. */
+  version: number
+  onSetCount: (itemId: string, n: number | null) => void
+  onScanToCount: () => void
+  onSave: (changes: { itemId: string; delta: number }[]) => void
+  onDiscard: () => void
   onClose: () => void
-  onApplied: (msg: string) => void
-  onError: (msg: string) => void
 }) {
-  const [zeroUnseen, setZeroUnseen] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [zeroUnchecked, setZeroUnchecked] = useState(false)
+  void version
 
-  const countedItems = items.filter(i => counted.has(i.id))
-  // Anything with stock on record that never got a scan this session.
-  const unseen = items.filter(i => !counted.has(i.id) && i.quantity > 0)
-
-  const diffs = countedItems.filter(i => counted.get(i.id) !== i.quantity)
-
-  const apply = async () => {
-    setSaving(true)
-    const changes: { id: string; name: string; quantity: number }[] = [
-      ...diffs.map(i => ({ id: i.id, name: i.name, quantity: counted.get(i.id)! })),
-      ...(zeroUnseen ? unseen.map(i => ({ id: i.id, name: i.name, quantity: 0 })) : []),
-    ]
-
-    beforeApply(changes.map(c => c.id))
-    let applied = 0
-    for (const change of changes) {
-      try {
-        const res = await fetch(`/api/stock/${change.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quantity: change.quantity }),
-        })
-        if (!res.ok) {
-          onError(`Could not update ${change.name}`)
-        } else {
-          applied++
-        }
-      } catch {
-        onError(`Could not update ${change.name}`)
-      }
-    }
-    setSaving(false)
-    onApplied(applied > 0
-      ? `Stock check saved — ${applied} item${applied === 1 ? '' : 's'} updated`
-      : 'Stock check done — everything already matched')
-  }
+  const sorted = [...items].sort((a, b) =>
+    STOCK_CATEGORIES.indexOf(a.category as any) - STOCK_CATEGORIES.indexOf(b.category as any) || a.name.localeCompare(b.name))
+  const checked = items.filter(i => counted.has(i.id))
+  const unchecked = items.filter(i => !counted.has(i.id))
+  const uncheckedWithStock = unchecked.filter(i => i.quantity > 0)
+  const changes = [
+    ...checked.filter(i => counted.get(i.id) !== i.quantity).map(i => ({ itemId: i.id, delta: counted.get(i.id)! - i.quantity })),
+    ...(zeroUnchecked ? uncheckedWithStock.map(i => ({ itemId: i.id, delta: -i.quantity })) : []),
+  ]
+  const pct = items.length ? Math.round((checked.length / items.length) * 100) : 0
 
   return (
-    <SlideUpPanel isOpen={true} onClose={onClose} title="Stock check" minHeight="70vh">
+    <SlideUpPanel isOpen={true} onClose={onClose} title="Stock check" minHeight="85vh">
       <div className="space-y-4">
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          You scanned {countedItems.length} item{countedItems.length === 1 ? '' : 's'}.
-          Counted figures replace what's on record.
+        <div>
+          <div className="flex items-center justify-between text-sm font-bold text-gray-700 dark:text-gray-200 mb-1">
+            <span>{checked.length} of {items.length} checked</span>
+            <span className="text-gray-400">{pct}%</span>
+          </div>
+          <div className="h-2 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
+            <div className="h-full bg-indigo-600 transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            onClick={onScanToCount}
+            className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-bold text-sm flex items-center justify-center gap-2"
+          >
+            <ScanBarcode className="h-4 w-4" />
+            Scan to count
+          </button>
+          <button
+            onClick={() => unchecked.forEach(i => onSetCount(i.id, i.quantity))}
+            disabled={unchecked.length === 0}
+            className="flex-1 py-3 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-white font-bold text-sm disabled:opacity-40"
+          >
+            Rest are correct
+          </button>
+        </div>
+
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          Tap ✓ if the shelf matches, or −/+ to set what's actually there.
         </p>
 
-        {/* Scanned items */}
         <div className="space-y-2">
-          {countedItems.map(i => {
-            const countedQty = counted.get(i.id)!
-            const diff = countedQty - i.quantity
+          {sorted.map(i => {
+            const isChecked = counted.has(i.id)
+            const value = isChecked ? counted.get(i.id)! : i.quantity
+            const diff = value - i.quantity
             return (
               <div
                 key={i.id}
-                className="flex items-center justify-between bg-gray-50 dark:bg-gray-700 rounded-xl px-3 py-2"
+                className={`flex items-center gap-2 rounded-xl px-3 py-2 border ${
+                  !isChecked
+                    ? 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'
+                    : diff === 0
+                      ? 'border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20'
+                      : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20'
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="font-bold text-gray-900 dark:text-white text-sm truncate">{i.name}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-sm text-gray-900 dark:text-white truncate">{i.name}</p>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    counted {countedQty} · was {i.quantity}
+                    on record {i.quantity}
+                    {isChecked && diff !== 0 && (
+                      <span className="font-bold text-amber-700 dark:text-amber-400"> · {diff > 0 ? `+${diff}` : diff}</span>
+                    )}
                   </p>
                 </div>
-                <span className={`ml-3 flex-shrink-0 text-xs font-black px-2 py-1 rounded-lg ${
-                  diff === 0
-                    ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400'
-                    : diff > 0
-                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400'
-                      : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400'
-                }`}>
-                  {diff === 0 ? 'OK' : diff > 0 ? `+${diff}` : diff}
-                </span>
+                <button
+                  onClick={() => onSetCount(i.id, value - 1)}
+                  disabled={value === 0}
+                  className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center disabled:opacity-40"
+                  aria-label={`Fewer ${i.name}`}
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => onSetCount(i.id, isChecked ? null : i.quantity)}
+                  className={`min-w-[3.25rem] h-9 px-2 rounded-lg font-black flex items-center justify-center gap-1 ${
+                    isChecked ? 'bg-green-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'
+                  }`}
+                  aria-label={isChecked ? `Uncheck ${i.name}` : `Confirm ${i.name}`}
+                >
+                  {isChecked ? <Check className="h-4 w-4" /> : null}
+                  {value}
+                </button>
+                <button
+                  onClick={() => onSetCount(i.id, value + 1)}
+                  className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
+                  aria-label={`More ${i.name}`}
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
               </div>
             )
           })}
         </div>
 
-        {/* Not seen this session */}
-        {unseen.length > 0 && (
-          <div className="border border-amber-200 dark:border-amber-800 rounded-xl p-3">
-            <p className="text-sm font-bold text-amber-700 dark:text-amber-400 mb-1">
-              Not scanned ({unseen.length})
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-              {unseen.slice(0, 6).map(i => `${i.name} (${i.quantity})`).join(', ')}
-              {unseen.length > 6 ? ` +${unseen.length - 6} more` : ''}
-            </p>
-            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-              <input
-                type="checkbox"
-                checked={zeroUnseen}
-                onChange={(e) => setZeroUnseen(e.target.checked)}
-                className="w-5 h-5 rounded"
-              />
-              These are all gone — set them to 0
-            </label>
-          </div>
+        {uncheckedWithStock.length > 0 && (
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
+            <input
+              type="checkbox"
+              checked={zeroUnchecked}
+              onChange={(e) => setZeroUnchecked(e.target.checked)}
+              className="w-5 h-5 rounded"
+            />
+            {uncheckedWithStock.length} not checked — set {uncheckedWithStock.length === 1 ? 'it' : 'them'} to 0 (all gone)
+          </label>
         )}
 
         <button
-          onClick={apply}
-          disabled={saving}
+          onClick={() => onSave(changes)}
+          disabled={checked.length === 0 && !zeroUnchecked}
           className="w-full h-12 bg-primary text-white rounded-xl font-bold disabled:opacity-50"
         >
-          {saving ? 'Saving…' : diffs.length === 0 && !zeroUnseen ? 'Everything matches — done' : `Apply counts (${diffs.length + (zeroUnseen ? unseen.length : 0)} change${diffs.length + (zeroUnseen ? unseen.length : 0) === 1 ? '' : 's'})`}
+          {changes.length === 0 ? 'Finish check — all correct' : `Finish check — ${changes.length} correction${changes.length === 1 ? '' : 's'}`}
         </button>
 
         <button
-          onClick={onClose}
-          className="w-full h-12 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold"
+          onClick={onDiscard}
+          className="w-full h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold text-sm"
         >
-          Discard — change nothing
+          Discard check
         </button>
       </div>
     </SlideUpPanel>
