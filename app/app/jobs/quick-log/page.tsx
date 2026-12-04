@@ -80,6 +80,7 @@ export default function QuickRepairLogPage() {
 
   // Device picker — popular list + the website catalogue merged in.
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [issueOpen, setIssueOpen] = useState(false)
   const [catalogue, setCatalogue] = useState<Record<string, DeviceOption[]>>({})
 
   useEffect(() => {
@@ -117,7 +118,15 @@ export default function QuickRepairLogPage() {
   }
 
   const effectiveMake = make || inferMake(model) || 'Unspecified'
-  const issueSuggestions = device ? getIssuesForDeviceType(device).slice(0, 8) : []
+  // Repair dropdown — full per-type list filtered by whatever is typed.
+  const issueOptions = (() => {
+    if (!device) return []
+    const all = getIssuesForDeviceType(device)
+    const q = issue.trim().toLowerCase()
+    if (!q) return all.slice(0, 12)
+    const tokens = q.split(/\s+/).filter(Boolean)
+    return all.filter(s => tokens.every(t => s.toLowerCase().includes(t))).slice(0, 12)
+  })()
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
@@ -237,23 +246,39 @@ export default function QuickRepairLogPage() {
                   <input id="quick-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} placeholder="e.g. 128GB, good condition" className={inputClass} />
                 </div>
               ) : (
-                <div>
+                <div className="relative">
                   <label htmlFor="quick-issue" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair carried out / needed</label>
-                  {issueSuggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {issueSuggestions.map(s => (
+                  <div className="relative">
+                    <input
+                      id="quick-issue"
+                      required
+                      value={issue}
+                      onChange={event => { setIssue(event.target.value); setIssueOpen(true) }}
+                      onFocus={() => setIssueOpen(true)}
+                      maxLength={500}
+                      placeholder="e.g. Battery replacement"
+                      autoComplete="off"
+                      className={inputClass}
+                    />
+                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
+                  </div>
+                  {issueOpen && issueOptions.length > 0 && (
+                    <div className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg divide-y divide-gray-100 dark:divide-gray-700">
+                      {issueOptions.map(s => (
                         <button
                           key={s}
                           type="button"
-                          onClick={() => setIssue(s)}
-                          className={`rounded-full px-3 py-1.5 text-xs font-bold ${issue === s ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}
+                          onClick={() => { setIssue(s); setIssueOpen(false) }}
+                          className="w-full text-left px-4 py-2.5 text-sm font-semibold text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-gray-700"
                         >
                           {s}
                         </button>
                       ))}
                     </div>
                   )}
-                  <input id="quick-issue" required value={issue} onChange={event => setIssue(event.target.value)} maxLength={500} placeholder="e.g. Battery replacement" className={inputClass} />
+                  {issueOpen && (
+                    <button type="button" onClick={() => setIssueOpen(false)} className="mt-1 text-xs font-semibold text-gray-400">Close suggestions</button>
+                  )}
                 </div>
               )}
               <div>
