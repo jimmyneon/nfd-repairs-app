@@ -215,6 +215,29 @@ export default function StockPage() {
 
   const outOfStock = items.filter(i => i.quantity === 0).length
 
+  /** "+5 more of the same" from the scanner — one queued change, not five. */
+  const handleBulk = (barcode: string, extra: number, mode: ScanMode) => {
+    if (attachBarcodeTo) return
+    const found = itemsRef.current.find(i => i.barcodes.includes(barcode))
+    if (!found) {
+      flash('Save the new item first — its form has a quantity', 'err')
+      return
+    }
+    if (mode === 'count') {
+      const counted = (countSessionRef.current.get(found.id) ?? 0) + extra
+      countSessionRef.current.set(found.id, counted)
+      flash(`${found.name}: counted ${counted}`)
+      return
+    }
+    const delta = mode === 'out' ? -Math.min(extra, found.quantity) : extra
+    if (delta === 0) {
+      flash(`${found.name} is already at 0`, 'err')
+      return
+    }
+    queueChange(found.id, delta, barcode)
+    flash(`${found.name} → ${found.quantity + delta}`)
+  }
+
   /** Every camera decode or manual code comes through here. */
   const handleScan = async (barcode: string, mode: ScanMode) => {
     // Count mode: stocktake — tally locally, nothing is written until the
@@ -456,6 +479,7 @@ export default function StockPage() {
             if (countSessionRef.current.size > 0) setShowStockCheck(true)
           }}
           onScan={handleScan}
+          onBulk={handleBulk}
           zIndex={attachBarcodeTo ? 'z-[60]' : 'z-50'}
         />
       )}

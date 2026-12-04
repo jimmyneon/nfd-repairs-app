@@ -30,9 +30,15 @@ interface StockScannerProps {
   onClose: () => void
   /** Called for every decoded barcode. mode tells the parent whether to add, use or recount stock. */
   onScan: (barcode: string, mode: ScanMode) => void
+  /** Add `extra` more of the last-scanned barcode in one go (scan one box, tap ×10). */
+  onBulk?: (barcode: string, extra: number, mode: ScanMode) => void
   /** Raise above other overlays when scanning from inside the edit panel (also z-50). */
   zIndex?: string
 }
+
+// A barcode counts again once it has been out of view this long — lets you
+// swipe identical boxes through one after another without a fixed wait.
+const REARM_MS = 500
 
 export type ScanMode = 'in' | 'out' | 'count'
 
@@ -43,14 +49,16 @@ export type ScanMode = 'in' | 'out' | 'count'
  * handful of parcels can be scanned back-to-back; the same code is ignored
  * for 3 seconds to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, zIndex = 'z-50' }: StockScannerProps) {
   const [error, setError] = useState('')
   const [mode, setMode] = useState<ScanMode>('in')
   const [manual, setManual] = useState('')
   const [lastCode, setLastCode] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
   const controlsRef = useRef<IScannerControls | null>(null)
-  const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 })
+  // seenAt refreshes on every frame the code is visible; it only counts again
+  // after it has left the frame for REARM_MS.
+  const lastScanRef = useRef<{ code: string; seenAt: number }>({ code: '', seenAt: 0 })
   const modeRef = useRef<ScanMode>('in')
   modeRef.current = mode
   const onScanRef = useRef(onScan)
@@ -68,8 +76,11 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
       const code = raw.trim()
       if (!code) return
       const now = Date.now()
-      if (lastScanRef.current.code === code && now - lastScanRef.current.at < 2500) return
-      lastScanRef.current = { code, at: now }
+      if (lastScanRef.current.code === code && now - lastScanRef.current.seenAt < REARM_MS) {
+        lastScanRef.current.seenAt = now
+        return
+      }
+      lastScanRef.current = { code, seenAt: now }
       setLastCode(code)
       try { navigator.vibrate?.(60) } catch { /* optional */ }
       beep()
@@ -220,6 +231,31 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
         {lastCode && (
           <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full text-sm font-bold shadow-lg">
             {lastCode}
+          </div>
+        )}
+
+        {/* Multiples: scan one box, tap how many more of the same */}
+        {lastCode && onBulk && !error && (
+          <div className="absolute bottom-4 left-4 right-4 bg-black/70 rounded-2xl p-3">
+            <p className="text-white text-xs font-semibold text-center mb-2">
+              More of the same box? {mode === 'out' ? 'Take out' : mode === 'count' ? 'Count' : 'Add'} extra:
+            </p>
+            <div className="flex gap-2">
+              {[1, 5, 10].map(extra => (
+                <button
+                  key={extra}
+                  onClick={() => onBulk(lastCode, extra, mode)}
+                  className={`flex-1 py-3 rounded-xl font-black text-lg text-white active:scale-95 transition-transform ${
+                    mode === 'out' ? 'bg-red-600' : mode === 'count' ? 'bg-indigo-600' : 'bg-green-600'
+                  }`}
+                >
+                  {mode === 'out' ? '−' : '+'}{extra}
+                </button>
+              ))}
+            </div>
+            <p className="text-gray-300 text-[11px] text-center mt-2">
+              or move each box through the frame — it counts as soon as the code leaves view
+            </p>
           </div>
         )}
 
