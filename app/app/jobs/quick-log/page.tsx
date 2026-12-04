@@ -103,7 +103,9 @@ export default function QuickRepairLogPage() {
   const deviceOptions = (() => {
     const popular = POPULAR_DEVICES[device] || []
     const seen = new Set(popular.map(o => o.model.toLowerCase()))
-    const extra = (catalogue[device] || []).filter(o => !seen.has(o.model.toLowerCase()))
+    const extra = (catalogue[device] || [])
+      .filter(o => !seen.has(o.model.toLowerCase()))
+      .sort((a, b) => a.model.localeCompare(b.model, undefined, { numeric: true }))
     const all = [...popular, ...extra]
     const q = model.trim().toLowerCase()
     if (!q) return all.slice(0, 12)

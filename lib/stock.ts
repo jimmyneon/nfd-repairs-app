@@ -12,6 +12,11 @@ export type StockItem = {
   reorder_level?: number | null
   /** Replenishment ordered from the supplier — cleared on scan-in. */
   on_order?: boolean | null
+  /** Never kept on the shelf — only ordered when a job needs it. Keeps the
+   *  item off the order list until order_needed is set by a matching job. */
+  order_on_demand?: boolean | null
+  /** A live job needs this part — set by job matching, cleared on scan-in. */
+  order_needed?: boolean | null
   notes: string | null
   barcodes: string[]
   created_at?: string
@@ -150,16 +155,21 @@ export async function adjustStockQuantity(
 
   const quantity = Math.max(0, (item.quantity || 0) + delta)
   const update: Record<string, any> = { quantity, updated_at: new Date().toISOString() }
-  // Stock arriving clears the "on order" flag — the delivery is here.
-  if (delta > 0) update.on_order = false
+  // Stock arriving clears the "on order" and "job needs it" flags — the
+  // delivery is here and the demand is satisfied.
+  if (delta > 0) {
+    update.on_order = false
+    update.order_needed = false
+  }
   let { error: updateErr } = await supabase
     .from('stock_items')
     .update(update)
     .eq('id', itemId)
 
-  // Older databases without the on_order column still record the quantity.
-  if (updateErr && update.on_order !== undefined && /on_order/i.test(updateErr.message)) {
+  // Older databases without these columns still record the quantity.
+  if (updateErr && (update.on_order !== undefined || update.order_needed !== undefined) && /on_order|order_needed/i.test(updateErr.message)) {
     delete update.on_order
+    delete update.order_needed
     const retry = await supabase.from('stock_items').update(update).eq('id', itemId)
     updateErr = retry.error
   }

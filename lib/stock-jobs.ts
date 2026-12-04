@@ -105,6 +105,8 @@ type StockRow = {
   device_model: string | null
   quantity: number
   reorder_level?: number | null
+  order_on_demand?: boolean | null
+  order_needed?: boolean | null
   on_order?: boolean | null
 }
 
@@ -134,6 +136,16 @@ export function matchJobPart(items: StockRow[], part: JobPart, grade?: 'lcd' | '
     if (graded.length === 1) return graded[0]
   }
   return null
+}
+
+/** A job needs this order-on-demand part — put it on the order list. */
+export async function flagOrderDemand(
+  supabase: SupabaseClient<any, any, any>,
+  item: StockRow
+) {
+  if (!item.order_on_demand || item.order_needed) return
+  if (item.quantity > (item.reorder_level ?? 0)) return
+  await supabase.from('stock_items').update({ order_needed: true }).eq('id', item.id)
 }
 
 /**
@@ -188,10 +200,11 @@ export async function applyJobStock(
     if ((net.get(manualItemId) ?? 0) > 0) return { applied, already: true }
     const { data: item } = await supabase
       .from('stock_items')
-      .select('id, name, quantity')
+      .select('id, name, quantity, reorder_level, order_on_demand, order_needed')
       .eq('id', manualItemId)
       .maybeSingle()
     if (!item) return { applied, error: 'Item not found' }
+    if (item.order_on_demand) await flagOrderDemand(supabase, item as StockRow)
     if (item.quantity <= 0) {
       await logEvent(`Stock: ${item.name} marked used but already showing 0 — recount it`, { stock_action: 'use_at_zero', item_id: item.id, manual: true })
       return { applied, error: `${item.name} is already at 0 — recount it on the Stock page` }
@@ -207,7 +220,7 @@ export async function applyJobStock(
   if (parts.length === 0) return { applied }
   const { data: items } = await supabase
     .from('stock_items')
-    .select('id, name, category, device_make, device_model, quantity')
+    .select('id, name, category, device_make, device_model, quantity, reorder_level, order_on_demand, order_needed')
 
   // The enquiry the job came from records the customer's part choice
   // ("Budget LCD" / "Premium OLED") — that's what picks between the two
@@ -236,6 +249,8 @@ export async function applyJobStock(
       continue
     }
     if ((net.get(item.id) ?? 0) > 0) continue
+    // Order-on-demand part matched a live job — put it on the order list.
+    if (item.order_on_demand) await flagOrderDemand(supabase, item)
     if (item.quantity <= 0) {
       await logEvent(`Stock: ${item.name} used but already showing 0 — recount it`, { stock_action: 'use_at_zero', item_id: item.id })
       continue

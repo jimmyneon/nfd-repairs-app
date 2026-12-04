@@ -295,9 +295,12 @@ export default function StockPage() {
   }, [])
 
   // Items at or below their reorder level — the order list the 4pm check
-  // and the "To order" chip both use.
+  // and the "To order" chip both use. Order-on-demand parts only join it
+  // once a job actually needs one (order_needed, set by job matching).
   const lowItems = useMemo(
-    () => items.filter(i => i.quantity <= (i.reorder_level ?? 0)),
+    () => items.filter(i =>
+      i.quantity <= (i.reorder_level ?? 0) && (!i.order_on_demand || i.order_needed)
+    ),
     [items]
   )
 
@@ -688,6 +691,8 @@ export default function StockPage() {
                   {' · '}{item.barcodes.length} barcode{item.barcodes.length === 1 ? '' : 's'}
                   {category === 'order' && ` · order at ${item.reorder_level ?? 0}`}
                   {item.on_order && <span className="text-green-600 dark:text-green-400 font-bold"> · ordered ✓</span>}
+                  {item.order_on_demand && !item.order_needed && <span className="text-gray-400"> · order on demand</span>}
+                  {item.order_needed && <span className="text-amber-600 dark:text-amber-400 font-bold"> · needed for a job</span>}
                 </p>
               </button>
 
@@ -933,6 +938,14 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
     setReorderLevel(level)
     try { localStorage.setItem('stock_last_reorder', String(level)) } catch { /* ignore */ }
   }
+  // Order-on-demand — remembered like the other choices.
+  const [orderOnDemand, setOrderOnDemand] = useState(() =>
+    typeof window !== 'undefined' && localStorage.getItem('stock_last_on_demand') === '1'
+  )
+  const pickOnDemand = (v: boolean) => {
+    setOrderOnDemand(v)
+    try { localStorage.setItem('stock_last_on_demand', v ? '1' : '0') } catch { /* ignore */ }
+  }
   // Store the choice the moment it's tapped — not only on save — so it
   // sticks whichever way the form is finished (new item, add to existing…).
   const pickMake = (m: string) => {
@@ -1012,6 +1025,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
       device_model: cleanModel || null,
       quantity,
       reorder_level: reorderLevel,
+      order_on_demand: orderOnDemand,
       notes: null,
       barcodes: barcode ? [barcode] : [],
     })
@@ -1207,6 +1221,19 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
           </p>
         </div>
 
+        <label className="flex items-start gap-3 mb-5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={orderOnDemand}
+            onChange={e => pickOnDemand(e.target.checked)}
+            className="mt-0.5 h-5 w-5 rounded accent-primary"
+          />
+          <span className="text-xs text-gray-600 dark:text-gray-300">
+            <span className="font-bold block">Order on demand</span>
+            Never kept on the shelf — only goes on the order list when a job needs it.
+          </span>
+        </label>
+
         <button
           onClick={save}
           disabled={saving}
@@ -1240,6 +1267,7 @@ function EditItemPanel({ item, items, usage, onClose, onSaved, onError, onScanRe
   const [deviceModel, setDeviceModel] = useState(item.device_model || '')
   const [notes, setNotes] = useState(item.notes || '')
   const [reorderLevel, setReorderLevel] = useState(item.reorder_level ?? 0)
+  const [orderOnDemand, setOrderOnDemand] = useState(Boolean(item.order_on_demand))
   const [newBarcode, setNewBarcode] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -1279,6 +1307,7 @@ function EditItemPanel({ item, items, usage, onClose, onSaved, onError, onScanRe
       device_model: deviceModel.trim() || null,
       notes: notes.trim() || null,
       reorder_level: reorderLevel,
+      order_on_demand: orderOnDemand,
     })
     if (saved) onSaved(`${saved.name} updated`)
     setSaving(false)
@@ -1462,6 +1491,23 @@ function EditItemPanel({ item, items, usage, onClose, onSaved, onError, onScanRe
               Used ~{usage.per_week}×/week recently — current minimum covers it
             </p>
           )}
+          <label className="flex items-start gap-3 mt-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={orderOnDemand}
+              onChange={e => setOrderOnDemand(e.target.checked)}
+              className="mt-0.5 h-5 w-5 rounded accent-primary"
+            />
+            <span className="text-xs text-gray-600 dark:text-gray-300">
+              <span className="font-bold block">Order on demand</span>
+              Never kept on the shelf — only goes on the order list when a job needs it.
+              {orderOnDemand && item.order_needed && (
+                <span className="block mt-1 font-bold text-amber-600 dark:text-amber-400">
+                  A job needs this — it&apos;s on the order list now.
+                </span>
+              )}
+            </span>
+          </label>
         </div>
 
         <div>

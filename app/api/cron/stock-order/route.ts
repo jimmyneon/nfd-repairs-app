@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
     const { data: items, error } = await supabase
       .from('stock_items')
-      .select('id, name, category, quantity, reorder_level, on_order')
+      .select('id, name, category, quantity, reorder_level, on_order, order_on_demand, order_needed')
       .order('name')
 
     if (error) {
@@ -66,23 +66,17 @@ export async function GET(request: NextRequest) {
     const toOrder = low.filter(i => !i.on_order)
     const onOrder = low.length - toOrder.length
 
-    // Order-on-demand placeholders (e.g. old iPhones listed at 0) sit on the
-    // To order view so staff know what to buy when a job lands — but they were
-    // never stocked, so a daily nag about them would drown out the parts that
-    // actually ran out. Anything with stock activity still gets listed.
-    const lowIds = toOrder.map(i => i.id)
-    const { data: scanRows } = lowIds.length
-      ? await supabase.from('stock_scans').select('item_id').in('item_id', lowIds).limit(5000)
-      : { data: [] as any[] }
-    const hasActivity = new Set((scanRows || []).map(r => r.item_id))
-    const nagList = toOrder.filter(i => hasActivity.has(i.id))
+    // Order-on-demand parts are never stocked — they only belong on the
+    // order list once a live job actually needs one (order_needed), which
+    // job conversion/matching sets automatically.
+    const nagList = toOrder.filter(i => !i.order_on_demand || i.order_needed)
     const placeholders = toOrder.length - nagList.length
 
     if (nagList.length === 0) {
       return NextResponse.json({
         success: true,
         skipped: true,
-        reason: placeholders > 0 ? 'only order-on-demand placeholders low' : (low.length > 0 ? 'all low items already on order' : 'nothing to order'),
+        reason: placeholders > 0 ? 'only unneeded order-on-demand parts low' : (low.length > 0 ? 'all low items already on order' : 'nothing to order'),
         checked: (items || []).length,
         on_order: onOrder,
         placeholders,
@@ -94,7 +88,7 @@ export async function GET(request: NextRequest) {
       ...nagList.slice(0, 12).map(i => `• ${i.name} — ${i.quantity} left`),
       ...(nagList.length > 12 ? [`…and ${nagList.length - 12} more`] : []),
       ...(onOrder > 0 ? [`(${onOrder} already on order)`] : []),
-      ...(placeholders > 0 ? [`(${placeholders} order-on-demand parts on the To order list)`] : []),
+      ...(placeholders > 0 ? [`(${placeholders} order-on-demand parts waiting for a job)`] : []),
     ].join('\n')
 
     const notification = {

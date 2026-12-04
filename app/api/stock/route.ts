@@ -103,6 +103,7 @@ export async function POST(request: NextRequest) {
       notes: String(body.notes || '').trim() || null,
     }
     if (reorderLevel !== null) insert.reorder_level = reorderLevel
+    if (body.order_on_demand !== undefined) insert.order_on_demand = Boolean(body.order_on_demand)
 
     let { data: item, error } = await supabase
       .from('stock_items')
@@ -111,8 +112,9 @@ export async function POST(request: NextRequest) {
       .single()
 
     // Older databases without the reorder_level column still save the item.
-    if (error && reorderLevel !== null && /reorder_level/i.test(error.message)) {
+    if (error && /reorder_level|order_on_demand/i.test(error.message)) {
       delete insert.reorder_level
+      delete insert.order_on_demand
       const retry = await supabase.from('stock_items').insert(insert).select().single()
       item = retry.data
       error = retry.error

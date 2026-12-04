@@ -4,7 +4,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink, getAppUrl } from '@/lib/utils'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { sendViaMacroDroid } from '@/lib/resilience'
-import { partsForJob, matchJobPart, jobPartCandidates, jobScreenGrade } from '@/lib/stock-jobs'
+import { partsForJob, matchJobPart, jobPartCandidates, jobScreenGrade, flagOrderDemand } from '@/lib/stock-jobs'
 
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
@@ -501,15 +501,17 @@ export async function POST(request: NextRequest) {
       if (parts.length > 0) {
         const { data: stockItems } = await supabase
           .from('stock_items')
-          .select('id, name, category, device_make, device_model, quantity, reorder_level, on_order')
+          .select('id, name, category, device_make, device_model, quantity, reorder_level, on_order, order_on_demand, order_needed')
         const rows = (stockItems || []) as any[]
         const grade = jobScreenGrade(jobData, enquiry.part_option || enquiry.screen_option)
         const partsExpected = stock_status === 'in_stock' || stock_status === 'device_in_shop'
         for (const part of parts) {
           const item = matchJobPart(rows, part, part.category === 'screen' ? grade : null)
           if (item) {
+            // A job for an order-on-demand part puts it on the order list.
+            if (item.order_on_demand) await flagOrderDemand(supabase, item)
             if (item.quantity <= 0) {
-              stockWarnings.push(`${item.name} is out of stock${item.on_order ? ' — already ordered' : ''}`)
+              stockWarnings.push(`${item.name} is out of stock${item.on_order ? ' — already ordered' : item.order_on_demand ? ' — added to the order list for this job' : ''}`)
             } else if (item.quantity <= (item.reorder_level ?? 0)) {
               stockWarnings.push(`${item.name} — only ${item.quantity} left${item.on_order ? ' (more already ordered)' : ''}`)
             }
