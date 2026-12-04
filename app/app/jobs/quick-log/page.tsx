@@ -1,13 +1,73 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { CheckCircle, Loader2, Zap } from 'lucide-react'
+import { CheckCircle, ChevronDown, Loader2, Zap } from 'lucide-react'
 import { QUICK_REPAIR_DEVICES } from '@/lib/quick-repair-log'
+import { getIssuesForDeviceType } from '@/lib/device-issues'
+import RepairPriceSuggestions from '@/components/RepairPriceSuggestions'
+
+// Popular devices shown before typing — the live catalogue (website quote
+// JSON) fills in the rest. Works fully offline via this fallback.
+const POPULAR_DEVICES: Record<string, { make: string; model: string }[]> = {
+  phone: [
+    { make: 'Apple', model: 'iPhone 16' }, { make: 'Apple', model: 'iPhone 15' },
+    { make: 'Apple', model: 'iPhone 14' }, { make: 'Apple', model: 'iPhone 13' },
+    { make: 'Apple', model: 'iPhone 12' }, { make: 'Apple', model: 'iPhone 11' },
+    { make: 'Apple', model: 'iPhone SE (2022)' }, { make: 'Samsung', model: 'Galaxy S24' },
+    { make: 'Samsung', model: 'Galaxy S23' }, { make: 'Samsung', model: 'Galaxy A54' },
+  ],
+  tablet: [
+    { make: 'Apple', model: 'iPad 10th gen' }, { make: 'Apple', model: 'iPad 9th gen' },
+    { make: 'Apple', model: 'iPad Air' }, { make: 'Apple', model: 'iPad Pro 11' },
+    { make: 'Apple', model: 'iPad Mini' }, { make: 'Samsung', model: 'Galaxy Tab' },
+  ],
+  laptop: [
+    { make: 'Apple', model: 'MacBook Air' }, { make: 'Apple', model: 'MacBook Pro' },
+    { make: 'HP', model: 'Laptop' }, { make: 'Dell', model: 'Laptop' }, { make: 'Lenovo', model: 'Laptop' },
+  ],
+  desktop: [{ make: 'Custom', model: 'Desktop PC' }],
+  console: [
+    { make: 'Sony', model: 'PlayStation 5' }, { make: 'Sony', model: 'PlayStation 4' },
+    { make: 'Microsoft', model: 'Xbox Series X' }, { make: 'Microsoft', model: 'Xbox Series S' },
+    { make: 'Microsoft', model: 'Xbox One' }, { make: 'Nintendo', model: 'Switch' },
+    { make: 'Nintendo', model: 'Switch OLED' },
+  ],
+  watch: [
+    { make: 'Apple', model: 'Apple Watch Series 9' }, { make: 'Apple', model: 'Apple Watch SE' },
+    { make: 'Samsung', model: 'Galaxy Watch' },
+  ],
+  other: [],
+}
+
+// Website catalogue category for each quick-log device type.
+const CATALOGUE_CATEGORY: Record<string, string> = {
+  phone: 'Phones', tablet: 'Tablets', laptop: 'Computers', desktop: 'Computers',
+  console: 'Gaming & Controllers', watch: 'Wearables', other: 'Other devices',
+}
+
+/** Guess the make from a typed model so price history can match. */
+function inferMake(model: string): string {
+  const m = model.toLowerCase()
+  if (/\b(iphone|ipad|macbook|imac|apple)\b/.test(m)) return 'Apple'
+  if (/\b(galaxy|samsung)\b/.test(m)) return 'Samsung'
+  if (/\b(playstation|ps[3456]|sony)\b/.test(m)) return 'Sony'
+  if (/\bxbox\b/.test(m)) return 'Microsoft'
+  if (/\b(nintendo|switch)\b/.test(m)) return 'Nintendo'
+  if (/\b(pixel)\b/.test(m)) return 'Google'
+  if (/\boneplus\b/.test(m)) return 'OnePlus'
+  if (/\b(huawei|honor)\b/.test(m)) return 'Huawei'
+  if (/\b(motorola|moto)\b/.test(m)) return 'Motorola'
+  if (/\b(xiaomi|redmi)\b/.test(m)) return 'Xiaomi'
+  return ''
+}
+
+type DeviceOption = { make: string; model: string }
 
 export default function QuickRepairLogPage() {
   const [device, setDevice] = useState('')
   const [model, setModel] = useState('')
+  const [make, setMake] = useState('')
   const [issue, setIssue] = useState('')
   const [amount, setAmount] = useState('')
   const [status, setStatus] = useState('COMPLETED')
@@ -15,6 +75,47 @@ export default function QuickRepairLogPage() {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<{ id: string; job_ref: string } | null>(null)
   const requestId = useRef<string | null>(null)
+
+  // Device picker — popular list + the website catalogue merged in.
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [catalogue, setCatalogue] = useState<Record<string, DeviceOption[]>>({})
+
+  useEffect(() => {
+    fetch('/api/public/device-catalogue')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data?.categories) return
+        const next: Record<string, DeviceOption[]> = {}
+        for (const [type, cat] of Object.entries(CATALOGUE_CATEGORY)) {
+          const brands = data.categories[cat] || {}
+          next[type] = Object.entries(brands).flatMap(([brand, models]: [string, any]) =>
+            (models as string[]).map(m => ({ make: brand, model: m }))
+          )
+        }
+        setCatalogue(next)
+      })
+      .catch(() => { /* popular list still works */ })
+  }, [])
+
+  const deviceOptions = (() => {
+    const popular = POPULAR_DEVICES[device] || []
+    const seen = new Set(popular.map(o => o.model.toLowerCase()))
+    const extra = (catalogue[device] || []).filter(o => !seen.has(o.model.toLowerCase()))
+    const all = [...popular, ...extra]
+    const q = model.trim().toLowerCase()
+    if (!q) return all.slice(0, 12)
+    const tokens = q.split(/\s+/).filter(Boolean)
+    return all.filter(o => tokens.every(t => `${o.make} ${o.model}`.toLowerCase().includes(t))).slice(0, 12)
+  })()
+
+  const pickDevice = (option: DeviceOption) => {
+    setMake(option.make)
+    setModel(option.model)
+    setPickerOpen(false)
+  }
+
+  const effectiveMake = make || inferMake(model) || 'Unspecified'
+  const issueSuggestions = device ? getIssuesForDeviceType(device).slice(0, 8) : []
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
@@ -26,7 +127,15 @@ export default function QuickRepairLogPage() {
       const response = await fetch('/api/jobs/quick-log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: requestId.current, device_type: device, device_model: model, issue, amount, status }),
+        body: JSON.stringify({
+          id: requestId.current,
+          device_type: device,
+          device_make: effectiveMake,
+          device_model: model,
+          issue,
+          amount,
+          status,
+        }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Could not save this repair.')
@@ -42,6 +151,7 @@ export default function QuickRepairLogPage() {
     setSaved(null)
     setDevice('')
     setModel('')
+    setMake('')
     setIssue('')
     setAmount('')
     setStatus('COMPLETED')
@@ -74,21 +184,72 @@ export default function QuickRepairLogPage() {
                 <label className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Device type</label>
                 <div className="grid grid-cols-3 gap-2" role="group" aria-label="Device type">
                   {QUICK_REPAIR_DEVICES.map(option => (
-                    <button key={option.value} type="button" aria-pressed={device === option.value} onClick={() => setDevice(option.value)} className={`rounded-xl border-2 px-2 py-3 text-sm font-semibold ${device === option.value ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200'}`}>{option.label}</button>
+                    <button key={option.value} type="button" aria-pressed={device === option.value} onClick={() => { setDevice(option.value); setModel(''); setMake(''); setPickerOpen(true) }} className={`rounded-xl border-2 px-2 py-3 text-sm font-semibold ${device === option.value ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200'}`}>{option.label}</button>
                   ))}
                 </div>
               </div>
-              <div>
-                <label htmlFor="quick-model" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Model <span className="font-normal text-gray-500">(optional)</span></label>
-                <input id="quick-model" value={model} onChange={event => setModel(event.target.value)} maxLength={120} placeholder="e.g. iPhone 12" className={inputClass} />
+              <div className="relative">
+                <label htmlFor="quick-model" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Model <span className="font-normal text-gray-500">(pick or type)</span></label>
+                <div className="relative">
+                  <input
+                    id="quick-model"
+                    value={model}
+                    onChange={event => { setModel(event.target.value); setMake(''); setPickerOpen(true) }}
+                    onFocus={() => setPickerOpen(true)}
+                    maxLength={120}
+                    placeholder={device === 'console' ? 'e.g. PlayStation 5' : 'e.g. iPhone 12'}
+                    autoComplete="off"
+                    className={inputClass}
+                  />
+                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
+                </div>
+                {pickerOpen && deviceOptions.length > 0 && (
+                  <div className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg divide-y divide-gray-100 dark:divide-gray-700">
+                    {deviceOptions.map(option => (
+                      <button
+                        key={`${option.make}-${option.model}`}
+                        type="button"
+                        onClick={() => pickDevice(option)}
+                        className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-700"
+                      >
+                        <p className="font-semibold text-sm text-gray-900 dark:text-white">{option.model}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{option.make}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {pickerOpen && (
+                  <button type="button" onClick={() => setPickerOpen(false)} className="mt-1 text-xs font-semibold text-gray-400">Close suggestions</button>
+                )}
               </div>
               <div>
                 <label htmlFor="quick-issue" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair carried out / needed</label>
+                {issueSuggestions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {issueSuggestions.map(s => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setIssue(s)}
+                        className={`rounded-full px-3 py-1.5 text-xs font-bold ${issue === s ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <input id="quick-issue" required value={issue} onChange={event => setIssue(event.target.value)} maxLength={500} placeholder="e.g. Battery replacement" className={inputClass} />
               </div>
               <div>
                 <label htmlFor="quick-amount" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Amount charged (£) <span className="font-normal text-gray-500">(optional)</span></label>
                 <input id="quick-amount" type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} placeholder="e.g. 55" className={inputClass} />
+                <RepairPriceSuggestions
+                  deviceType={device || 'other'}
+                  make={effectiveMake === 'Unspecified' ? '' : effectiveMake}
+                  model={model}
+                  issue={issue}
+                  onAccept={price => setAmount(price)}
+                />
               </div>
               <div>
                 <label htmlFor="quick-status" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair status</label>

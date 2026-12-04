@@ -1,7 +1,7 @@
 'use client'
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Home, Loader2, CheckCircle, Search, Zap, Smartphone, Tablet, Laptop, Monitor, Wrench, Battery, Zap as Lightning, Droplet, Power, Circle, AlertCircle, Trash2, UserSearch, X, Shield, Send, ClipboardCheck, UserCog } from 'lucide-react'
+import { Home, Loader2, CheckCircle, Search, Zap, Smartphone, Tablet, Laptop, Monitor, Gamepad2, Wrench, Battery, Zap as Lightning, Droplet, Power, Circle, AlertCircle, Trash2, UserSearch, X, Shield, Send, ClipboardCheck, UserCog } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import QuoteLookupModal from '@/components/QuoteLookupModal'
@@ -209,6 +209,7 @@ function CreateJobContent() {
     { label: 'iPad', icon: Tablet, device_type: 'tablet', device_make: 'Apple', device_model: 'iPad ', color: 'bg-indigo-600 hover:bg-indigo-700' },
     { label: 'MacBook', icon: Laptop, device_type: 'laptop', device_make: 'Apple', device_model: 'MacBook ', color: 'bg-gray-700 hover:bg-gray-800' },
     { label: 'Laptop', icon: Monitor, device_type: 'laptop', device_make: 'Generic', device_model: 'Laptop ', color: 'bg-cyan-600 hover:bg-cyan-700' },
+    { label: 'Console', icon: Gamepad2, device_type: 'console', device_make: 'Sony PlayStation', device_model: 'PlayStation ', color: 'bg-pink-600 hover:bg-pink-700' },
   ]
 
   // Common issue presets with colors - used for quick walk-in mode buttons

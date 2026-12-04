@@ -21,6 +21,8 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
   if (!issue || issue.length > 500) throw new Error('Enter a short repair description (up to 500 characters).')
   const model = typeof input.device_model === 'string' ? input.device_model.trim() : ''
   if (model.length > 120) throw new Error('Keep the device model under 120 characters.')
+  const make = typeof input.device_make === 'string' ? input.device_make.trim() : ''
+  if (make.length > 60) throw new Error('Keep the device make under 60 characters.')
   const status = input.status
   if (status !== 'COMPLETED' && status !== 'RECEIVED') throw new Error('Choose whether the repair is finished or still in progress.')
   const rawAmount = input.amount
@@ -38,7 +40,7 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
     customer_phone: null,
     customer_email: null,
     device_type: device,
-    device_make: 'Unspecified',
+    device_make: make || 'Unspecified',
     device_model: model || 'Unspecified',
     issue,
     repair_type: issue,
