@@ -26,6 +26,11 @@ const STOCK_MAKES = ['iPhone', 'iPad', 'Other'] as const
 
 type Toast = { text: string; kind: 'ok' | 'err' } | null
 
+type PendingChange = { id: string; itemId: string; delta: number; barcode?: string }
+
+const PENDING_KEY = 'stock_pending_v1'
+const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
+
 export default function StockPage() {
   const [items, setItems] = useState<StockItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -51,17 +56,102 @@ export default function StockPage() {
     setTimeout(() => setToast(null), 3500)
   }
 
+  // ---- Offline-first scan queue ------------------------------------------
+  // Every scan/± changes the count on screen instantly and is appended to a
+  // queue persisted in localStorage; the queue syncs to the server in the
+  // background, in order, retrying until it lands. Server reloads always
+  // re-apply still-pending changes so counts never jump backwards.
+  const itemsRef = useRef<StockItem[]>([])
+  const serverItemsRef = useRef<StockItem[]>([])
+  const pendingRef = useRef<PendingChange[]>([])
+  const flushingRef = useRef(false)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [pendingCount, setPendingCount] = useState(0)
+  const [syncOffline, setSyncOffline] = useState(false)
+
+  const applyPending = (base: StockItem[]) => {
+    const deltas = new Map<string, number>()
+    for (const p of pendingRef.current) deltas.set(p.itemId, (deltas.get(p.itemId) ?? 0) + p.delta)
+    return base.map(i => deltas.has(i.id) ? { ...i, quantity: Math.max(0, i.quantity + deltas.get(i.id)!) } : i)
+  }
+
+  const showItems = (base: StockItem[]) => {
+    const next = applyPending(base)
+    itemsRef.current = next
+    setItems(next)
+  }
+
+  const persistPending = () => {
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRef.current)) } catch { /* storage full/private */ }
+    setPendingCount(pendingRef.current.length)
+  }
+
   const loadItems = async () => {
     try {
       const res = await fetch('/api/stock')
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
-      setItems(data.items || [])
+      serverItemsRef.current = data.items || []
+      try { localStorage.setItem(ITEMS_CACHE_KEY, JSON.stringify(serverItemsRef.current)) } catch { /* ignore */ }
+      showItems(serverItemsRef.current)
       setLoadError('')
     } catch (e: any) {
-      setLoadError(e.message || 'Could not load stock')
+      // Keep showing the cached list — scanning still works offline.
+      if (itemsRef.current.length === 0) setLoadError(e.message || 'Could not load stock')
     }
     setLoading(false)
+  }
+
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleReload = () => {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current)
+    reloadTimer.current = setTimeout(loadItems, 800)
+  }
+
+  const flushQueue = async () => {
+    if (flushingRef.current) return
+    flushingRef.current = true
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null }
+    let synced = false
+    try {
+      while (pendingRef.current.length > 0) {
+        const change = pendingRef.current[0]
+        let res: Response
+        try {
+          res = await fetch('/api/stock/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item_id: change.itemId, delta: change.delta, barcode: change.barcode }),
+          })
+        } catch {
+          setSyncOffline(true)
+          retryTimer.current = setTimeout(flushQueue, 4000)
+          return
+        }
+        if (res.status >= 500 || res.status === 401) {
+          setSyncOffline(true)
+          retryTimer.current = setTimeout(flushQueue, 4000)
+          return
+        }
+        // 2xx = saved; other 4xx (e.g. item deleted) can never succeed — drop it.
+        if (!res.ok) flash('A scan could not be saved — item no longer exists', 'err')
+        pendingRef.current = pendingRef.current.filter(p => p.id !== change.id)
+        persistPending()
+        setSyncOffline(false)
+        synced = true
+      }
+    } finally {
+      flushingRef.current = false
+    }
+    if (synced) scheduleReload()
+  }
+
+  /** Record a quantity change locally right now, sync it in the background. */
+  const queueChange = (itemId: string, delta: number, barcode?: string) => {
+    pendingRef.current = [...pendingRef.current, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, itemId, delta, barcode }]
+    persistPending()
+    showItems(serverItemsRef.current)
+    flushQueue()
   }
 
   const loadUnreadNotifications = async () => {
@@ -73,17 +163,34 @@ export default function StockPage() {
   }
 
   useEffect(() => {
+    try {
+      pendingRef.current = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]')
+      setPendingCount(pendingRef.current.length)
+      const cached = JSON.parse(localStorage.getItem(ITEMS_CACHE_KEY) || 'null')
+      if (Array.isArray(cached)) {
+        serverItemsRef.current = cached
+        showItems(cached)
+        setLoading(false)
+      }
+    } catch { /* corrupt cache — fall back to network */ }
     loadItems()
+    flushQueue()
     loadUnreadNotifications()
+    const onOnline = () => flushQueue()
+    window.addEventListener('online', onOnline)
 
     const sub = supabase
       .channel('stock-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_items' }, () => loadItems())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_barcodes' }, () => loadItems())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_items' }, () => scheduleReload())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_barcodes' }, () => scheduleReload())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => loadUnreadNotifications())
       .subscribe()
 
-    return () => { sub.unsubscribe() }
+    return () => {
+      sub.unsubscribe()
+      window.removeEventListener('online', onOnline)
+      if (retryTimer.current) clearTimeout(retryTimer.current)
+    }
   }, [])
 
   const filtered = useMemo(() => {
@@ -113,7 +220,7 @@ export default function StockPage() {
     // Count mode: stocktake — tally locally, nothing is written until the
     // review is confirmed. Lookup happens against the loaded items, no API.
     if (mode === 'count') {
-      const found = items.find(i => i.barcodes.includes(barcode))
+      const found = itemsRef.current.find(i => i.barcodes.includes(barcode))
       if (!found) {
         if (pendingBarcode) {
           flash('Finish naming the current item first', 'err')
@@ -128,8 +235,6 @@ export default function StockPage() {
       return
     }
 
-    // Scanning from the edit panel attaches the code to that item instead
-    // of counting stock.
     // Scanning from the edit panel attaches the code to that item instead
     // of counting stock.
     if (attachBarcodeTo) {
@@ -153,52 +258,29 @@ export default function StockPage() {
       }
       return
     }
-    try {
-      const res = await fetch('/api/stock/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ barcode, action: mode }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        flash(data.error || 'Scan failed', 'err')
+    // In/Out: look the barcode up in the local list — no network wait.
+    const found = itemsRef.current.find(i => i.barcodes.includes(barcode))
+    if (!found) {
+      // Unknown barcode → ask for a name, register it against the new item.
+      if (pendingBarcode) {
+        flash('Finish naming the current item first', 'err')
         return
       }
-      if (!data.known) {
-        // Unknown barcode → ask for a name, register it against the new item.
-        if (pendingBarcode) {
-          flash('Finish naming the current item first', 'err')
-          return
-        }
-        setPendingBarcode(barcode)
-        return
-      }
-      flash(`${data.item.name} → ${data.item.quantity}`)
-      loadItems()
-    } catch {
-      flash('Scan failed — check connection', 'err')
+      setPendingBarcode(barcode)
+      return
     }
+    const delta = mode === 'out' ? -1 : 1
+    if (delta < 0 && found.quantity === 0) {
+      flash(`${found.name} is already at 0`, 'err')
+      return
+    }
+    queueChange(found.id, delta, barcode)
+    flash(`${found.name} → ${Math.max(0, found.quantity + delta)}`)
   }
 
-  const adjustQuantity = async (item: StockItem, delta: number) => {
-    const next = Math.max(0, item.quantity + delta)
-    // Optimistic update for snappy +/- taps
-    setItems(list => list.map(i => i.id === item.id ? { ...i, quantity: next } : i))
-    try {
-      const res = await fetch(`/api/stock/${item.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ quantity: next }),
-      })
-      if (!res.ok) {
-        const data = await res.json()
-        flash(data.error || 'Could not update', 'err')
-      }
-      loadItems()
-    } catch {
-      flash('Could not update', 'err')
-      loadItems()
-    }
+  const adjustQuantity = (item: StockItem, delta: number) => {
+    if (delta < 0 && item.quantity === 0) return
+    queueChange(item.id, delta)
   }
 
   if (loading) {
@@ -280,6 +362,14 @@ export default function StockPage() {
               </button>
             ))}
           </div>
+
+          {pendingCount > 0 && (
+            <p className={`mt-2 text-xs font-semibold ${syncOffline ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'}`}>
+              {syncOffline
+                ? `No connection — ${pendingCount} change${pendingCount === 1 ? '' : 's'} saved on this phone, will sync automatically`
+                : `Syncing ${pendingCount} change${pendingCount === 1 ? '' : 's'}…`}
+            </p>
+          )}
 
           {outOfStock > 0 && (
             <p className="mt-2 text-sm font-semibold text-red-600 dark:text-red-400">
@@ -412,6 +502,12 @@ export default function StockPage() {
         <StockCheckPanel
           items={items}
           counted={countSessionRef.current}
+          beforeApply={(ids) => {
+            // Counted figures are the physical truth — unsynced ± changes
+            // for those items must not be added on top of them.
+            pendingRef.current = pendingRef.current.filter(p => !ids.includes(p.itemId))
+            persistPending()
+          }}
           onClose={() => {
             setShowStockCheck(false)
             countSessionRef.current = new Map()
@@ -920,9 +1016,10 @@ function EditItemPanel({ item, onClose, onSaved, onError, onScanRequested }: {
 /*  Stocktake review — after Count mode, set counts to what was seen   */
 /* ------------------------------------------------------------------ */
 
-function StockCheckPanel({ items, counted, onClose, onApplied, onError }: {
+function StockCheckPanel({ items, counted, beforeApply, onClose, onApplied, onError }: {
   items: StockItem[]
   counted: Map<string, number>
+  beforeApply: (itemIds: string[]) => void
   onClose: () => void
   onApplied: (msg: string) => void
   onError: (msg: string) => void
@@ -943,6 +1040,7 @@ function StockCheckPanel({ items, counted, onClose, onApplied, onError }: {
       ...(zeroUnseen ? unseen.map(i => ({ id: i.id, name: i.name, quantity: 0 })) : []),
     ]
 
+    beforeApply(changes.map(c => c.id))
     let applied = 0
     for (const change of changes) {
       try {

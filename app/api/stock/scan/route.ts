@@ -8,64 +8,55 @@ export const dynamic = 'force-dynamic'
 /**
  * POST /api/stock/scan
  *
- * Called every time staff scan a barcode on the stock page.
+ * Background sync target for the stock page's offline-first scan queue —
+ * the page has already updated its own count, this just records it.
  *
- *   { barcode, action: 'in'|'out' }
+ *   { item_id?, barcode?, delta?, action?: 'in'|'out' }
  *
- * Known barcode → quantity += 1 (or −1 for 'out'), movement is logged, and
- * the item is returned so the UI can toast "iPhone 11 Screen → 4".
- * Unknown barcode → { known: false } and the page prompts for a name —
- * creating via POST /api/stock registers the barcode against the new item.
+ * item_id (or a known barcode) identifies the item; delta defaults to +1 for
+ * 'in' / −1 for 'out'. Quantity never goes below 0. Returns the new quantity.
+ * An unknown barcode with no item_id returns { known: false }.
  */
 export async function POST(request: NextRequest) {
   const { response: authResponse } = await requireStaffUser(request)
   if (authResponse) return authResponse
 
   const body = await request.json().catch(() => null)
-  const barcode = String(body?.barcode || '').trim()
+  const barcode = String(body?.barcode || '').trim() || null
   const action = body?.action === 'out' ? 'out' : 'in'
-  if (!barcode) {
-    return NextResponse.json({ error: 'Barcode is required' }, { status: 400 })
+  const rawDelta = Number(body?.delta)
+  const delta = Number.isFinite(rawDelta) && rawDelta !== 0
+    ? Math.max(-50, Math.min(50, Math.round(rawDelta)))
+    : action === 'out' ? -1 : 1
+  let itemId = String(body?.item_id || '').trim() || null
+
+  if (!itemId && !barcode) {
+    return NextResponse.json({ error: 'item_id or barcode is required' }, { status: 400 })
   }
 
   try {
     const supabase = createServiceClient()
 
-    const { data: match } = await supabase
-      .from('stock_barcodes')
-      .select('barcode, item_id')
-      .eq('barcode', barcode)
-      .maybeSingle()
-
-    if (!match) {
-      // Log the unknown scan anyway — shows up in the audit trail if the
-      // same mystery code keeps appearing.
-      await logStockScan(supabase, { barcode, delta: 0, action: 'in' })
-      return NextResponse.json({ known: false, barcode })
+    if (!itemId) {
+      const { data: match } = await supabase
+        .from('stock_barcodes')
+        .select('item_id')
+        .eq('barcode', barcode)
+        .maybeSingle()
+      if (!match) {
+        await logStockScan(supabase, { barcode, delta: 0, action: 'in' })
+        return NextResponse.json({ known: false, barcode })
+      }
+      itemId = match.item_id as string
     }
 
-    const delta = action === 'out' ? -1 : 1
-    const result = await adjustStockQuantity(supabase, match.item_id, delta, action, barcode)
+    const result = await adjustStockQuantity(
+      supabase, itemId, delta, delta < 0 ? 'out' : 'in', barcode
+    )
     if ('error' in result) {
       return NextResponse.json({ error: result.error }, { status: 404 })
     }
-
-    const { data: item } = await supabase
-      .from('stock_items')
-      .select('*')
-      .eq('id', match.item_id)
-      .single()
-
-    const { data: barcodes } = await supabase
-      .from('stock_barcodes')
-      .select('barcode')
-      .eq('item_id', match.item_id)
-
-    return NextResponse.json({
-      known: true,
-      action,
-      item: { ...item, barcodes: (barcodes || []).map((b: any) => b.barcode) },
-    })
+    return NextResponse.json({ known: true, item_id: itemId, quantity: result.quantity })
   } catch (error: any) {
     console.error('[stock] scan failed:', error)
     return NextResponse.json({ error: 'Scan failed' }, { status: 500 })

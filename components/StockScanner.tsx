@@ -3,6 +3,28 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, ScanBarcode, Keyboard } from 'lucide-react'
 import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser'
+import { BarcodeFormat, DecodeHintType } from '@zxing/library'
+
+// Only the formats on part packaging — every extra format ZXing tries
+// (PDF417, Aztec…) costs decode time on each frame.
+const ZXING_FORMATS = [
+  BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E,
+  BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.QR_CODE, BarcodeFormat.DATA_MATRIX,
+]
+const NATIVE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code', 'data_matrix']
+
+// 720p is plenty for a barcode and decodes far faster than a full-res frame;
+// continuous autofocus stops the "hold it still for ages" problem.
+const VIDEO_CONSTRAINTS: MediaStreamConstraints = {
+  video: {
+    facingMode: { ideal: 'environment' },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    // @ts-expect-error focusMode is supported on most phones but missing from TS DOM types
+    advanced: [{ focusMode: 'continuous' }],
+  },
+  audio: false,
+}
 
 interface StockScannerProps {
   onClose: () => void
@@ -38,6 +60,31 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
 
   useEffect(() => {
     let cancelled = false
+    let stream: MediaStream | null = null
+    let frameTimer: ReturnType<typeof setTimeout> | null = null
+
+    const handleCode = (raw: string) => {
+      if (cancelled) return
+      const code = raw.trim()
+      if (!code) return
+      const now = Date.now()
+      if (lastScanRef.current.code === code && now - lastScanRef.current.at < 2500) return
+      lastScanRef.current = { code, at: now }
+      setLastCode(code)
+      try { navigator.vibrate?.(60) } catch { /* optional */ }
+      beep()
+      onScanRef.current(code, modeRef.current)
+    }
+
+    const describeError = (e: any) => {
+      const name = e?.name || ''
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        return 'Camera access is blocked for this app. iPhone: Settings → Safari → Camera → Allow (or remove and re-add the home-screen app), then tap Retry. Android Chrome: padlock icon → Permissions → Camera → Allow.'
+      }
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera found on this device — type the code in the box below instead.'
+      if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is in use by another app — close it and tap Retry.'
+      return 'The camera did not start — tap Retry, or type the code below.'
+    }
 
     const start = async () => {
       setError('')
@@ -45,44 +92,68 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
         setError('This browser cannot use the camera — open the app directly in Safari/Chrome rather than inside another app, or type the code below.')
         return
       }
-      try {
-        const reader = new BrowserMultiFormatReader()
-        const video = videoRef.current
-        if (!video) return
-        controlsRef.current = await reader.decodeFromConstraints(
-          { video: { facingMode: 'environment' } },
-          video,
-          (result) => {
-            if (!result || cancelled) return
-            const code = result.getText().trim()
-            if (!code) return
-            const now = Date.now()
-            if (lastScanRef.current.code === code && now - lastScanRef.current.at < 3000) return
-            lastScanRef.current = { code, at: now }
-            setLastCode(code)
-            try { navigator.vibrate?.(60) } catch { /* optional */ }
-            beep()
-            onScanRef.current(code, modeRef.current)
+      const video = videoRef.current
+      if (!video) return
+
+      // Fast path: the phone's built-in barcode detector (Chrome/Android and
+      // newer Safari) — hardware-accelerated, decodes in a few milliseconds.
+      const Detector = (window as any).BarcodeDetector
+      if (Detector) {
+        try {
+          const supported: string[] = await Detector.getSupportedFormats()
+          const formats = NATIVE_FORMATS.filter(f => supported.includes(f))
+          if (formats.includes('ean_13') || formats.includes('code_128')) {
+            const detector = new Detector({ formats })
+            stream = await navigator.mediaDevices.getUserMedia(VIDEO_CONSTRAINTS)
+            if (cancelled) return
+            video.srcObject = stream
+            await video.play()
+            const loop = async () => {
+              if (cancelled) return
+              try {
+                if (video.readyState >= 2) {
+                  const found = await detector.detect(video)
+                  if (found?.length) handleCode(found[0].rawValue)
+                }
+              } catch { /* a dropped frame is fine */ }
+              frameTimer = setTimeout(loop, 60)
+            }
+            loop()
+            return
           }
-        )
+        } catch (e: any) {
+          if (e?.name && e.name !== 'TypeError') {
+            console.error('[StockScanner] camera failed:', e)
+            setError(describeError(e))
+            return
+          }
+          // Detector itself unusable — fall through to ZXing
+          stream?.getTracks().forEach(t => t.stop())
+          stream = null
+        }
+      }
+
+      // Fallback: ZXing, restricted to packaging formats and polling fast.
+      try {
+        const hints = new Map<DecodeHintType, any>([[DecodeHintType.POSSIBLE_FORMATS, ZXING_FORMATS]])
+        const reader = new BrowserMultiFormatReader(hints, {
+          delayBetweenScanAttempts: 60,
+          delayBetweenScanSuccess: 300,
+        })
+        controlsRef.current = await reader.decodeFromConstraints(VIDEO_CONSTRAINTS, video, (result) => {
+          if (result) handleCode(result.getText())
+        })
       } catch (e: any) {
         console.error('[StockScanner] camera failed:', e)
-        const name = e?.name || ''
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-          setError('Camera access is blocked for this app — it will not ask again until you allow it. iPhone: tap aA in the Safari bar → Website Settings → Camera → Allow (for the installed app: Settings → the app → reset), then tap Retry. Chrome: padlock icon → Permissions → Camera → Allow.')
-        } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-          setError('No camera found on this device — type the code in the box below instead.')
-        } else if (name === 'NotReadableError' || name === 'AbortError') {
-          setError('The camera is in use by another app — close it and tap Retry.')
-        } else {
-          setError('The camera did not start — check site camera permissions, or type the code below.')
-        }
+        setError(describeError(e))
       }
     }
 
     start()
     return () => {
       cancelled = true
+      if (frameTimer) clearTimeout(frameTimer)
+      stream?.getTracks().forEach(t => t.stop())
       controlsRef.current?.stop()
       controlsRef.current = null
     }
