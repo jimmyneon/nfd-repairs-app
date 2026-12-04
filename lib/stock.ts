@@ -66,20 +66,48 @@ export async function fetchStockItems(
  * (name + device make/model + category) — no partial guesses, so Alex never
  * sees a match that only half-fits.
  */
+// Filler words callers add that never appear in item names.
+const QUERY_STOPWORDS = new Set([
+  'the', 'for', 'and', 'an', 'my', 'new', 'part', 'parts', 'replacement',
+  'replace', 'repair', 'fix', 'do', 'you', 'have', 'got', 'any', 'in', 'stock',
+])
+
+// Model tokens that mark a different variant of a phone — "iPhone 12" must
+// never match a "12 Pro Max" item, or Alex says in stock for the wrong part.
+const VARIANT_MARKERS = new Set(['pro', 'max', 'mini', 'plus', 'ultra', 'se', 'lite', 'fe'])
+
+function tokenize(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+}
+
+/**
+ * Match items for a free-text query like "iphone 11 screen".
+ * Every meaningful query token must appear in the item (name + make/model +
+ * category), and the item must not carry a variant marker (pro/max/mini…)
+ * the query didn't say — so a match is always the exact part asked about,
+ * never a near miss.
+ */
 export function matchStockItems(items: StockItem[], q: string): StockItem[] {
-  const tokens = q.toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length > 1)
+  const tokens = tokenize(q).filter(t => (t.length > 1 || /\d/.test(t)) && !QUERY_STOPWORDS.has(t))
   if (tokens.length === 0) return []
+  const said = new Set(tokens)
 
-  const scored = items.map(item => {
-    const haystack = `${item.name} ${item.device_make || ''} ${item.device_model || ''} ${item.category}`.toLowerCase()
-    const hits = tokens.filter(t => haystack.includes(t))
-    return { item, hits: hits.length }
-  }).filter(s => s.hits === tokens.length)
+  const matches = items.filter(item => {
+    const words = new Set(tokenize(`${item.name} ${item.device_make || ''} ${item.device_model || ''} ${item.category}`))
+    // Batteries/screens are often written singular or plural
+    const has = (t: string) =>
+      words.has(t) || words.has(t.replace(/ies$/, 'y')) || words.has(t.replace(/s$/, '')) || words.has(`${t}s`)
+    if (!tokens.every(has)) return false
+    for (const w of words) {
+      if (VARIANT_MARKERS.has(w) && !said.has(w)) return false
+    }
+    return true
+  })
 
-  // Prefer in-stock matches, then most specific name
-  return scored
-    .sort((a, b) => (b.item.quantity > 0 ? 1 : 0) - (a.item.quantity > 0 ? 1 : 0) || a.item.name.length - b.item.name.length)
-    .map(s => s.item)
+  // In-stock first, then shortest (most specific) name
+  return matches.sort((a, b) =>
+    (b.quantity > 0 ? 1 : 0) - (a.quantity > 0 ? 1 : 0) || a.name.length - b.name.length
+  )
 }
 
 /** Record a stock movement in the audit log. Best-effort — never throws. */
