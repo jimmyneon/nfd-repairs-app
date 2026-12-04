@@ -1,0 +1,128 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServiceClient } from '@/lib/resilience'
+import { requireStaffUser } from '@/lib/api-auth'
+import { logStockScan, STOCK_CATEGORIES } from '@/lib/stock'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * PATCH /api/stock/[id]
+ *
+ * Update an item's details, adjust its quantity, or add/remove barcodes.
+ *   { name?, category?, device_make?, device_model?, quantity?, notes?,
+ *     add_barcode?, remove_barcode? }
+ */
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const { response: authResponse } = await requireStaffUser(request)
+  if (authResponse) return authResponse
+
+  const body = await request.json().catch(() => null)
+  if (!body) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+
+  try {
+    const supabase = createServiceClient()
+    const update: Record<string, any> = { updated_at: new Date().toISOString() }
+
+    if (body.name !== undefined) {
+      const name = String(body.name || '').trim()
+      if (!name) return NextResponse.json({ error: 'Name cannot be blank' }, { status: 400 })
+      update.name = name
+    }
+    if (body.category !== undefined && STOCK_CATEGORIES.includes(body.category)) {
+      update.category = body.category
+    }
+    if (body.device_make !== undefined) update.device_make = String(body.device_make || '').trim() || null
+    if (body.device_model !== undefined) update.device_model = String(body.device_model || '').trim() || null
+    if (body.notes !== undefined) update.notes = String(body.notes || '').trim() || null
+
+    let delta: number | null = null
+    if (body.quantity !== undefined) {
+      const next = Math.max(0, Math.round(Number(body.quantity)))
+      if (!Number.isFinite(next)) {
+        return NextResponse.json({ error: 'Invalid quantity' }, { status: 400 })
+      }
+      const { data: current } = await supabase
+        .from('stock_items')
+        .select('quantity')
+        .eq('id', params.id)
+        .single()
+      delta = next - (current?.quantity || 0)
+      update.quantity = next
+    }
+
+    const { data: item, error } = await supabase
+      .from('stock_items')
+      .update(update)
+      .eq('id', params.id)
+      .select()
+      .single()
+
+    if (error || !item) {
+      return NextResponse.json({ error: error?.message || 'Item not found' }, { status: 404 })
+    }
+
+    if (delta && delta !== 0) {
+      await logStockScan(supabase, { itemId: params.id, delta, action: 'adjust' })
+    }
+
+    if (body.add_barcode) {
+      const barcode = String(body.add_barcode).trim()
+      if (barcode) {
+        const { error: bcErr } = await supabase
+          .from('stock_barcodes')
+          .upsert({ barcode, item_id: params.id })
+        if (bcErr) {
+          return NextResponse.json({ error: `Barcode could not be saved: ${bcErr.message}` }, { status: 409 })
+        }
+      }
+    }
+
+    if (body.remove_barcode) {
+      await supabase
+        .from('stock_barcodes')
+        .delete()
+        .eq('barcode', String(body.remove_barcode).trim())
+        .eq('item_id', params.id)
+    }
+
+    const { data: barcodes } = await supabase
+      .from('stock_barcodes')
+      .select('barcode')
+      .eq('item_id', params.id)
+
+    return NextResponse.json({ item: { ...item, barcodes: (barcodes || []).map((b: any) => b.barcode) } })
+  } catch (error: any) {
+    console.error('[stock] update failed:', error)
+    return NextResponse.json({ error: 'Could not update item' }, { status: 500 })
+  }
+}
+
+/**
+ * DELETE /api/stock/[id] — remove the item; its barcodes cascade.
+ */
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const { response: authResponse } = await requireStaffUser(request)
+  if (authResponse) return authResponse
+
+  try {
+    const supabase = createServiceClient()
+    const { error } = await supabase
+      .from('stock_items')
+      .delete()
+      .eq('id', params.id)
+
+    if (error) {
+      return NextResponse.json({ error: 'Could not delete item' }, { status: 500 })
+    }
+    return NextResponse.json({ deleted: true })
+  } catch (error: any) {
+    console.error('[stock] delete failed:', error)
+    return NextResponse.json({ error: 'Could not delete item' }, { status: 500 })
+  }
+}

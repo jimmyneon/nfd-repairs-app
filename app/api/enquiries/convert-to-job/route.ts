@@ -102,13 +102,38 @@ export async function POST(request: NextRequest) {
       turnaroundInfoBlock = `\n\nTypical turnaround after drop-off: ${estimatedTime}`
     }
 
-    // Check if already converted
+    // Check if already converted — but only trust the link if the job
+    // still exists. A deleted job leaves converted_job_id dangling, and
+    // bouncing here would strand the enquiry permanently "booked in"
+    // with no job behind it.
     if (enquiry.converted_job_id) {
-      return NextResponse.json({
-        success: true,
-        already_converted: true,
-        job_id: enquiry.converted_job_id,
-      })
+      const { data: linkedJob } = await supabase
+        .from('jobs')
+        .select('id')
+        .eq('id', enquiry.converted_job_id)
+        .maybeSingle()
+
+      if (linkedJob) {
+        return NextResponse.json({
+          success: true,
+          already_converted: true,
+          job_id: enquiry.converted_job_id,
+        })
+      }
+
+      // Stale link — release it and continue with the conversion.
+      console.warn(`[convert-to-job] Enquiry ${enquiry.enquiry_ref} pointed at missing job ${enquiry.converted_job_id} — releasing`)
+      await supabase
+        .from('enquiries')
+        .update({
+          status: 'approved',
+          converted_job_id: null,
+          converted_to_job: false,
+          converted_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', enquiry_id)
+      enquiry.converted_job_id = null
     }
 
     const customerPhone = String(enquiry.customer_phone || '').trim()

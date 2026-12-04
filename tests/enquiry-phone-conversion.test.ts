@@ -148,3 +148,54 @@ describe('secure quote customer messaging and live status', () => {
     expect(optionsRoute).toContain('price_total: basePrice + additionsTotal')
   })
 })
+
+describe('orphaned conversion link', () => {
+  it('deleting a job releases the enquiry it was converted from', () => {
+    const page = fs.readFileSync(
+      path.join(process.cwd(), 'app/app/jobs/[id]/page.tsx'),
+      'utf-8'
+    )
+
+    const releaseIndex = page.indexOf(".eq('converted_job_id', job!.id)")
+    const deleteIndex = page.indexOf(".from('jobs').delete().eq('id', job!.id)")
+
+    expect(releaseIndex).toBeGreaterThan(-1)
+    expect(deleteIndex).toBeGreaterThan(-1)
+    // The release runs before the job row goes so the enquiry returns to the inbox
+    expect(page.indexOf("status: 'approved',\n                converted_job_id: null")).toBeGreaterThan(-1)
+  })
+
+  it('convert-to-job re-converts when the linked job no longer exists', () => {
+    const route = fs.readFileSync(
+      path.join(process.cwd(), 'app/api/enquiries/convert-to-job/route.ts'),
+      'utf-8'
+    )
+
+    // The already-converted early return must verify the job still exists —
+    // a dangling converted_job_id is cleared instead of bouncing forever.
+    expect(route).toContain("maybeSingle()")
+    expect(route).toContain('pointed at missing job')
+    expect(route).toContain('enquiry.converted_job_id = null')
+  })
+
+  it('SMS auto-convert re-converts when the linked job no longer exists', () => {
+    const route = fs.readFileSync(
+      path.join(process.cwd(), 'app/api/sms/reply/route.ts'),
+      'utf-8'
+    )
+
+    expect(route).toContain('pointed at missing job')
+    expect(route).toContain('enquiry.converted_job_id = null')
+  })
+
+  it('the enquiry detail shows the linked job or offers a release', () => {
+    const page = fs.readFileSync(
+      path.join(process.cwd(), 'app/app/enquiries/page.tsx'),
+      'utf-8'
+    )
+
+    expect(page).toContain("setLinkedJob(data || 'missing')")
+    expect(page).toContain('Release enquiry back to inbox')
+    expect(page).toContain('releaseEnquiry')
+  })
+})

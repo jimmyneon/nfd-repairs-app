@@ -124,6 +124,10 @@ function EnquiriesContent() {
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [selectedEnquiry, setSelectedEnquiry] = useState<Enquiry | null>(null)
   const [showDetail, setShowDetail] = useState(false)
+  // The job a converted enquiry points at — null while loading, 'missing'
+  // when the linked job was deleted and the link is dangling.
+  const [linkedJob, setLinkedJob] = useState<{ id: string; job_ref: string } | 'missing' | null>(null)
+  const [releasingEnquiry, setReleasingEnquiry] = useState(false)
   const [responseText, setResponseText] = useState('')
   const [responding, setResponding] = useState(false)
   const [smsTemplates, setSmsTemplates] = useState<{key: string, body: string}[]>([])
@@ -802,6 +806,16 @@ function EnquiriesContent() {
 
   const openDetail = (enquiry: Enquiry) => {
     setSelectedEnquiry(enquiry)
+    setLinkedJob(null)
+    if (enquiry.converted_job_id) {
+      // Check the converted job still exists — a deleted job leaves the
+      // enquiry stranded in history with nothing to show for it.
+      supabase.from('jobs')
+        .select('id, job_ref')
+        .eq('id', enquiry.converted_job_id)
+        .maybeSingle()
+        .then(({ data }: any) => setLinkedJob(data || 'missing'))
+    }
     setResponseText(enquiry.staff_notes || '')
     setConvertResult(null)
     setShowMessageComposer(false)
@@ -813,6 +827,36 @@ function EnquiriesContent() {
     setRemoteResult(null)
     setRemoteSessionTime('')
     setShowDetail(true)
+  }
+
+  // A converted enquiry whose job was deleted is stranded in history —
+  // release it so it lands back in the inbox to be booked again.
+  const releaseEnquiry = async () => {
+    if (!selectedEnquiry) return
+    setReleasingEnquiry(true)
+    const { error } = await supabase
+      .from('enquiries')
+      .update({
+        status: 'approved',
+        converted_job_id: null,
+        converted_to_job: false,
+        converted_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', selectedEnquiry.id)
+    setReleasingEnquiry(false)
+    if (error) {
+      alert('Could not release the enquiry — try again')
+      return
+    }
+    setLinkedJob(null)
+    setSelectedEnquiry({
+      ...selectedEnquiry,
+      status: 'approved',
+      converted_job_id: null,
+      converted_to_job: false,
+    })
+    loadEnquiries()
   }
 
   // Parse customer_notes which may be a plain string or a JSON array of
@@ -1140,6 +1184,37 @@ function EnquiriesContent() {
                   {enquiryChannel(selectedEnquiry).key === 'phone' ? 'Saved from a phone call. A price request does not mean the caller accepted the repair.' : 'A submitted quote request does not mean the customer accepted the repair.'}
                 </p>
               </div>
+            )}
+
+            {/* Linked job — where the conversion landed (or a dangling link) */}
+            {isConverted(selectedEnquiry) && !convertResult && (
+              linkedJob === 'missing' || (!selectedEnquiry.converted_job_id && linkedJob === null) ? (
+                <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-4">
+                  <p className="font-bold text-red-800 dark:text-red-300 text-sm">
+                    This enquiry says it's booked in, but the job it points to is gone — it was probably deleted.
+                  </p>
+                  <p className="text-xs text-red-700 dark:text-red-400 mt-1">
+                    Release it to put it back in the inbox, then book it in again.
+                  </p>
+                  <button
+                    onClick={releaseEnquiry}
+                    disabled={releasingEnquiry}
+                    className="mt-3 w-full py-2.5 rounded-xl bg-red-600 text-white font-bold text-sm disabled:opacity-50"
+                  >
+                    {releasingEnquiry ? 'Releasing…' : 'Release enquiry back to inbox'}
+                  </button>
+                </div>
+              ) : linkedJob ? (
+                <a
+                  href={`/app/jobs/${linkedJob.id}`}
+                  className="block rounded-xl border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-4"
+                >
+                  <p className="text-xs font-bold uppercase tracking-wide text-green-700 dark:text-green-300 mb-1">Booked in</p>
+                  <p className="font-bold text-green-950 dark:text-green-100">
+                    Job {linkedJob.job_ref} →
+                  </p>
+                </a>
+              ) : null
             )}
 
             {/* Conversion success screen */}

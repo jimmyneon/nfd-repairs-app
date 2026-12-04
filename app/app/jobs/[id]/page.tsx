@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { Job, JobEvent, SMSLog, EmailLog, JobStatus } from '@/lib/types-v3'
 import { JOB_STATUS_LABELS, JOB_STATUS_COLORS, jobStatusLabel } from '@/lib/constants'
-import { ArrowLeft, Home, Clock, Package, CheckCircle, Wrench, AlertCircle, RefreshCw, Smartphone, Laptop, Tablet, Monitor, Gamepad2, Watch, Edit, MessageSquare, Eye, EyeOff, Lock, ShieldCheck, Coins, FileText, Send, User, Star, StickyNote, Link2, PoundSterling, Plus, Shield, MessageCircle, Stethoscope, Truck, ExternalLink, DollarSign, XCircle, Phone } from 'lucide-react'
+import { ArrowLeft, Home, Clock, Package, CheckCircle, Wrench, AlertCircle, RefreshCw, Smartphone, Laptop, Tablet, Monitor, Gamepad2, Watch, Edit, MessageSquare, Eye, EyeOff, Lock, ShieldCheck, Coins, FileText, Send, User, Star, StickyNote, Link2, PoundSterling, Plus, Shield, MessageCircle, Stethoscope, Truck, ExternalLink, DollarSign, XCircle, Phone, ChevronRight } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import ContactActions from '@/components/ContactActions'
@@ -41,12 +41,63 @@ const jobNeedsIntake = (job: Job) =>
   isIncompleteIntakeValue(job!.device_model) ||
   isIncompleteIntakeValue(job!.issue)
 
+type PaymentRow = {
+  id: string; kind: string; status: string; amount_pence: number
+  description?: string | null; customer_email?: string | null
+  paid_at?: string | null; created_at?: string | null
+}
+
+/**
+ * One-line description of a payments-table row for the ledger.
+ * 'open' = a Stripe Checkout session was created — the customer pressed Pay
+ * but nothing has been taken. Sessions die after ~24h at Stripe, so an 'open'
+ * row older than that is abandoned even if the expiry webhook never arrived.
+ */
+function paymentDisplay(p: PaymentRow) {
+  const staleOpen = p.status === 'open' && p.created_at
+    ? Date.now() - new Date(p.created_at).getTime() > 24 * 60 * 60 * 1000
+    : false
+  const effectiveStatus = staleOpen ? 'expired' : p.status
+  const kindLabel =
+    p.kind === 'job_deposit' || p.kind === 'enquiry_deposit' ? 'Deposit'
+    : p.kind === 'job_payment' || p.kind === 'enquiry_payment' ? 'Payment'
+    : p.kind === 'fund_topup' ? 'Fund top-up'
+    : p.kind === 'remote_support' ? 'Remote support'
+    : 'Payment'
+  const line =
+    effectiveStatus === 'paid' ? `${kindLabel} received`
+    : effectiveStatus === 'refunded' ? `${kindLabel} refunded`
+    : effectiveStatus === 'failed' ? 'Payment failed'
+    : effectiveStatus === 'expired' ? 'Payment screen opened — expired'
+    : effectiveStatus === 'open' ? 'Payment screen opened — unpaid'
+    : `${kindLabel} ${effectiveStatus}`
+  const badgeLabel =
+    effectiveStatus === 'paid' ? 'Paid'
+    : effectiveStatus === 'refunded' ? 'Refunded'
+    : effectiveStatus === 'failed' ? 'Failed'
+    : effectiveStatus === 'expired' ? 'Expired'
+    : effectiveStatus === 'open' ? 'Opened — unpaid'
+    : effectiveStatus
+  const badgeStyle =
+    effectiveStatus === 'paid' ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
+    : effectiveStatus === 'refunded' || effectiveStatus === 'failed' ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+    : effectiveStatus === 'open' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+    : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+  const dotStyle =
+    effectiveStatus === 'paid' ? 'bg-green-500'
+    : effectiveStatus === 'refunded' || effectiveStatus === 'failed' ? 'bg-red-500'
+    : effectiveStatus === 'open' ? 'bg-amber-500'
+    : 'bg-gray-400'
+  return { effectiveStatus, kindLabel, line, badgeLabel, badgeStyle, dotStyle }
+}
+
 export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [job, setJob] = useState<Job | null>(null)
   const [events, setEvents] = useState<JobEvent[]>([])
   const [smsLogs, setSmsLogs] = useState<SMSLog[]>([])
   const [emailLogs, setEmailLogs] = useState<EmailLog[]>([])
-  const [payments, setPayments] = useState<{ id: string; kind: string; status: string; amount_pence: number; description?: string | null; customer_email?: string | null; paid_at?: string | null; created_at?: string | null }[]>([])
+  const [payments, setPayments] = useState<PaymentRow[]>([])
+  const [paymentDetail, setPaymentDetail] = useState<PaymentRow | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
   const actionLoadingRef = useRef(false)
@@ -1149,38 +1200,30 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         </div>
 
-        {/* Payments ledger — who paid, what for, when */}
+        {/* Payments ledger — amount, what happened, when. Tap for detail. */}
         {payments.length > 0 && (
           <div className="card space-y-2">
             <p className="text-sm font-black text-gray-700 dark:text-gray-300 uppercase tracking-wide">Payments</p>
             {payments.map((p) => {
-              const amount = `£${(p.amount_pence / 100).toFixed(2)}`
+              const d = paymentDisplay(p)
               const when = p.paid_at || p.created_at
-              const statusStyle =
-                p.status === 'paid' ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                : p.status === 'refunded' ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-                : p.status === 'open' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-                : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
-              const kindLabel =
-                p.kind === 'job_deposit' || p.kind === 'enquiry_deposit' ? 'Deposit'
-                : p.kind === 'job_payment' || p.kind === 'enquiry_payment' ? 'Payment'
-                : p.kind === 'fund_topup' ? 'Repair fund'
-                : p.kind === 'remote_support' ? 'Remote support'
-                : 'Payment'
               return (
-                <div key={p.id} className="flex items-start justify-between gap-3 border-t border-gray-100 dark:border-gray-700 pt-2 first:border-0 first:pt-0">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-gray-900 dark:text-white">
-                      {amount} · {kindLabel}
-                      {p.description && <span className="block text-xs font-normal text-gray-500 dark:text-gray-400 mt-0.5">{p.description}</span>}
+                <button
+                  key={p.id}
+                  onClick={() => setPaymentDetail(p)}
+                  className="w-full flex items-center gap-3 border-t border-gray-100 dark:border-gray-700 pt-2 first:border-0 first:pt-0 text-left transition-transform active:scale-[0.99]"
+                >
+                  <span className={`shrink-0 h-2 w-2 rounded-full ${d.dotStyle}`} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                      £{(p.amount_pence / 100).toFixed(2)} · {d.line}
                     </p>
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                      {p.customer_email ? `${p.customer_email} · ` : ''}
                       {when ? new Date(when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
                     </p>
                   </div>
-                  <span className={`shrink-0 text-[10px] font-black uppercase px-2 py-1 rounded-lg ${statusStyle}`}>{p.status}</span>
-                </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />
+                </button>
               )
             })}
           </div>
@@ -2755,6 +2798,74 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         />
       </SlideUpPanel>
 
+      {/* Slide-Up Panel: Payment Details */}
+      <SlideUpPanel
+        isOpen={!!paymentDetail}
+        onClose={() => setPaymentDetail(null)}
+        title="Payment Details"
+        icon={<PoundSterling className="h-5 w-5 text-primary" />}
+        minHeight="40vh"
+      >
+        {paymentDetail && (() => {
+          const d = paymentDisplay(paymentDetail)
+          const fmtWhen = (iso?: string | null) => iso
+            ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            : null
+          return (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="text-2xl font-black text-gray-900 dark:text-white">
+                  £{(paymentDetail.amount_pence / 100).toFixed(2)}
+                </p>
+                <span className={`text-[10px] font-black uppercase px-2 py-1 rounded-lg ${d.badgeStyle}`}>{d.badgeLabel}</span>
+              </div>
+
+              {d.effectiveStatus === 'open' && (
+                <p className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                  The customer pressed Pay but hasn't completed checkout — nothing has been taken.
+                </p>
+              )}
+              {d.effectiveStatus === 'expired' && (
+                <p className="text-sm text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
+                  The checkout was opened but never completed — the link has since expired.
+                </p>
+              )}
+              {d.effectiveStatus === 'failed' && (
+                <p className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+                  The payment attempt failed — no money was taken. The customer can try the link again.
+                </p>
+              )}
+
+              <div>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mb-1 font-semibold">For</p>
+                <p className="text-sm text-gray-900 dark:text-white">{d.kindLabel}</p>
+                {paymentDetail.description && (
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{paymentDetail.description}</p>
+                )}
+              </div>
+
+              {paymentDetail.customer_email && (
+                <div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-1 font-semibold">Paid by</p>
+                  <p className="text-sm text-gray-900 dark:text-white break-all">{paymentDetail.customer_email}</p>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-1 font-semibold">Opened</p>
+                  <p className="text-sm text-gray-900 dark:text-white">{fmtWhen(paymentDetail.created_at) || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-1 font-semibold">Paid</p>
+                  <p className="text-sm text-gray-900 dark:text-white">{fmtWhen(paymentDetail.paid_at) || '—'}</p>
+                </div>
+              </div>
+            </div>
+          )
+        })()}
+      </SlideUpPanel>
+
       {/* Direct SMS Composer (from Message Customer button) */}
       {showSmsComposer && (
         <CustomSmsComposer
@@ -2910,6 +3021,18 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           onDelete={async () => {
             setShowQuickActions(false)
             setActionLoading(true)
+            // Release any enquiry converted into this job — otherwise it
+            // stays marked "booked in" pointing at a job that no longer
+            // exists and can't be booked again.
+            await supabase.from('enquiries')
+              .update({
+                status: 'approved',
+                converted_job_id: null,
+                converted_to_job: false,
+                converted_at: null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('converted_job_id', job!.id)
             await supabase.from('job_events').delete().eq('job_id', job!.id)
             await supabase.from('sms_logs').delete().eq('job_id', job!.id)
             await supabase.from('email_logs').delete().eq('job_id', job!.id)

@@ -68,6 +68,25 @@ export async function POST(request: NextRequest) {
 
         await supabase.from('enquiries').update(updateFields).eq('id', enquiry.id)
 
+        // A converted_job_id pointing at a deleted job must not block
+        // conversion — release the stale link first.
+        if (enquiry.converted_job_id) {
+          const { data: linkedJob } = await supabase
+            .from('jobs')
+            .select('id')
+            .eq('id', enquiry.converted_job_id)
+            .maybeSingle()
+          if (!linkedJob) {
+            await supabase.from('enquiries').update({
+              converted_job_id: null,
+              converted_to_job: false,
+              converted_at: null,
+              updated_at: new Date().toISOString(),
+            }).eq('id', enquiry.id)
+            enquiry.converted_job_id = null
+          }
+        }
+
         // Approved + parts need ordering → convert straight into a job via the
         // same route staff use. That route creates the job (AWAITING_DEPOSIT)
         // and texts the customer the £20 deposit payment link, so we skip the

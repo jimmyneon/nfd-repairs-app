@@ -461,9 +461,14 @@ export async function POST(request: NextRequest) {
         // even while staff are actively texting the customer. This mirrors the
         // AI responder's simple-query rule and avoids making John answer routine
         // "when are you open?" / "where are you?" questions manually.
+        // Visit confirmations ("I'll come tomorrow, is that ok?") are in the
+        // same group: the answer is derived purely from opening hours, and the
+        // collection SMS that prompts these replies would otherwise suppress
+        // the auto-reply via the staff-in-conversation rule.
         const alwaysAnswerBusinessInfo =
           autoReply.templateKey === 'AUTO_OPENING_HOURS_REPLY' ||
-          autoReply.templateKey === 'AUTO_LOCATION_REPLY'
+          autoReply.templateKey === 'AUTO_LOCATION_REPLY' ||
+          autoReply.templateKey === 'AUTO_VISIT_CONFIRM'
 
         // Suppress contextual auto-replies if staff are in active conversation,
         // but never suppress opening-hours or location/directions replies.
@@ -574,16 +579,25 @@ export async function POST(request: NextRequest) {
 
     // Check if this looks like a status/update query
     const orphanIntent = detectSmsIntent(message)
-    if (orphanIntent === 'opening_hours' || orphanIntent === 'location') {
-      // Hours/location are always-answer factual queries. Do not route these
-      // through the once-per-day welcome limiter: a repeat customer who asks
-      // "where are you?" or "when are you open?" still needs an immediate reply.
+    if (orphanIntent === 'opening_hours' || orphanIntent === 'location' || orphanIntent === 'visit') {
+      // Hours/location/visit are always-answer factual queries. Do not route
+      // these through the once-per-day welcome limiter: a repeat customer who
+      // asks "where are you?" or says "I'll pop in tomorrow, is that ok?"
+      // still needs an immediate reply.
       if (isSmsConfigured()) {
-        const hoursStatus = await computeHoursStatus(supabase)
-        const hoursBody = buildHoursReply(hoursStatus)
-        const result = await sendSms(phone, hoursBody)
-        const templateKey = orphanIntent === 'location' ? 'LOCATION_REPLY' : 'OPENING_HOURS_REPLY'
-        await logSms(supabase, templateKey, hoursBody, result.ok, undefined, phone)
+        let replyBody: string
+        let templateKey: string
+        if (orphanIntent === 'visit') {
+          const visitReply = await buildVisitReply(message, null, supabase)
+          replyBody = visitReply.body
+          templateKey = 'AUTO_VISIT_CONFIRM'
+        } else {
+          const hoursStatus = await computeHoursStatus(supabase)
+          replyBody = buildHoursReply(hoursStatus)
+          templateKey = orphanIntent === 'location' ? 'LOCATION_REPLY' : 'OPENING_HOURS_REPLY'
+        }
+        const result = await sendSms(phone, replyBody)
+        await logSms(supabase, templateKey, replyBody, result.ok, undefined, phone)
         orphanSmsSent = result.ok
         console.log(`[sms/reply] Sent ${orphanIntent} reply to ${phone}`)
       }
@@ -875,14 +889,37 @@ async function autoConvertEnquiry({
 }) {
   const now = new Date().toISOString()
 
-  // Don't double-convert
+  // Don't double-convert — but only trust the link if the job still
+  // exists. A deleted job leaves converted_job_id dangling and would
+  // otherwise swallow every future acceptance.
   if (enquiry.converted_job_id) {
-    return NextResponse.json({
-      success: true,
-      routed_to: 'enquiry_already_converted',
-      enquiry_ref: enquiry.enquiry_ref,
-      job_id: enquiry.converted_job_id,
-    })
+    const { data: linkedJob } = await supabase
+      .from('jobs')
+      .select('id')
+      .eq('id', enquiry.converted_job_id)
+      .maybeSingle()
+
+    if (linkedJob) {
+      return NextResponse.json({
+        success: true,
+        routed_to: 'enquiry_already_converted',
+        enquiry_ref: enquiry.enquiry_ref,
+        job_id: enquiry.converted_job_id,
+      })
+    }
+
+    console.warn(`[sms/reply] Enquiry ${enquiry.enquiry_ref} pointed at missing job ${enquiry.converted_job_id} — releasing and re-converting`)
+    await supabase
+      .from('enquiries')
+      .update({
+        status: 'approved',
+        converted_job_id: null,
+        converted_to_job: false,
+        converted_at: null,
+        updated_at: now,
+      })
+      .eq('id', enquiry.id)
+    enquiry.converted_job_id = null
   }
 
   // Generate job ref + tracking token + short token
@@ -1141,14 +1178,31 @@ const FALLBACK_HOURS: Record<string, { isOpen: boolean; formatted: string; open?
   Saturday:  { isOpen: true,  formatted: '10:00 AM - 3:00 PM', open: '10:00', close: '15:00' },
 }
 
-async function computeHoursStatus(supabase: SupabaseClient<any, any, any>): Promise<{
-  isOpen: boolean
-  todayFormatted: string
-  nextOpen: string | null
-  specialHours: { active?: boolean; note?: string | null; expiry_date?: string | null } | null
+type SpecialHours = { active?: boolean; note?: string | null; expiry_date?: string | null } | null
+
+type WeeklyHours = Record<string, { isOpen: boolean; formatted: string; open?: string; close?: string }>
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** Current weekday index (0=Sunday) in Europe/London. */
+function ukTodayIndex(): number {
+  const weekday = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    weekday: 'long',
+  }).format(new Date())
+  return Math.max(0, DAY_NAMES.indexOf(weekday))
+}
+
+/**
+ * Load weekly opening hours + special-hours override from admin_settings.
+ * Falls back to FALLBACK_HOURS when settings are missing or unreadable.
+ */
+async function loadHoursSettings(supabase: SupabaseClient<any, any, any>): Promise<{
+  weeklyHours: WeeklyHours
+  specialHours: SpecialHours
 }> {
   let weeklyHours = FALLBACK_HOURS
-  let specialHours: { active?: boolean; note?: string | null; expiry_date?: string | null } | null = null
+  let specialHours: SpecialHours = null
   try {
     const { data: settings } = await supabase
       .from('admin_settings')
@@ -1178,6 +1232,16 @@ async function computeHoursStatus(supabase: SupabaseClient<any, any, any>): Prom
   } catch (e) {
     console.error('[sms/reply] Failed to load opening hours, using fallback:', e)
   }
+  return { weeklyHours, specialHours }
+}
+
+async function computeHoursStatus(supabase: SupabaseClient<any, any, any>): Promise<{
+  isOpen: boolean
+  todayFormatted: string
+  nextOpen: string | null
+  specialHours: SpecialHours
+}> {
+  const { weeklyHours, specialHours } = await loadHoursSettings(supabase)
 
   const now = new Date()
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -1353,7 +1417,7 @@ type AutoReply = { templateKey: string; body: string }
  * - "Is it done?" → done check → yes/no answer
  * - "Update" / "Any news?" → general status → rotating status message
  */
-type SmsIntent = 'collection' | 'turnaround' | 'done_check' | 'update' | 'location' | 'opening_hours'
+type SmsIntent = 'collection' | 'turnaround' | 'done_check' | 'update' | 'location' | 'opening_hours' | 'visit'
 
 /**
  * Detect the intent of a customer's SMS message.
@@ -1442,6 +1506,23 @@ function detectSmsIntent(message: string): SmsIntent | null {
   ]
   if (donePatterns.some(re => re.test(msg))) {
     return 'done_check'
+  }
+
+  // --- Visit confirmation intent ("I'll come tomorrow morning, is that ok?", "See you Saturday") ---
+  // Customer announcing or asking about a planned visit. Answered with the
+  // opening hours for the day they mention, so staff don't have to reassure
+  // them manually. Requires a "me coming to the shop" signal plus a time/day
+  // or a checking-it's-okay marker — "will the part come tomorrow?" must not match.
+  const meVisitRe = /\b(i|im|i'?ll|i'?m|i'?d|we|we'?ll|we'?re|we'?d|me|us)\b[^.?!]{0,50}\b(come|coming|pop|popping|drop|dropping|swing|swinging|stop\s+by|stopping\s+by|head|heading|bring|bringing|visit|visiting|arrive|arriving|be\s+there|be\s+in|walk\s+(in|over|down))\b/i
+  const visitQuestionRe = /\b(shall|can|could|may|might|should)\s+(i|we|us|me)\s+(to\s+)?(come|pop|drop|bring|swing|stop|head)\b|\bis\s+it\s+(ok|okay|alright|fine|good)\s+(if|for|to)\b|\bok(ay)?\s+if\s+(i|we|me)\b|\bsee\s+you\b/i
+  const gerundVisitRe = /\b(coming|popping|dropping|swinging|heading|stopping\s+by)\s+(in|by|over|round|down)\b/i
+  const visitOkayRe = /\b(ok|okay|alright|fine|good|suitable|convenient|suits?\s+you|works?\s+for\s+me)\b/i
+  const visitWhenRe = /\b(today|tomorrow|tomm?orrow|tomoz|tmr|tmrw|tonight|later|morning|afternoon|evening|lunch\s*time|this\s+(morning|afternoon|evening|week)|next\s+week|(the\s+)?week\s*end|sunday|monday|tuesday|wednesday|thursday|friday|saturday|thurs|tues|weds|sun|mon|tue|wed|thur|thu|fri|sat|(at|about|around|before|after|by|until)\s+\d{1,2}(:\d{2})?|\d{1,2}(:\d{2})?\s*(am|pm)|soon|now|then|o'?clock)\b/i
+  const imminentArrivalRe = /\b(on\s+my\s+way|en\s*route|nearly\s+there|just\s+leaving|just\s+left|walking\s+(over|down|up))\b/i
+
+  const isVisitSignal = meVisitRe.test(msg) || visitQuestionRe.test(msg) || (gerundVisitRe.test(msg) && visitOkayRe.test(msg))
+  if (imminentArrivalRe.test(msg) || (isVisitSignal && (visitWhenRe.test(msg) || visitOkayRe.test(msg)))) {
+    return 'visit'
   }
 
   // --- Update intent ("Any news?", "Status", "How's it going?") ---
@@ -1889,6 +1970,127 @@ function buildUpdateReply(job: any, smsCount: number): AutoReply {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Visit confirmation: work out which day the customer plans to come in
+// ---------------------------------------------------------------------------
+const DAY_ALIASES: Record<string, number> = {
+  sunday: 0, sun: 0,
+  monday: 1, mon: 1,
+  tuesday: 2, tue: 2, tues: 2,
+  wednesday: 3, wed: 3, weds: 3,
+  thursday: 4, thu: 4, thur: 4, thurs: 4,
+  friday: 5, fri: 5,
+  saturday: 6, sat: 6,
+}
+
+const DAY_NAME_RE = /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|thurs|tues|weds|sun|mon|tue|wed|thur|thu|fri|sat)\b/i
+
+/**
+ * Resolve which day a visit message refers to.
+ * Priority: "tomorrow" > explicit weekday > "weekend" > today-ish words >
+ * explicit time ("at 3") > ambiguous — the customer named no day at all
+ * ("see you then"), so don't guess: reply with the generic hours instead.
+ */
+function resolveVisitDay(msg: string, todayIdx: number, weeklyHours: WeeklyHours): { dayIdx: number; label: string; ambiguous?: boolean } {
+  const lower = msg.toLowerCase()
+
+  if (/\b(tomorrow|tomm?orrow|tomoz|tmr|tmrw)\b/.test(lower)) {
+    return { dayIdx: (todayIdx + 1) % 7, label: 'tomorrow' }
+  }
+
+  const wd = lower.match(DAY_NAME_RE)
+  if (wd) {
+    const idx = DAY_ALIASES[wd[1]]
+    const ahead = (idx - todayIdx + 7) % 7
+    return { dayIdx: idx, label: ahead === 0 ? 'today' : ahead === 1 ? 'tomorrow' : `on ${DAY_NAMES[idx]}` }
+  }
+
+  if (/\b(the\s+)?week\s*end\b/.test(lower)) {
+    if (todayIdx === 0 || todayIdx === 6) return { dayIdx: todayIdx, label: 'today' }
+    return { dayIdx: 6, label: 'on Saturday' }
+  }
+
+  if (/\b(today|tonight|this\s+(morning|afternoon|evening)|later|soon|now|morning|afternoon|evening)\b/.test(lower)) {
+    return { dayIdx: todayIdx, label: 'today' }
+  }
+
+  // Explicit time of day ("at 3", "3pm") — today if open, else next open day
+  if (/(at|about|around|before|after|by|until)\s+\d{1,2}|\d{1,2}(:\d{2})?\s*(am|pm)/.test(lower)) {
+    const todayHours = weeklyHours[DAY_NAMES[todayIdx]] || FALLBACK_HOURS[DAY_NAMES[todayIdx]]
+    if (todayHours?.isOpen) {
+      return { dayIdx: todayIdx, label: 'today' }
+    }
+    return nextOpenDay(weeklyHours, todayIdx, todayIdx)
+  }
+
+  // No day or time mentioned ("see you then") — don't guess
+  return { dayIdx: todayIdx, label: 'today', ambiguous: true }
+}
+
+/** Find the next open day after `fromIdx` (exclusive). Label is relative to todayIdx. */
+function nextOpenDay(weeklyHours: WeeklyHours, fromIdx: number, todayIdx: number): { dayIdx: number; label: string } {
+  for (let i = 1; i <= 7; i++) {
+    const idx = (fromIdx + i) % 7
+    const h = weeklyHours[DAY_NAMES[idx]] || FALLBACK_HOURS[DAY_NAMES[idx]]
+    if (h?.isOpen) {
+      const ahead = (idx - todayIdx + 7) % 7
+      return { dayIdx: idx, label: ahead === 0 ? 'today' : ahead === 1 ? 'tomorrow' : `on ${DAY_NAMES[idx]}` }
+    }
+  }
+  return { dayIdx: todayIdx, label: 'today' }
+}
+
+/**
+ * Build the visit-confirmation reply: "Yes, we're open tomorrow 10:00 AM - 3:00 PM —
+ * pop in any time." Uses real opening hours for the day the customer names, so
+ * staff don't have to manually reassure "yes, that's fine". If that day is
+ * closed, says so and points them at the next open day instead.
+ * `job` may be null for orphan visitors with no repair on file.
+ */
+async function buildVisitReply(message: string, job: any | null, supabase: SupabaseClient<any, any, any>): Promise<AutoReply> {
+  const firstName = getFirstName(job?.customer_name)
+  const { weeklyHours, specialHours } = await loadHoursSettings(supabase)
+
+  // Special-hours note (holiday closure etc.) overrides — never guess around it
+  if (specialHours?.active && specialHours?.note) {
+    return {
+      templateKey: 'AUTO_VISIT_CONFIRM',
+      body: `Hi ${firstName} 👋\n\n${specialHours.note}\n\nIf that doesn't suit, just reply here.\n\nNFD Repairs`,
+    }
+  }
+
+  const todayIdx = ukTodayIndex()
+  const target = resolveVisitDay(message, todayIdx, weeklyHours)
+  const dayHours = weeklyHours[DAY_NAMES[target.dayIdx]] || FALLBACK_HOURS[DAY_NAMES[target.dayIdx]]
+
+  const readyLine = job && ['READY_TO_COLLECT', 'COMPLETED'].includes(job.status)
+    ? `Your ${safeDeviceLabel(job.device_make, job.device_model)} is ready and waiting for you.\n\n`
+    : ''
+
+  // No specific day mentioned — confirm generically rather than state wrong hours
+  if (target.ambiguous) {
+    return {
+      templateKey: 'AUTO_VISIT_CONFIRM',
+      body: `Hi ${firstName} 👋\n\nYes, that's fine — pop in any time during opening hours, no appointment needed.\n\n${readyLine}Hours & directions: ${shortHoursLink()}\n\nSee you then!\nNFD Repairs`,
+    }
+  }
+
+  if (dayHours?.isOpen && dayHours.formatted && dayHours.formatted !== 'Closed') {
+    return {
+      templateKey: 'AUTO_VISIT_CONFIRM',
+      body: `Hi ${firstName} 👋\n\nYes, that's fine — we're open ${target.label} ${dayHours.formatted}. Just pop in any time, no appointment needed.\n\n${readyLine}See you ${target.dayIdx === todayIdx ? 'soon' : 'then'}!\nNFD Repairs`,
+    }
+  }
+
+  // Closed that day — say so and point at the next open day
+  const next = nextOpenDay(weeklyHours, target.dayIdx, todayIdx)
+  const nextHours = weeklyHours[DAY_NAMES[next.dayIdx]] || FALLBACK_HOURS[DAY_NAMES[next.dayIdx]]
+  return {
+    templateKey: 'AUTO_VISIT_CONFIRM',
+    body: `Hi ${firstName} 👋\n\nAh — we're actually closed ${target.label}. We're back ${next.label} ${nextHours.formatted}, so pop in any time then.\n\nFull hours & directions: ${shortHoursLink()}\n\nNFD Repairs`,
+  }
+}
+
 async function detectAutoReply(message: string, job: any, smsCount: number = 0, supabase?: SupabaseClient): Promise<AutoReply | null> {
   const intent = detectSmsIntent(message)
 
@@ -1936,6 +2138,12 @@ async function detectAutoReply(message: string, job: any, smsCount: number = 0, 
       templateKey: 'AUTO_DONE_CHECK_REPLY',
       body: buildDoneCheckReply(job, smsCount),
     }
+  }
+
+  // --- Visit confirmation intent ---
+  if (intent === 'visit') {
+    if (!supabase) return null
+    return buildVisitReply(message, job, supabase)
   }
 
   // --- Update intent (default) ---

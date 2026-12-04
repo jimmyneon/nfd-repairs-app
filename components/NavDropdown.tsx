@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
-import { Menu, Home, Plus, Smartphone, Shield, Bell, Settings, Mail, Package, Clock, X, BarChart3, MessageSquareText, MessageCircle, PoundSterling, Zap } from 'lucide-react'
+import { Menu, Home, Plus, Smartphone, Shield, Bell, Settings, Mail, Package, Clock, X, BarChart3, MessageSquareText, MessageCircle, PoundSterling, Zap, Boxes } from 'lucide-react'
 
 interface NavLink {
   href: string
@@ -46,6 +46,7 @@ export default function NavDropdown({ compactOnMobile = false, unreadCount = 0, 
     { href: '/app/send-in-requests', label: 'Send-In Requests', icon: Package, badge: sendInCount },
     { href: '/app/enquiries', label: 'Enquiries', icon: Mail, badge: enquiryCount },
     { href: '/app/send-link', label: 'Send Customer Form', icon: MessageSquareText },
+    { href: '/app/stock', label: 'Stock', icon: Boxes },
     { href: '/app/warranty', label: 'Warranty', icon: Shield, badge: warrantyCount },
     { href: '/app/notifications', label: 'Notifications', icon: Bell, badge: unreadCount },
     { href: '/app/history', label: 'Job History', icon: Clock },

@@ -27,6 +27,7 @@ type State = {
   staffSmsCount?: number
   approvalNoteCount?: number
   enquiriesError?: any
+  adminSettings?: any[]
 }
 
 function makeSupabase(state: State, caps: Record<string, any[]>) {
@@ -86,6 +87,8 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
             case 'sms_logs':
               if (q._count) return { data: null, count: q._in.template_key ? 0 : (state.staffSmsCount ?? 0), error: null }
               return { data: [], error: null }
+            case 'admin_settings':
+              return { data: state.adminSettings ?? [], error: null }
             case 'job_events': {
               if (!q._count) return { data: [], error: null }
               const like = q._like.map(([, v]) => v).join(' ')
@@ -266,6 +269,106 @@ describe('sms/reply routing', () => {
     const body = mocks.sendSms.mock.calls[0][1]
     expect(body).toContain('we need your device first')
     expect(body).not.toContain('parts in stock')
+  })
+
+  // -------------------------------------------------------------------------
+  // Visit confirmations — "I'll come tomorrow morning, is that okay?"
+  // -------------------------------------------------------------------------
+  const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const ukTodayIdx = () =>
+    DAY_NAMES.indexOf(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long' }).format(new Date()))
+
+  // Weekly hours where every day is open 09:00-16:00 unless overridden
+  const weeklyHoursWith = (overrides: Record<number, any>) => {
+    const hours: Record<string, any> = {}
+    for (const d of DAY_NAMES) hours[d] = { isOpen: true, formatted: '09:00 AM - 4:00 PM', open: '09:00', close: '16:00' }
+    for (const [idx, v] of Object.entries(overrides)) hours[DAY_NAMES[Number(idx)]] = v
+    return [{ key: 'opening_hours', value: hours }]
+  }
+
+  it('confirms a planned visit with the real opening hours for tomorrow', async () => {
+    const ready = { ...realJob(), status: 'READY_TO_COLLECT' }
+    setup({ jobs: [ready], staffSmsCount: 0, adminSettings: weeklyHoursWith({}) })
+
+    const res = await post(PHONE, "I will come tomorrow morning, if that's okay")
+    const json = await res.json()
+
+    expect(json.routed_to).toBe('auto_reply')
+    expect(json.auto_reply_type).toBe('AUTO_VISIT_CONFIRM')
+    expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+    const body = mocks.sendSms.mock.calls[0][1]
+    expect(body).toContain("we're open tomorrow 09:00 AM - 4:00 PM")
+    expect(body).toContain('no appointment needed')
+    expect(body).toContain('ready and waiting for you')
+  })
+
+  it('still confirms a visit when staff texted recently (factual reply, always answered)', async () => {
+    const ready = { ...realJob(), status: 'READY_TO_COLLECT' }
+    setup({ jobs: [ready], staffSmsCount: 3, adminSettings: weeklyHoursWith({}) })
+
+    const res = await post(PHONE, 'I will come tomorrow morning, if that is ok')
+    await res.json()
+
+    expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+    expect(mocks.sendSms.mock.calls[0][1]).toContain("we're open tomorrow")
+  })
+
+  it('says the shop is closed on the day named and gives the next open day', async () => {
+    const tomorrowIdx = (ukTodayIdx() + 1) % 7
+    const nextIdx = (tomorrowIdx + 1) % 7
+    const ready = { ...realJob(), status: 'READY_TO_COLLECT' }
+    setup({
+      jobs: [ready],
+      staffSmsCount: 0,
+      adminSettings: weeklyHoursWith({
+        [tomorrowIdx]: { isOpen: false, formatted: 'Closed' },
+        [nextIdx]: { isOpen: true, formatted: '08:00 AM - 12:00 PM', open: '08:00', close: '12:00' },
+      }),
+    })
+
+    const res = await post(PHONE, "I'll come in tomorrow if that's ok")
+    await res.json()
+
+    const body = mocks.sendSms.mock.calls[0][1]
+    expect(body).toContain('closed tomorrow')
+    expect(body).toContain(`${DAY_NAMES[nextIdx]} 08:00 AM - 12:00 PM`)
+  })
+
+  it('confirms the weekday the customer names', async () => {
+    const targetIdx = (ukTodayIdx() + 3) % 7
+    const ready = { ...realJob(), status: 'READY_TO_COLLECT' }
+    setup({ jobs: [ready], staffSmsCount: 0, adminSettings: weeklyHoursWith({}) })
+
+    const res = await post(PHONE, `is it ok if i come in on ${DAY_NAMES[targetIdx].toLowerCase()}?`)
+    await res.json()
+
+    const body = mocks.sendSms.mock.calls[0][1]
+    expect(body).toContain(`we're open on ${DAY_NAMES[targetIdx]} 09:00 AM - 4:00 PM`)
+  })
+
+  it('does not treat "will the part come tomorrow?" as a visit', async () => {
+    const inRepair = { ...realJob(), status: 'IN_REPAIR' }
+    setup({ jobs: [inRepair], staffSmsCount: 0, adminSettings: weeklyHoursWith({}) })
+
+    const res = await post(PHONE, 'will the part come tomorrow?')
+    await res.json()
+
+    expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+    const body = mocks.sendSms.mock.calls[0][1]
+    expect(body).not.toContain('appointment needed')
+    expect(body).not.toContain("we're open tomorrow")
+  })
+
+  it('answers visit confirmations from numbers with no job on file', async () => {
+    setup({ jobs: [], enquiries: [], staffSmsCount: 0, adminSettings: weeklyHoursWith({}) })
+
+    const res = await post(PHONE, "I'll pop in tomorrow, is that ok?")
+    const json = await res.json()
+
+    expect(json.routed_to).toBe('orphan')
+    expect(json.sms_sent).toBe(true)
+    const body = mocks.sendSms.mock.calls[0][1]
+    expect(body).toContain("we're open tomorrow 09:00 AM - 4:00 PM")
   })
 })
 
