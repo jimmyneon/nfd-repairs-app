@@ -591,6 +591,7 @@ export default function StockPage() {
                   {CATEGORY_LABELS[item.category] || item.category}
                   {item.device_model ? ` · ${[item.device_make, item.device_model].filter(Boolean).join(' ')}` : ''}
                   {' · '}{item.barcodes.length} barcode{item.barcodes.length === 1 ? '' : 's'}
+                  {category === 'order' && ` · order at ${item.reorder_level ?? 1}`}
                 </p>
               </button>
 
@@ -764,6 +765,16 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
   )
   const [deviceModel, setDeviceModel] = useState('')
   const [quantity, setQuantity] = useState(1)
+  // Reorder minimum — remembered like the other choices so a whole batch
+  // gets the same "order more at" level.
+  const [reorderLevel, setReorderLevel] = useState(() =>
+    Number(localStorage.getItem('stock_last_reorder') ?? 1) || 0
+  )
+  const pickReorderLevel = (n: number) => {
+    const level = Math.max(0, Math.min(20, n))
+    setReorderLevel(level)
+    try { localStorage.setItem('stock_last_reorder', String(level)) } catch { /* ignore */ }
+  }
   // Store the choice the moment it's tapped — not only on save — so it
   // sticks whichever way the form is finished (new item, add to existing…).
   const pickMake = (m: string) => {
@@ -842,7 +853,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
       device_make: make === 'Other' ? null : make,
       device_model: cleanModel || null,
       quantity,
-      reorder_level: 1,
+      reorder_level: reorderLevel,
       notes: null,
       barcodes: barcode ? [barcode] : [],
     })
@@ -1002,7 +1013,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
         )}
 
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Quantity scanned in</label>
-        <div className="flex items-center gap-3 mb-5">
+        <div className="flex items-center gap-3 mb-3">
           <button
             onClick={() => setQuantity(q => Math.max(0, q - 1))}
             className="w-11 h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
@@ -1016,6 +1027,26 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
           >
             <Plus className="h-5 w-5" />
           </button>
+        </div>
+
+        <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Order more when down to</label>
+        <div className="flex items-center gap-3 mb-5">
+          <button
+            onClick={() => pickReorderLevel(reorderLevel - 1)}
+            className="w-11 h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
+          >
+            <Minus className="h-5 w-5" />
+          </button>
+          <span className="text-2xl font-black text-gray-900 dark:text-white w-12 text-center">{reorderLevel}</span>
+          <button
+            onClick={() => pickReorderLevel(reorderLevel + 1)}
+            className="w-11 h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
+          <p className="text-xs text-gray-500 dark:text-gray-400 flex-1">
+            {reorderLevel === 0 ? 'On the order list when it runs out' : `On the order list at ${reorderLevel} or fewer`}
+          </p>
         </div>
 
         <button
