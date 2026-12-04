@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { Providers } from './providers'
 import PwaInstallPrompt from '@/components/PwaInstallPrompt'
+import AppUpdateBanner from '@/components/AppUpdateBanner'
 
 export const metadata: Metadata = {
   title: 'NFD Repairs - Repair Tracking',
@@ -32,6 +33,7 @@ export default function RootLayout({
       <body suppressHydrationWarning>
         <Providers>{children}</Providers>
         <PwaInstallPrompt />
+        <AppUpdateBanner />
       </body>
     </html>
   )
