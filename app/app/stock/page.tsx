@@ -46,8 +46,8 @@ export default function StockPage() {
   const loadItems = async () => {
     try {
       const res = await fetch('/api/stock')
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Could not load stock')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       setItems(data.items || [])
       setLoadError('')
     } catch (e: any) {
@@ -366,11 +366,18 @@ export default function StockPage() {
       {(pendingBarcode || showAddItem) && (
         <NewItemForm
           barcode={pendingBarcode}
+          items={items}
           onClose={() => { setPendingBarcode(null); setShowAddItem(false) }}
           onCreated={(item) => {
             setPendingBarcode(null)
             setShowAddItem(false)
             flash(`${item.name} added — qty ${item.quantity}`)
+            loadItems()
+          }}
+          onAttached={(item) => {
+            setPendingBarcode(null)
+            setShowAddItem(false)
+            flash(`Barcode added to ${item.name}`)
             loadItems()
           }}
           onError={(msg) => flash(msg, 'err')}
@@ -427,10 +434,12 @@ export default function StockPage() {
 /*  Quick-add: name a scanned (or manual) new item                     */
 /* ------------------------------------------------------------------ */
 
-function NewItemForm({ barcode, onClose, onCreated, onError }: {
+function NewItemForm({ barcode, items, onClose, onCreated, onAttached, onError }: {
   barcode: string | null
+  items: StockItem[]
   onClose: () => void
   onCreated: (item: StockItem) => void
+  onAttached: (item: StockItem) => void
   onError: (msg: string) => void
 }) {
   const [name, setName] = useState('')
@@ -438,6 +447,38 @@ function NewItemForm({ barcode, onClose, onCreated, onError }: {
   const [deviceModel, setDeviceModel] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [saving, setSaving] = useState(false)
+  // 'new' creates an item; 'existing' attaches the scanned barcode to an
+  // item already on the list (a second supplier barcode on the same part).
+  const [formMode, setFormMode] = useState<'new' | 'existing'>('new')
+  const [itemSearch, setItemSearch] = useState('')
+
+  const matchingItems = itemSearch.trim()
+    ? items.filter(i => {
+        const hay = `${i.name} ${i.device_make || ''} ${i.device_model || ''}`.toLowerCase()
+        return itemSearch.toLowerCase().split(/\s+/).every(t => hay.includes(t))
+      })
+    : items
+
+  const attachTo = async (target: StockItem) => {
+    if (!barcode) return
+    setSaving(true)
+    try {
+      const res = await fetch(`/api/stock/${target.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ add_barcode: barcode }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        onError(data.error || 'Could not add barcode')
+      } else {
+        onAttached(data.item)
+      }
+    } catch {
+      onError('Could not add barcode')
+    }
+    setSaving(false)
+  }
 
   const save = async () => {
     if (!name.trim()) {
@@ -474,7 +515,9 @@ function NewItemForm({ barcode, onClose, onCreated, onError }: {
     <div className="fixed inset-0 z-[60] bg-black bg-opacity-60 flex items-end sm:items-center justify-center p-4">
       <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-5 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-black text-gray-900 dark:text-white">New item</h2>
+          <h2 className="text-lg font-black text-gray-900 dark:text-white">
+            {barcode ? 'Barcode not recognised' : 'New item'}
+          </h2>
           <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-600" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
@@ -487,6 +530,63 @@ function NewItemForm({ barcode, onClose, onCreated, onError }: {
           </div>
         )}
 
+        {/* New vs attach-to-existing — only meaningful for a scanned code */}
+        {barcode && (
+          <div className="flex gap-2 mb-4">
+            <button
+              onClick={() => setFormMode('new')}
+              className={`flex-1 py-2 rounded-xl font-bold text-sm ${
+                formMode === 'new' ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+              }`}
+            >
+              New item
+            </button>
+            <button
+              onClick={() => setFormMode('existing')}
+              className={`flex-1 py-2 rounded-xl font-bold text-sm ${
+                formMode === 'existing' ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+              }`}
+            >
+              Add to existing
+            </button>
+          </div>
+        )}
+
+        {formMode === 'existing' && barcode ? (
+          <>
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Which item is this barcode for?</label>
+            <input
+              autoFocus
+              type="text"
+              placeholder="Search your items…"
+              value={itemSearch}
+              onChange={(e) => setItemSearch(e.target.value)}
+              className="w-full h-12 px-3 mb-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+            />
+            <div className="max-h-64 overflow-y-auto space-y-1 mb-4">
+              {matchingItems.length === 0 && (
+                <p className="text-sm text-gray-500 dark:text-gray-400 py-3 text-center">No items match</p>
+              )}
+              {matchingItems.map(i => (
+                <button
+                  key={i.id}
+                  onClick={() => attachTo(i)}
+                  disabled={saving}
+                  className="w-full text-left flex items-center justify-between bg-gray-50 dark:bg-gray-700 rounded-xl px-3 py-2.5 disabled:opacity-50"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-gray-900 dark:text-white text-sm truncate">{i.name}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {CATEGORY_LABELS[i.category] || i.category} · {i.quantity} in stock
+                    </p>
+                  </div>
+                  <Plus className="h-4 w-4 text-primary flex-shrink-0 ml-2" />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Name</label>
         <input
           autoFocus
@@ -546,6 +646,8 @@ function NewItemForm({ barcode, onClose, onCreated, onError }: {
         >
           {saving ? 'Saving…' : 'Save item'}
         </button>
+          </>
+        )}
       </div>
     </div>
   )

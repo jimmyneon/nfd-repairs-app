@@ -34,16 +34,23 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
   const onScanRef = useRef(onScan)
   onScanRef.current = onScan
 
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
     let cancelled = false
 
     const start = async () => {
+      setError('')
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError('This browser cannot use the camera — open the app directly in Safari/Chrome rather than inside another app, or type the code below.')
+        return
+      }
       try {
         const reader = new BrowserMultiFormatReader()
         const video = videoRef.current
         if (!video) return
-        controlsRef.current = await reader.decodeFromVideoDevice(
-          undefined, // default camera (back camera on phones)
+        controlsRef.current = await reader.decodeFromConstraints(
+          { video: { facingMode: 'environment' } },
           video,
           (result) => {
             if (!result || cancelled) return
@@ -58,9 +65,18 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
             onScanRef.current(code, modeRef.current)
           }
         )
-      } catch (e) {
+      } catch (e: any) {
         console.error('[StockScanner] camera failed:', e)
-        setError('Cannot access the camera — check permissions, or type the code below.')
+        const name = e?.name || ''
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          setError('Camera access is blocked for this app — it will not ask again until you allow it. iPhone: tap aA in the Safari bar → Website Settings → Camera → Allow (for the installed app: Settings → the app → reset), then tap Retry. Chrome: padlock icon → Permissions → Camera → Allow.')
+        } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+          setError('No camera found on this device — type the code in the box below instead.')
+        } else if (name === 'NotReadableError' || name === 'AbortError') {
+          setError('The camera is in use by another app — close it and tap Retry.')
+        } else {
+          setError('The camera did not start — check site camera permissions, or type the code below.')
+        }
       }
     }
 
@@ -70,7 +86,7 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
       controlsRef.current?.stop()
       controlsRef.current = null
     }
-  }, [])
+  }, [attempt])
 
   const submitManual = () => {
     const code = manual.trim()
@@ -139,6 +155,12 @@ export default function StockScanner({ onClose, onScan, zIndex = 'z-50' }: Stock
         {error && (
           <div className="absolute bottom-6 left-4 right-4 bg-yellow-500 text-white p-4 rounded-xl">
             <p className="text-sm font-medium">{error}</p>
+            <button
+              onClick={() => setAttempt(a => a + 1)}
+              className="mt-2 w-full py-2 rounded-lg bg-white text-yellow-700 font-bold text-sm"
+            >
+              Retry camera
+            </button>
           </div>
         )}
       </div>
