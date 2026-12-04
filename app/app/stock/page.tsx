@@ -703,6 +703,16 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
   )
   const [deviceModel, setDeviceModel] = useState('')
   const [quantity, setQuantity] = useState(1)
+  // Store the choice the moment it's tapped — not only on save — so it
+  // sticks whichever way the form is finished (new item, add to existing…).
+  const pickMake = (m: string) => {
+    setMake(m)
+    try { localStorage.setItem('stock_last_make', m) } catch { /* ignore */ }
+  }
+  const pickCategory = (c: string) => {
+    setCategory(c)
+    try { localStorage.setItem('stock_last_category', c) } catch { /* ignore */ }
+  }
   const [saving, setSaving] = useState(false)
   // Strip a typed "iPhone"/"iPad" prefix — the make is already chosen.
   const cleanModel = deviceModel.trim().replace(new RegExp(`^${make}\\s*`, 'i'), '').trim()
@@ -840,7 +850,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Device</label>
         <div className="flex gap-2 mb-3">
           {STOCK_MAKES.map(m => (
-            <button key={m} onClick={() => setMake(m)}
+            <button key={m} onClick={() => pickMake(m)}
               className={`flex-1 py-2.5 rounded-xl font-bold text-sm ${
                 make === m ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
               }`}>
@@ -852,7 +862,7 @@ function NewItemForm({ barcode, items, onClose, onCreate, onAttach, onError }: {
         <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Part</label>
         <div className="flex gap-2 mb-3">
           {STOCK_CATEGORIES.map(c => (
-            <button key={c} onClick={() => setCategory(c)}
+            <button key={c} onClick={() => pickCategory(c)}
               className={`flex-1 py-2.5 rounded-xl font-bold text-sm ${
                 category === c ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
               }`}>
