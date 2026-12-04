@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
     })
     if (event.error) console.error('Quick repair log event failed:', event.error)
     // A walk-in logged as finished has used its part — take it off stock.
-    if (jobData.type === 'repair' && jobData.status === 'COMPLETED') {
+    if (jobData.type === 'repair' && jobData.status === 'COLLECTED') {
       try { await applyJobStock(supabase, job.id) } catch (e) { console.error('Quick repair stock update failed:', e) }
     }
     // No customer notification, agreement link or review request is queued.

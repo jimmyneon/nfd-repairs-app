@@ -29,8 +29,8 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
   const make = typeof input.device_make === 'string' ? input.device_make.trim() : ''
   if (make.length > 60) throw new Error('Keep the device make under 60 characters.')
   // A sale is always finished on the spot; a repair may still be in progress.
-  const status = kind === 'sale' ? 'COMPLETED' : input.status
-  if (status !== 'COMPLETED' && status !== 'RECEIVED') throw new Error('Choose whether the repair is finished or still in progress.')
+  const status = kind === 'sale' ? 'COLLECTED' : input.status
+  if (status !== 'COMPLETED' && status !== 'RECEIVED' && status !== 'COLLECTED') throw new Error('Choose whether the repair is finished or still in progress.')
   const rawAmount = input.amount
   if (rawAmount !== undefined && rawAmount !== null && typeof rawAmount !== 'string' && typeof rawAmount !== 'number') {
     throw new Error('Enter a valid amount in pounds.')
@@ -39,7 +39,10 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
   if (amountText && !/^\d{1,8}(\.\d{1,2})?$/.test(amountText)) throw new Error('Enter a valid amount in pounds, with up to two decimal places.')
   const amount = amountText ? Number(amountText) : 0
   if (kind === 'sale' && amount <= 0) throw new Error('Enter the sale price in pounds.')
-  const completed = status === 'COMPLETED'
+  // Finished quick logs land in COLLECTED — the same place real collected
+  // jobs sit — so they show up where prices get reviewed.
+  const finalStatus = status === 'COMPLETED' ? 'COLLECTED' : status
+  const completed = finalStatus === 'COLLECTED'
   const timestamp = now.toISOString()
   const description = kind === 'sale'
     ? `Device sale — customer details not recorded.${notes ? ` ${notes}` : ''}`
@@ -57,14 +60,14 @@ export function buildQuickRepairJob(input: Record<string, unknown>, now = new Da
     description,
     type: kind === 'sale' ? 'sell' : 'repair',
     source: QUICK_REPAIR_SOURCE,
-    status,
+    status: finalStatus,
     price_total: amount,
     quoted_price: 0,
     payment_received: kind === 'sale',
     device_in_shop: !completed,
     repair_outcome: kind === 'sale' ? null : completed ? 'repaired' : null,
     status_changed_at: timestamp,
-    closed_at: completed ? timestamp : null,
+    closed_at: null,
     collected_at: completed ? timestamp : null,
     terms_accepted: false,
     onboarding_completed: false,

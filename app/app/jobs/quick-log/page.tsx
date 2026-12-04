@@ -72,7 +72,7 @@ export default function QuickRepairLogPage() {
   const [issue, setIssue] = useState('')
   const [notes, setNotes] = useState('')
   const [amount, setAmount] = useState('')
-  const [status, setStatus] = useState('COMPLETED')
+  const [status, setStatus] = useState('COLLECTED')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<{ id: string; job_ref: string } | null>(null)
@@ -170,7 +170,7 @@ export default function QuickRepairLogPage() {
     setIssue('')
     setNotes('')
     setAmount('')
-    setStatus('COMPLETED')
+    setStatus('COLLECTED')
     setError('')
     requestId.current = null
   }
@@ -189,7 +189,7 @@ export default function QuickRepairLogPage() {
           <section className="rounded-2xl bg-white dark:bg-gray-800 p-6 shadow-sm space-y-4" aria-live="polite">
             <CheckCircle className="h-10 w-10 text-green-600" />
             <h2 className="text-xl font-bold text-gray-900 dark:text-white">{kind === 'sale' ? 'Sale' : 'Repair'} saved · {saved.job_ref}</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-300">{kind === 'sale' ? 'Added to your sales records.' : status === 'COMPLETED' ? 'Added to job history and completed-job analytics.' : 'Added to your active jobs. You can add customer details later.'}</p>
+            <p className="text-sm text-gray-600 dark:text-gray-300">{kind === 'sale' ? 'Added to your sales records.' : status === 'COLLECTED' ? 'Added to job history and completed-job analytics.' : 'Added to your active jobs. You can add customer details later.'}</p>
             <button onClick={logAnother} className="w-full rounded-xl bg-primary px-4 py-3 font-bold text-white">Log another repair</button>
             <Link href={`/app/jobs/${saved.id}`} className="block text-center py-2 font-semibold text-primary">View repair</Link>
           </section>
@@ -298,7 +298,7 @@ export default function QuickRepairLogPage() {
                 <div>
                   <label htmlFor="quick-status" className="block text-sm font-semibold mb-2 text-gray-900 dark:text-white">Repair status</label>
                   <select id="quick-status" value={status} onChange={event => setStatus(event.target.value)} className={inputClass}>
-                    <option value="COMPLETED">Finished and returned to customer</option>
+                    <option value="COLLECTED">Finished and returned to customer</option>
                     <option value="RECEIVED">Still in progress / device in shop</option>
                   </select>
                 </div>

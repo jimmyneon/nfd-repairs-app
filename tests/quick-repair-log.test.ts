@@ -48,8 +48,9 @@ describe('quick repair log', () => {
   it('records an anonymous completed repair in the existing analytics without inventing consent or payment', async () => {
     expect((await POST(request(payload))).status).toBe(201)
     const job = state.jobs.get(id)
-    expect(job).toMatchObject({ customer_phone: null, customer_email: null, type: 'repair', status: 'COMPLETED', price_total: 55, repair_outcome: 'repaired', terms_accepted: false, onboarding_completed: false, payment_received: false, device_in_shop: false, skip_review_request: true })
-    expect(job.closed_at).toBeTruthy()
+    expect(job).toMatchObject({ customer_phone: null, customer_email: null, type: 'repair', status: 'COLLECTED', price_total: 55, repair_outcome: 'repaired', terms_accepted: false, onboarding_completed: false, payment_received: false, device_in_shop: false, skip_review_request: true })
+    expect(job.collected_at).toBeTruthy()
+    expect(job.closed_at).toBeNull()
     expect(state.events).toHaveLength(1)
   })
   it('makes a repeated submission safe but allows two separate identical repairs', async () => {
