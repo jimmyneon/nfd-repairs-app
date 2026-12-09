@@ -683,7 +683,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
         {/* QR Code — Expandable */}
         {!['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
           <button type="button" aria-expanded={showQRCode} aria-controls="collection-qr" onClick={() => setShowQRCode(!showQRCode)}
-            className="w-full p-5 flex items-center justify-between hover:bg-gray-50 transition-colors">
+            className="w-full p-5 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
             <div className="flex items-center">
               <QrCode className="h-6 w-6 text-primary mr-3" />
               <span className="font-bold text-gray-900 dark:text-white">Collection QR Code</span>

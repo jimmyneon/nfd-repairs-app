@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
         legacyDraft: job?.diagnostic_report || '' }, { headers })
     }
     if (error) throw error
-    return NextResponse.json({ draft: data?.find(r => !r.published_at) || null,
+    return NextResponse.json({ draft: data?.find(r => !r.published_at) || null, lastSaved: data?.[0] || null,
       published: data?.find(r => r.published_at && !r.withdrawn_at) || null, versions: data?.filter(r => r.published_at).length || 0, migrationReady: true }, { headers })
   } catch {
     return NextResponse.json({ error: 'Reports unavailable. Please try again.' }, { status: 503, headers })

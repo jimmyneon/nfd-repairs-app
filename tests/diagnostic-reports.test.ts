@@ -110,6 +110,8 @@ describe('diagnostic report publication workflow', () => {
     const response = await POST(new NextRequest('https://test/api/jobs/diagnostic-reports', { method: 'POST', body: JSON.stringify({ jobId, action: 'revoke' }) }))
     expect(response.status).toBe(200)
     expect((await (await customer()).json()).reports).toEqual([])
+    const staffCopy = await (await staffGet(new NextRequest(`https://test/api?jobId=${jobId}`))).json()
+    expect(staffCopy.lastSaved).toMatchObject({ report_text: 'A revised finding', conclusion: report.conclusion, recommendations: report.recommendations, outcome: report.outcome })
     expect((await customer(token, `?report=${before.id}&download=1`)).status).toBe(404)
     expect((await pg.query('SELECT count(*)::int AS count FROM job_diagnostic_reports WHERE published_at IS NOT NULL AND withdrawn_at IS NOT NULL')).rows[0].count).toBe(2)
     await POST(staffRequest('publish', { ...report, report_text: 'Customer approved version' }))

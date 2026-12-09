@@ -24,7 +24,7 @@ export default function DiagnosticReportEditor({ job, onUpdate, onSendMessage }:
       .then(data => {
         if (!active) return
         setMigrationReady(data.migrationReady !== false)
-        setReport(data.draft || data.published || { title: 'Diagnostic Report', report_text: data.legacyDraft || job.diagnostic_report || '', conclusion: '', recommendations: '', outcome: '' })
+        setReport(data.draft || data.published || data.lastSaved || { title: 'Diagnostic Report', report_text: data.legacyDraft || job.diagnostic_report || '', conclusion: '', recommendations: '', outcome: '' })
         setVersions(data.versions)
         setPublished(data.published)
       }).catch(e => { if (active) { setError(e.message); setLoadFailed(true) } }).finally(() => { if (active) setLoading(false) })
