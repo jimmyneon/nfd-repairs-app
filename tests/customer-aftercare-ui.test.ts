@@ -20,17 +20,17 @@ const submit = () => root.root.findByType('form').props.onSubmit({ preventDefaul
 describe('customer aftercare screen', () => {
   it('shows the problem button, message-first guidance and reviews without a positive-review condition', async () => {
     await act(async () => { root = TestRenderer.create(React.createElement(CustomerAftercare, { token: 'long-token' })) })
-    expect(text()).toContain('Please message us before bringing it back'); expect(text()).toContain('Report a problem with my device')
+    expect(text()).toContain('send us a message before making a trip'); expect(text()).toContain('Get help with my repair')
     expect(root.root.findAllByType('a').map(a => a.props.href)).toContain('https://www.trustpilot.com/evaluate/shop.test'); expect(fetchMock.mock.calls.some(([,options]) => options?.method === 'POST')).toBe(false)
   })
   it('preserves report content and submission ID when retrying and then shows next steps', async () => {
-    await act(async () => { root = TestRenderer.create(React.createElement(CustomerAftercare, { token: 'long-token' })) }); act(() => click('Report a problem with my device'))
+    await act(async () => { root = TestRenderer.create(React.createElement(CustomerAftercare, { token: 'long-token' })) }); act(() => click('Get help with my repair'))
     act(() => root.root.findAllByType('textarea')[0].props.onChange({ target: { value: 'The screen is flickering after collection' } }))
     fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'Please retry' }) }); await act(async () => { await submit() })
     expect(root.root.findAllByType('textarea')[0].props.value).toContain('flickering')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ticketRef: 'WRT-TEST' }) }); await act(async () => { await submit() })
     const posts = fetchMock.mock.calls.filter(([,options]) => options?.method === 'POST')
-    expect(JSON.parse(posts[0][1].body).requestId).toBe(JSON.parse(posts[1][1].body).requestId); expect(text()).toContain('WRT-TEST'); expect(text()).toContain('Please wait for our advice')
+    expect(JSON.parse(posts[0][1].body).requestId).toBe(JSON.parse(posts[1][1].body).requestId); expect(text()).toContain('WRT-TEST'); expect(text()).toContain('help you arrange the next step')
   })
   it.each(['COLLECTED','COMPLETED','EXPIRED'])('keeps aftercare for %s and removes collection prompts', async status => {
     fetchMock.mockImplementation(async (url: string, options: any) => {
@@ -40,12 +40,12 @@ describe('customer aftercare screen', () => {
       return { ok: true, json: async () => ({ job: { status, device_make: 'Apple', device_model: 'iPhone 13', issue: 'Screen', created_at: '2026-12-09T09:00:00Z', terms_accepted: true }, events: [], views: [] }) }
     })
     await act(async () => { root = TestRenderer.create(React.createElement(TrackingPageClient, { resolvedToken: 'long-token', shortToken: 'short' })) })
-    expect(text()).toContain('Warranty & aftercare'); expect(text()).not.toContain('Collection QR Code'); expect(text()).not.toContain('Your repair is in safe hands')
+    expect(text()).toContain('Need help with your repair?'); expect(text()).not.toContain('Collection QR Code'); expect(text()).not.toContain('Your repair is in safe hands')
   })
 })
 describe('verified contact screens', () => {
   it('offers a choice, requests a code, and verifies without sending editable target details again', async () => {
-    await act(async () => { root = TestRenderer.create(React.createElement(CustomerRepairContact, { token: 'long-token' })) }); act(() => click('Add another number for repair updates'))
+    await act(async () => { root = TestRenderer.create(React.createElement(CustomerRepairContact, { token: 'long-token' })) }); act(() => root.root.findAllByType('button')[0].props.onClick()); act(() => root.root.findAllByType('button').find(b => b.findAllByType('span').some(span => span.children.includes('Add another number for updates')))!.props.onClick())
     act(() => {
       root.root.findByType('select').props.onChange({ target: { value: 'permission' } }); root.root.findAllByType('input')[0].props.onChange({ target: { value: 'Pat' } }); root.root.findAllByType('input')[1].props.onChange({ target: { value: '07700900333' } }); root.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } })
     })

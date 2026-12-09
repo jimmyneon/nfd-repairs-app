@@ -29,7 +29,7 @@ export async function POST(request: NextRequest, { params }: { params: { token: 
   try {
     const body = await request.json().catch(() => null)
     const description = boundedText(body?.description, 3000), started = boundedText(body?.started, 200), tried = boundedText(body?.tried, 1000)
-    if (description.length < 10 || (body?.started && !started) || (body?.tried && !tried) || typeof body?.requestId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.requestId)) return reply({ error: 'Please describe the problem (10–3,000 characters).' }, 400)
+    if (description.length < 10 || (body?.started && !started) || (body?.tried && !tried) || typeof body?.requestId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.requestId)) return reply({ error: 'Please tell us what’s happening (10–3,000 characters).' }, 400)
     const db = createServiceClient()
     const { data: job, error } = await db.from('jobs').select('id, job_ref, status, customer_name, customer_phone, customer_email, device_make, device_model').eq('tracking_token', params.token).maybeSingle()
     if (error) throw error
@@ -58,5 +58,5 @@ export async function POST(request: NextRequest, { params }: { params: { token: 
     ])
     if (results.some(result => result.error)) console.error('[aftercare] Ticket saved; supporting log or notification failed')
     return reply({ success: true, ticketRef: ticket.ticket_ref }, 201)
-  } catch { return reply({ error: 'Your report could not be saved. Please try again or text us.' }, 503) }
+  } catch { return reply({ error: 'We couldn’t send your message. Please try again or text us.' }, 503) }
 }

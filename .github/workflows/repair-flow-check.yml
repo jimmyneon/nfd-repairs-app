@@ -9,6 +9,13 @@ on:
       - 'app/app/invoices/**'
       - 'lib/invoice*.ts'
       - 'components/CustomerInvoice.tsx'
+      - 'components/CustomerAftercare.tsx'
+      - 'components/CustomerRepairContact.tsx'
+      - 'components/ProgressContactForm.tsx'
+      - 'components/BookingDetailsForm.tsx'
+      - 'tests/booking-details*.test.ts'
+      - 'tests/customer-aftercare*.test.ts'
+      - 'tests/repair-contact-migration.test.ts'
       - 'components/invoices/**'
       - 'tests/invoice*.test.ts'
       - 'app/api/email/**'
@@ -48,6 +55,13 @@ on:
       - 'app/app/invoices/**'
       - 'lib/invoice*.ts'
       - 'components/CustomerInvoice.tsx'
+      - 'components/CustomerAftercare.tsx'
+      - 'components/CustomerRepairContact.tsx'
+      - 'components/ProgressContactForm.tsx'
+      - 'components/BookingDetailsForm.tsx'
+      - 'tests/booking-details*.test.ts'
+      - 'tests/customer-aftercare*.test.ts'
+      - 'tests/repair-contact-migration.test.ts'
       - 'components/invoices/**'
       - 'tests/invoice*.test.ts'
       - 'app/api/email/**'
@@ -99,7 +113,7 @@ jobs:
         run: npm ci
 
       - name: Run repair-flow tests
-        run: npx vitest run tests/fast-dropoff.test.ts tests/enquiry-phone-conversion.test.ts tests/awaiting-device-followup.test.ts tests/quote-followup.test.ts tests/quote-followup-analytics.test.ts tests/diagnostic-reports.test.ts tests/invoices.test.ts tests/invoice-editor.test.ts tests/invoice-preview.test.ts tests/invoice-workspace.test.ts
+        run: npx vitest run tests/fast-dropoff.test.ts tests/enquiry-phone-conversion.test.ts tests/awaiting-device-followup.test.ts tests/quote-followup.test.ts tests/quote-followup-analytics.test.ts tests/diagnostic-reports.test.ts tests/invoices.test.ts tests/invoice-editor.test.ts tests/invoice-preview.test.ts tests/invoice-workspace.test.ts tests/booking-details.test.ts tests/booking-details-ui.test.ts tests/booking-details-migration.test.ts tests/customer-aftercare.test.ts tests/customer-aftercare-ui.test.ts tests/repair-contact-migration.test.ts
 
       - name: Verify progressive quote commitment safeguards
         run: |

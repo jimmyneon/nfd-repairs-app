@@ -9,6 +9,7 @@ import QRCodeDisplay from '@/components/QRCodeDisplay'
 import ImHereButton from '@/components/ImHereButton'
 import CustomerAftercare from '@/components/CustomerAftercare'
 import CustomerRepairContact from '@/components/CustomerRepairContact'
+import type { BookingChangeResult } from '@/components/BookingDetailsForm'
 import { repairPaymentLink, shortTrackingLink } from '@/lib/utils'
 import {
   getDeviceType,
@@ -22,6 +23,7 @@ import {
 } from '@/lib/tracking-utils'
 
 export default function TrackingPageClient({ resolvedToken, shortToken }: { resolvedToken: string; shortToken: string }) {
+  const [bookingChanged, setBookingChanged] = useState<BookingChangeResult | null>(null)
   const [job, setJob] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [showQRCode, setShowQRCode] = useState(false)
@@ -70,6 +72,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
   }
 
   const loadJob = useCallback(async (showSpinner = false) => {
+    if (bookingChanged?.linkChanged) return
     if (showSpinner) setIsRefreshing(true)
 
     try {
@@ -158,15 +161,16 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
     if (showSpinner) {
       setTimeout(() => setIsRefreshing(false), 800)
     }
-  }, [resolvedToken])
+  }, [resolvedToken, bookingChanged?.linkChanged])
 
   useEffect(() => {
+    if (bookingChanged?.linkChanged) return
     loadJob()
     // Poll every 30 seconds for updates (replaces real-time subscription
     // which required auth — tracking links must work without login)
     const pollInterval = setInterval(() => loadJob(), 30000)
     return () => clearInterval(pollInterval)
-  }, [loadJob])
+  }, [loadJob, bookingChanged?.linkChanged])
 
   // Generate activity log when data changes
   useEffect(() => {
@@ -256,6 +260,17 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
     return descriptions[step] || ''
   }
 
+  if (bookingChanged?.linkChanged) {
+    return <main className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 p-5">
+      <div className="max-w-md rounded-2xl border-2 border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800 p-6 shadow-lg space-y-4 text-gray-900 dark:text-white">
+        <CheckCircle className="h-10 w-10 text-primary" /><h1 className="text-xl font-black">All done</h1>
+        <p role="status" className="text-sm">{bookingChanged.message}</p>
+        <p className="text-sm text-gray-600 dark:text-gray-400">Please use the latest repair link sent to the main contact number.</p>
+        <a className="block rounded-xl bg-primary p-3 text-center font-bold text-white" href={`sms:${SHOP_INFO.phone}`}>Message us if you need a hand</a>
+      </div>
+    </main>
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
@@ -278,7 +293,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </p>
           </div>
           <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
-          <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} />
+          <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} onBookingChanged={setBookingChanged} />
           <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
           <a href="https://nfdr.uk/quote/" target="_blank" rel="noopener noreferrer"
@@ -425,7 +440,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
         </div>
 
         {['COLLECTED', 'COMPLETED'].includes(job.status) && <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />}
-        {job.status !== 'CANCELLED' && <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={!['COLLECTED', 'COMPLETED'].includes(job.status)} />}
+        {job.status !== 'CANCELLED' && <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={!['COLLECTED', 'COMPLETED'].includes(job.status)} onBookingChanged={setBookingChanged} />}
         <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
 
