@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry, sendSms, isWithinUKSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
+import { deliverJobContactUpdates } from '@/lib/job-contact-updates'
 
 // Allow up to 5 minutes for draining large queues
 export const maxDuration = 300
@@ -44,6 +45,9 @@ export async function GET(request: NextRequest) {
     if (!isWithinUKSendingHours()) {
       return NextResponse.json({ success: true, message: 'Automatic texts wait until Monday–Saturday, 08:00–20:00 UK time.', sent: 0, skipped: true })
     }
+
+    // Keep secondary recipients in a separate outbox from the owner's retry queue.
+    try { await deliverJobContactUpdates(supabase) } catch { console.error('[contact updates] Could not drain nominated-contact updates') }
 
     // Fetch all PENDING SMS plus FAILED SMS older than 1 hour (for retry).
     // The 1-hour delay gives MacroDroid time to recover if it was down.

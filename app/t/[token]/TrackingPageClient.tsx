@@ -7,6 +7,8 @@ import CustomerInvoice from '@/components/CustomerInvoice'
 import CustomerDiagnosticReports from '@/components/CustomerDiagnosticReports'
 import QRCodeDisplay from '@/components/QRCodeDisplay'
 import ImHereButton from '@/components/ImHereButton'
+import CustomerAftercare from '@/components/CustomerAftercare'
+import CustomerRepairContact from '@/components/CustomerRepairContact'
 import { repairPaymentLink, shortTrackingLink } from '@/lib/utils'
 import {
   getDeviceType,
@@ -272,9 +274,11 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </div>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Repair Documents</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Live tracking has expired. Your published diagnostic report remains available below.
+              Live tracking has ended. You can still report a problem and access your repair documents below.
             </p>
           </div>
+          <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
+          <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} />
           <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
           <a href="https://nfdr.uk/quote/" target="_blank" rel="noopener noreferrer"
@@ -420,6 +424,8 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
           </div>
         </div>
 
+        {['COLLECTED', 'COMPLETED'].includes(job.status) && <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />}
+        {job.status !== 'CANCELLED' && <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={!['COLLECTED', 'COMPLETED'].includes(job.status)} />}
         <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
 
@@ -656,7 +662,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
         </div>
 
         {/* QR Code — Expandable */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
+        {!['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
           <button onClick={() => setShowQRCode(!showQRCode)}
             className="w-full p-5 flex items-center justify-between hover:bg-gray-50 transition-colors">
             <div className="flex items-center">
@@ -676,10 +682,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
               <p className="text-xs text-gray-500">Save this page or take a screenshot for easy access</p>
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Bottom section — Your repair is in safe hands */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg overflow-hidden">
+        {!['COLLECTED', 'COMPLETED'].includes(job.status) && <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg overflow-hidden">
           <div className="p-5 md:p-6">
             <h2 className="font-bold text-lg text-gray-900 dark:text-white mb-3 text-center">
               Your repair is in safe hands
@@ -709,7 +715,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
               </a>
             </div>
           </div>
-        </div>
+        </div>}
       </main>
     </div>
   )

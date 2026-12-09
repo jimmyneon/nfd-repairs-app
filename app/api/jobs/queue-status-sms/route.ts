@@ -4,6 +4,7 @@ import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffL
 import { createServiceClient, supabaseRetry, fetchWithTimeout } from '@/lib/resilience'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { SHOP_INFO } from '@/lib/constants'
+import { deliverJobContactUpdates } from '@/lib/job-contact-updates'
 
 export const maxDuration = 300;
 
@@ -37,6 +38,8 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       )
     }
+
+    try { await deliverJobContactUpdates(supabase, jobId) } catch { console.error('[contact updates] Deferred to the regular SMS drain') }
 
     // Special handling for PARTS_ARRIVED: Don't send SMS if device already in shop
     if (status === 'PARTS_ARRIVED' && job.device_in_shop) {
