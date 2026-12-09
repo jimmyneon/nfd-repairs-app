@@ -109,6 +109,9 @@ export async function POST(request: NextRequest) {
       ? repairPaymentLink(job)
       : undefined
 
+    const totalPrice = Number(job.price_total)
+    const includePrice = Number.isFinite(totalPrice) && totalPrice > 0 && sendPriceInSms !== false
+
     let emailTemplate = generateEmbeddedJobEmail(
       {
         job,
@@ -116,12 +119,12 @@ export async function POST(request: NextRequest) {
         depositUrl,
         statusMessage: type === 'STATUS_UPDATE' ? customerStatusMessage(job) : undefined,
         fastDropoffUrl,
-        includePrice: sendPriceInSms !== false,
+        includePrice,
       },
       type as 'JOB_CREATED' | 'STATUS_UPDATE'
     )
 
-    const invoiceEmail = type === 'STATUS_UPDATE' && sendPriceInSms !== false
+    const invoiceEmail = type === 'STATUS_UPDATE' && includePrice
       ? await repairInvoiceEmail(supabase, job, emailTemplate)
       : { template: emailTemplate, attachments: [] }
     emailTemplate = { ...emailTemplate, ...invoiceEmail.template }

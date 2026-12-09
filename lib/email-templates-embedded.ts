@@ -13,7 +13,8 @@ export function generateEmbeddedJobEmail(data: EmbeddedEmailData, type: 'JOB_CRE
   const { job, trackingUrl, depositUrl, statusMessage, fastDropoffUrl } = data
   // Suppress price when explicitly disabled or when price is 0/null (backup measure
   // so customers never see "£0.00" and think the repair is free)
-  const hasValidPrice = job.price_total != null && parseFloat(job.price_total.toString()) > 0
+  const totalPrice = Number(job.price_total)
+  const hasValidPrice = Number.isFinite(totalPrice) && totalPrice > 0
   const showPrice = hasValidPrice && data.includePrice !== false
   const isReadyForDropoff = type === 'JOB_CREATED' && job.status === 'AWAITING_DEVICE' && !job.device_in_shop
 
@@ -140,7 +141,7 @@ WHAT HAPPENS NEXT
         <tr>
           <td style="border-bottom: 1px solid #e5e7eb; padding: 12px 0;">
             <strong style="color: #6B7280; font-size: 14px;">Total Price</strong><br>
-            <span style="color: #111827; font-size: 20px; font-weight: bold;">£${job.price_total.toFixed(2)}</span>
+            <span style="color: #111827; font-size: 20px; font-weight: bold;">£${totalPrice.toFixed(2)}</span>
           </td>
         </tr>
         ` : ''}
@@ -336,7 +337,7 @@ Job Reference: ${job.job_ref}
 Device: ${job.device_make} ${job.device_model}
 Issue: ${job.issue}
 Status: ${statusLabels[job.status]}
-${showPrice ? `Total Price: £${job.price_total.toFixed(2)}
+${showPrice ? `Total Price: £${totalPrice.toFixed(2)}
 ${job.deposit_required ? `Deposit Required: £${job.deposit_amount?.toFixed(2) || '20.00'} ${!job.deposit_received ? '(Not yet received)' : '(Received)'}` : ''}` : ''}
 Created: ${new Date(job.created_at).toLocaleDateString('en-GB')}
 
