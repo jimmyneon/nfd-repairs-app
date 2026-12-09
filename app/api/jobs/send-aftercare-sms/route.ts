@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
       })
     } else {
       // Fallback if template not in database
-      aftercareBody = `Hi ${firstName},\n\nJust checking in — how is your ${job.device_model} getting on? Any issues at all, just reply here and we will sort it.\n\nIf you are happy with the repair, a quick review really helps us →\n${aftercareReviewLink}\n\nNFD Repairs`
+      aftercareBody = `Hi ${firstName},\n\nJust checking in — how is your ${job.device_model} getting on? Any issues, please reply with what is happening before bringing it back. Messaging first is usually quickest: we can advise you and arrange any parts before you make a trip.\n\nA quick review really helps us →\n${aftercareReviewLink}\n\nNFD Repairs`
     }
 
     // Guard: don't send empty SMS

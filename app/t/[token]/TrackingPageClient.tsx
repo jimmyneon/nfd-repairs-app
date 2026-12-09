@@ -7,6 +7,9 @@ import CustomerInvoice from '@/components/CustomerInvoice'
 import CustomerDiagnosticReports from '@/components/CustomerDiagnosticReports'
 import QRCodeDisplay from '@/components/QRCodeDisplay'
 import ImHereButton from '@/components/ImHereButton'
+import CustomerAftercare from '@/components/CustomerAftercare'
+import CustomerRepairContact from '@/components/CustomerRepairContact'
+import type { BookingChangeResult } from '@/components/BookingDetailsForm'
 import { repairPaymentLink, shortTrackingLink } from '@/lib/utils'
 import {
   getDeviceType,
@@ -20,6 +23,7 @@ import {
 } from '@/lib/tracking-utils'
 
 export default function TrackingPageClient({ resolvedToken, shortToken }: { resolvedToken: string; shortToken: string }) {
+  const [bookingChanged, setBookingChanged] = useState<BookingChangeResult | null>(null)
   const [job, setJob] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [showQRCode, setShowQRCode] = useState(false)
@@ -68,6 +72,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
   }
 
   const loadJob = useCallback(async (showSpinner = false) => {
+    if (bookingChanged?.linkChanged) return
     if (showSpinner) setIsRefreshing(true)
 
     try {
@@ -156,15 +161,16 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
     if (showSpinner) {
       setTimeout(() => setIsRefreshing(false), 800)
     }
-  }, [resolvedToken])
+  }, [resolvedToken, bookingChanged?.linkChanged])
 
   useEffect(() => {
+    if (bookingChanged?.linkChanged) return
     loadJob()
     // Poll every 30 seconds for updates (replaces real-time subscription
     // which required auth — tracking links must work without login)
     const pollInterval = setInterval(() => loadJob(), 30000)
     return () => clearInterval(pollInterval)
-  }, [loadJob])
+  }, [loadJob, bookingChanged?.linkChanged])
 
   // Generate activity log when data changes
   useEffect(() => {
@@ -254,6 +260,17 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
     return descriptions[step] || ''
   }
 
+  if (bookingChanged?.linkChanged) {
+    return <main className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 p-5">
+      <div className="max-w-md rounded-2xl border-2 border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800 p-6 shadow-lg space-y-4 text-gray-900 dark:text-white">
+        <CheckCircle className="h-10 w-10 text-primary" /><h1 className="text-xl font-black">All done</h1>
+        <p role="status" className="text-sm">{bookingChanged.message}</p>
+        <p className="text-sm text-gray-600 dark:text-gray-400">Please use the latest repair link sent to the main contact number.</p>
+        <a className="block rounded-xl bg-primary p-3 text-center font-bold text-white" href={`sms:${SHOP_INFO.phone}`}>Message us if you need a hand</a>
+      </div>
+    </main>
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
@@ -272,9 +289,11 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </div>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Repair Documents</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Live tracking has expired. Your published diagnostic report remains available below.
+              Live tracking has ended. You can still report a problem and access your repair documents below.
             </p>
           </div>
+          <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
+          <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} onBookingChanged={setBookingChanged} />
           <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
           <a href="https://nfdr.uk/quote/" target="_blank" rel="noopener noreferrer"
@@ -420,6 +439,8 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
           </div>
         </div>
 
+        {['COLLECTED', 'COMPLETED'].includes(job.status) && <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />}
+        {job.status !== 'CANCELLED' && <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={!['COLLECTED', 'COMPLETED'].includes(job.status)} onBookingChanged={setBookingChanged} />}
         <CustomerInvoice token={resolvedToken} />
           <CustomerDiagnosticReports endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`} />
 
@@ -656,7 +677,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
         </div>
 
         {/* QR Code — Expandable */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
+        {!['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
           <button onClick={() => setShowQRCode(!showQRCode)}
             className="w-full p-5 flex items-center justify-between hover:bg-gray-50 transition-colors">
             <div className="flex items-center">
@@ -676,10 +697,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
               <p className="text-xs text-gray-500">Save this page or take a screenshot for easy access</p>
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Bottom section — Your repair is in safe hands */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg overflow-hidden">
+        {!['COLLECTED', 'COMPLETED'].includes(job.status) && <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg overflow-hidden">
           <div className="p-5 md:p-6">
             <h2 className="font-bold text-lg text-gray-900 dark:text-white mb-3 text-center">
               Your repair is in safe hands
@@ -709,7 +730,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
               </a>
             </div>
           </div>
-        </div>
+        </div>}
       </main>
     </div>
   )

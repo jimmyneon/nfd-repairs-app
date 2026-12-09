@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate } from '@/lib/sms-template'
 import { requireStaffUser } from '@/lib/api-auth'
-import { sendSms } from '@/lib/resilience'
+import { sendSms, isSmsConfigured } from '@/lib/resilience'
 
 /**
  * POST /api/warranty/send-sms
@@ -44,8 +44,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No customer phone number on ticket' }, { status: 400 })
     }
 
-    const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
-    if (!webhookUrl) {
+    if (!isSmsConfigured()) {
       return NextResponse.json({ error: 'SMS service not configured' }, { status: 500 })
     }
 

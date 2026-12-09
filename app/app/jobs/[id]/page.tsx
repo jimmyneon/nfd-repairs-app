@@ -32,6 +32,7 @@ import QuickActionsModal from '@/components/QuickActionsModal'
 import ConversationThread from '@/components/ConversationThread'
 import HdmiPostalPanel from '@/components/HdmiPostalPanel'
 import TrackingActivity from '@/components/TrackingActivity'
+import AuthorisedRepairContacts from '@/components/AuthorisedRepairContacts'
 
 const isIncompleteIntakeValue = (value?: string | null) =>
   !value || ['unknown', 'to be added', 'to be assessed', 'repair needed'].includes(value.trim().toLowerCase())
@@ -2855,6 +2856,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             job={job}
             onMessageSent={loadJobData}
           />
+          {activePanel === 'customer' && <AuthorisedRepairContacts jobId={params.id} />}
         </div>
       </SlideUpPanel>
 
