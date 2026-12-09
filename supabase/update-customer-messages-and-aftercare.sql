@@ -253,7 +253,7 @@ NFD Repairs', true, now()),
 Here''s the tracking link for your {device_summary}:
 {tracking_link}
 
-We''ll text you when it''s ready to collect. Please wait for that message before making a trip. If the link won''t open or the status isn''t clear, please reply here so we can help.
+If your device is still with us, please wait for a ready-to-collect message before travelling to collect. If something isn''t right after collection, please reply with what''s happening before making a trip. If the link won''t open or the status isn''t clear, please reply here so we can help.
 
 Ref: {job_ref}
 
@@ -385,7 +385,7 @@ Directions and hours:
 NFD Repairs', true, now()),
   ('WARRANTY_APPROVED_PARTS', 'Hi {first_name},
 
-We''ve approved the warranty request for your {device_summary}. We need to arrange parts first, so please keep the device with you for now.
+We''ve approved the warranty request for your {device_summary}. We need to arrange parts first. If you still have the device, please keep it with you for now. If it''s already with us, there''s nothing you need to do.
 
 We''ll message you when the parts arrive and we''re ready for you to drop it off. We''ll send a separate message when the repair is ready to collect.
 
