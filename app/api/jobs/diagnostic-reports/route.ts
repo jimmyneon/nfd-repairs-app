@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     if (auth.response) return auth.response
     const jobId = request.nextUrl.searchParams.get('jobId')
     if (!jobId) return NextResponse.json({ error: 'Job required' }, { status: 400 })
-    const { data, error } = await auth.db!.from('job_diagnostic_reports').select(REPORT_FIELDS)
+    const { data, error } = await auth.db!.from('job_diagnostic_reports').select(`${REPORT_FIELDS},withdrawn_at`)
       .eq('job_id', jobId).order('created_at', { ascending: false }).order('id', { ascending: false })
     if (reportSchemaUnavailable(error)) {
       const { data: job, error: jobError } = await auth.db!.from('jobs').select('diagnostic_report').eq('id', jobId).maybeSingle()
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     }
     if (error) throw error
     return NextResponse.json({ draft: data?.find(r => !r.published_at) || null,
-      published: data?.find(r => r.published_at) || null, versions: data?.filter(r => r.published_at).length || 0, migrationReady: true }, { headers })
+      published: data?.find(r => r.published_at && !r.withdrawn_at) || null, versions: data?.filter(r => r.published_at).length || 0, migrationReady: true }, { headers })
   } catch {
     return NextResponse.json({ error: 'Reports unavailable. Please try again.' }, { status: 503, headers })
   }
@@ -44,6 +44,13 @@ export async function POST(request: NextRequest) {
     const auth = await staff(request)
     if (auth.response) return auth.response
     const body = await request.json()
+    if (body.action === 'revoke') {
+      if (typeof body.jobId !== 'string' || !/^[a-f0-9-]{36}$/i.test(body.jobId)) return NextResponse.json({ error: 'Job required' }, { status: 400, headers })
+      const { error } = await auth.db!.from('job_diagnostic_reports').update({ withdrawn_at: new Date().toISOString() }).eq('job_id', body.jobId).not('published_at', 'is', null)
+      if (error) throw error
+      await auth.db!.from('job_events').insert({ job_id: body.jobId, type: 'SYSTEM', message: 'Published diagnostic reports hidden from customer tracking; records retained' })
+      return NextResponse.json({ success: true }, { headers })
+    }
     const report = validateReport(body)
     if (!report || typeof body.jobId !== 'string' || !['draft', 'publish'].includes(body.action)) {
       return NextResponse.json({ error: 'Enter a title and diagnostic findings.' }, { status: 400 })

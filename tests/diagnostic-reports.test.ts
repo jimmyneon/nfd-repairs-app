@@ -35,6 +35,8 @@ function table(name: string) {
     update(values: Record<string, unknown>) { updating = Object.entries(values).map(([key, value]) => { args.push(value); return `${quote(key)} = $${args.length}` }).join(','); return q },
     select(value: string) { fields = value.split(',').map(v => quote(v.trim())).join(','); return q },
     eq(key: string, value: unknown) { args.push(value); clauses.push(`${quote(key)} = $${args.length}`); return q },
+    is(key: string, value: unknown) { if (value !== null) throw Error('Unsupported'); clauses.push(`${quote(key)} IS NULL`); return q },
+    insert(value: Record<string, unknown>) { return { then: async (resolve: any) => { const keys = Object.keys(value); await pg.query(`INSERT INTO ${quote(name)} (${keys.map(quote).join(',')}) VALUES (${keys.map((_, i) => '$'+(i+1)).join(',')})`, Object.values(value)); return resolve({ error: null }) } } },
     not(key: string, op: string, value: unknown) { if (op !== 'is' || value !== null) throw Error('Unsupported'); clauses.push(`${quote(key)} IS NOT NULL`); return q },
     order(key: string, opts: { ascending: boolean }) { order.push(`${quote(key)} ${opts.ascending ? 'ASC' : 'DESC'}`); return q },
     limit(n: number) { limit = ` LIMIT ${n}`; return q },
@@ -67,6 +69,7 @@ beforeAll(async () => {
     CREATE TABLE issues(id uuid,repair_id uuid,created_at timestamptz,issue_type text,description text,status text,resolution text,resolved_at timestamptz);
     CREATE TABLE repair_diagnostic_reports(id uuid, repair_id uuid, title text, report_text text, published_at timestamptz);`)
   await pg.exec(readFileSync('supabase/migrations/20261017094717_published_job_diagnostic_reports.sql', 'utf8'))
+  await pg.exec(readFileSync('supabase/migrations/20261209142835_withdraw_published_diagnostic_reports.sql', 'utf8'))
   state.db = { from: table, rpc: async (_: string, args: any) => {
     try { await pg.query('SELECT save_job_diagnostic_report($1,$2,$3)', [args.p_job_id, JSON.stringify(args.p_report), args.p_publish]); return { error: null } }
     catch (error) { return { error } }
@@ -99,6 +102,18 @@ describe('diagnostic report publication workflow', () => {
     expect(pdf.status).toBe(200)
     expect(pdf.headers.get('Content-Type')).toBe('application/pdf')
     expect(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString()).toBe('%PDF-')
+  })
+  it('can hide all published versions without deleting them or exposing an older version', async () => {
+    await POST(staffRequest('publish'))
+    await POST(staffRequest('publish', { ...report, report_text: 'A revised finding' }))
+    const before = (await (await customer()).json()).reports[0]
+    const response = await POST(new NextRequest('https://test/api/jobs/diagnostic-reports', { method: 'POST', body: JSON.stringify({ jobId, action: 'revoke' }) }))
+    expect(response.status).toBe(200)
+    expect((await (await customer()).json()).reports).toEqual([])
+    expect((await customer(token, `?report=${before.id}&download=1`)).status).toBe(404)
+    expect((await pg.query('SELECT count(*)::int AS count FROM job_diagnostic_reports WHERE published_at IS NOT NULL AND withdrawn_at IS NOT NULL')).rows[0].count).toBe(2)
+    await POST(staffRequest('publish', { ...report, report_text: 'Customer approved version' }))
+    expect((await (await customer()).json()).reports[0].report_text).toBe('Customer approved version')
   })
   it('keeps last publication visible while editing; retains previous versions', async () => {
     await POST(staffRequest('publish'))

@@ -20,7 +20,9 @@ import CancellationReasonModal from '@/components/CancellationReasonModal'
 import CustomerFlagControls from '@/components/CustomerFlagControls'
 import ReviewPlatformControls from '@/components/ReviewPlatformControls'
 import CustomerArrivedPrompt from '@/components/CustomerArrivedPrompt'
-import CustomerNotesEditor from '@/components/CustomerNotesEditor'
+import JobCompletionChecks from '@/components/JobCompletionChecks'
+import { completionChanges, emptyCompletionDraft, type CompletionDraft } from '@/lib/job-completion-checks'
+import TechnicianWorkspace from '@/components/TechnicianWorkspace'
 import EditCustomerDetails from '@/components/EditCustomerDetails'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import DiagnosticReportEditor from '@/components/DiagnosticReportEditor'
@@ -106,6 +108,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [showStatusModal, setShowStatusModal] = useState(false)
   const [showStatusSelector, setShowStatusSelector] = useState(false)
   const [showSimpleConfirm, setShowSimpleConfirm] = useState(false)
+  const [completionDraft, setCompletionDraft] = useState<CompletionDraft>({ price: '', noCharge: false, noChargeReason: '', payment: '' })
+  const [completionError, setCompletionError] = useState('')
   const [showDelayModal, setShowDelayModal] = useState(false)
   const [showDelayConfirm, setShowDelayConfirm] = useState(false)
   const [showCancellationModal, setShowCancellationModal] = useState(false)
@@ -270,15 +274,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     }
   }, [job])
 
-  // Auto-show collection confirmation modal if ?collect=true and status is READY_TO_COLLECT
+  // QR scans and tile quick actions go through the same price/payment checks.
   useEffect(() => {
-    if (job && searchParams.get('collect') === 'true' && job!.status === 'READY_TO_COLLECT') {
-      setNewStatus('COLLECTED')
-      setShowStatusModal(true)
-      // Remove query param from URL
+    const intent = searchParams.get('complete') || (searchParams.get('collect') === 'true' ? 'COLLECTED' : null)
+    if (job && (intent === 'READY_TO_COLLECT' || intent === 'COLLECTED')) {
       router.replace(`/app/jobs/${params.id}`)
+      void handleWorkflowStatusChange(intent)
     }
-  }, [job, searchParams])
+  }, [job?.id, searchParams])
 
   const loadJobData = async () => {
     const { data: jobData } = await supabase
@@ -322,6 +325,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
   // For manual status changes (from selector modal) - use triple confirmation
   const handleManualStatusChange = async (status: JobStatus) => {
+    if (status === 'READY_TO_COLLECT' || status === 'COLLECTED') {
+      setShowStatusSelector(false)
+      await handleWorkflowStatusChange(status)
+      return
+    }
     setNewStatus(status)
     
     // Special handling for DELAYED status - show delay reason modal
@@ -490,6 +498,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   // For workflow status changes - use single confirmation with notification check
   const handleWorkflowStatusChange = async (status: JobStatus) => {
     setPendingWorkflowStatus(status)
+    setCompletionDraft(emptyCompletionDraft(job || {}))
+    setCompletionError('')
     
     // Check notification config for this status
     const { data: config } = await supabase
@@ -522,13 +532,15 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   }
 
   const confirmWorkflowStatusChange = async () => {
-    if (!job || !pendingWorkflowStatus) return
+    if (!job || !pendingWorkflowStatus || actionLoadingRef.current) return
+    const completion = completionChanges(job, pendingWorkflowStatus, completionDraft)
+    if (completion.error) { setCompletionError(completion.error); return }
     actionLoadingRef.current = true
     setActionLoading(true)
     setShowSimpleConfirm(false)
 
     // Prepare update object with status and device_in_shop
-    const updateData: any = { status: pendingWorkflowStatus, status_changed_at: new Date().toISOString() }
+    const updateData: any = { status: pendingWorkflowStatus, status_changed_at: new Date().toISOString(), ...completion.patch }
     
     // Set device_in_shop based on status transition
     if (['RECEIVED', 'DIAGNOSTIC', 'IN_REPAIR', 'READY_TO_COLLECT', 'IN_STORAGE', 'DELAYED'].includes(pendingWorkflowStatus)) {
@@ -567,6 +579,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       setActionLoading(false)
       setPendingWorkflowStatus(null)
       return
+    }
+
+    if (['READY_TO_COLLECT', 'COLLECTED'].includes(pendingWorkflowStatus)) {
+      await supabase.from('job_events').insert({ job_id: job.id, type: 'NOTE', message: completionDraft.noCharge ? `No-charge repair confirmed: ${completionDraft.noChargeReason.trim()}` : `Repair total confirmed: £${Number(completion.patch.price_total).toFixed(2)}${pendingWorkflowStatus === 'COLLECTED' ? completionDraft.payment === 'paid' ? ' — payment confirmed in full' : ' — collected with payment outstanding' : ''}` })
     }
 
     // Optimistic update - update local state immediately
@@ -849,6 +865,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
   const confirmStatusChange = async (overrideSMSParam: boolean, overrideEmailParam: boolean) => {
     if (!job || !newStatus) return
+    if (newStatus === 'READY_TO_COLLECT' || newStatus === 'COLLECTED') {
+      setShowStatusModal(false)
+      await handleWorkflowStatusChange(newStatus)
+      return
+    }
     
     actionLoadingRef.current = true
     setActionLoading(true)
@@ -862,9 +883,6 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     // Set device_in_shop based on status transition
     if (['RECEIVED', 'DIAGNOSTIC', 'IN_REPAIR', 'READY_TO_COLLECT', 'IN_STORAGE', 'DELAYED'].includes(newStatus)) {
       updateData.device_in_shop = true  // Device must be in shop for any workshop status
-    } else if (newStatus === 'COLLECTED') {
-      updateData.device_in_shop = false  // Device no longer in shop
-      updateData.customer_arrived_at = null  // Clear arrival indicator
     }
 
     const { error: updateError } = await supabase
@@ -1392,7 +1410,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             className="aspect-square flex flex-col items-center justify-center gap-1 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white font-bold rounded-xl hover:border-primary transition-colors active:scale-95"
           >
             <StickyNote className="h-5 w-5 text-primary" />
-            <span className="text-[10px] text-gray-700 dark:text-gray-300">Notes</span>
+            <span className="text-[10px] text-gray-700 dark:text-gray-300">Technician</span>
           </button>
           <button
             onClick={() => setShowTrackingLinkModal(true)}
@@ -2138,12 +2156,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
         {showSimpleConfirm && pendingWorkflowStatus && (
           <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+            <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
               <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-4">Confirm Status Change</h2>
               <p className="text-gray-700 dark:text-gray-300 mb-4">
                 Change status to <span className="font-bold text-primary">{JOB_STATUS_LABELS[pendingWorkflowStatus]}</span>?
               </p>
               
+              <JobCompletionChecks status={pendingWorkflowStatus} value={completionDraft} onChange={value => { setCompletionDraft(value); setCompletionError('') }} alreadyPaid={job.payment_received} error={completionError} />
+
               {/* Notification Warning */}
               {(willSendSMS || willSendEmail) && (
                 <div className="bg-blue-50 dark:bg-blue-900/20 border-2 border-blue-200 dark:border-blue-800 rounded-xl p-4 mb-4">
@@ -2869,11 +2889,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       <SlideUpPanel
         isOpen={activePanel === 'notes'}
         onClose={() => setActivePanel(null)}
-        title="Customer Notes"
+        title="Technician workspace"
         icon={<StickyNote className="h-5 w-5 text-primary" />}
         minHeight="60vh"
       >
-        <CustomerNotesEditor job={job} onUpdate={loadJobData} />
+        <TechnicianWorkspace job={job} onUpdate={loadJobData} onSendReport={report => { setDiagnosticSmsMessage(report); setActivePanel(null) }} />
       </SlideUpPanel>
 
       {/* Slide-Up Panel: Diagnostic Report */}
