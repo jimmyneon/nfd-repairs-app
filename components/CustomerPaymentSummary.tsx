@@ -18,9 +18,13 @@ export default function CustomerPaymentSummary({
   onPayment,
   embedded = false,
   onAvailableChange,
+  collection = false,
+  refreshKey = 0,
 }: {
   token: string
   embedded?: boolean
+  collection?: boolean
+  refreshKey?: number
   onAvailableChange?: (available: boolean) => void
   onPayment?: (payment: TrackingPayment) => void
 }) {
@@ -52,7 +56,7 @@ export default function CustomerPaymentSummary({
       active = false
       clearInterval(timer)
     }
-  }, [token, onPayment])
+  }, [token, onPayment, refreshKey])
   useEffect(() => {
     onAvailableChange?.(!!error || !!(payment && payment.total_pence > 0))
   }, [error, payment, onAvailableChange])
@@ -93,14 +97,28 @@ export default function CustomerPaymentSummary({
             </p>
           )}
           {payment.can_pay && (
-            <a
-              href={repairPaymentLink({ tracking_token: token })}
-              className="mt-3 block rounded-xl border-2 border-primary px-4 py-3 text-center font-bold text-primary hover:bg-primary/5"
-            >
-              {payment.deposit_due_pence > 0
-                ? 'Choose deposit or full payment'
-                : 'Pay online with card or eligible Klarna'}
-            </a>
+            <>
+              <a
+                href={repairPaymentLink({ tracking_token: token })}
+                className={
+                  collection
+                    ? 'mt-3 block rounded-xl bg-primary px-5 py-4 text-center text-lg font-bold text-white hover:bg-primary-dark'
+                    : 'mt-3 block rounded-xl border-2 border-primary px-4 py-3 text-center font-bold text-primary hover:bg-primary/5'
+                }
+              >
+                {payment.deposit_due_pence > 0
+                  ? 'Choose deposit or full payment'
+                  : collection
+                    ? 'Pay before collecting'
+                    : 'Pay online with card or eligible Klarna'}
+              </a>
+              {collection && (
+                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400 text-center">
+                  Pay online by card, or choose Klarna if eligible. You can also
+                  pay in the shop.
+                </p>
+              )}
+            </>
           )}
         </>
       )}

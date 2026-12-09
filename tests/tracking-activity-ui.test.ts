@@ -107,7 +107,7 @@ describe('customer tracking visit counting', () => {
     })
     await act(async () => { root = TestRenderer.create(React.createElement(TrackingPageClient, { resolvedToken: 'long-tracking-token', shortToken: 'short' })) })
     expect(fetchMock).toHaveBeenCalledWith('/api/tracking/long-tracking-token', { cache: 'no-store' })
-    expect(rendered()).toContain('Job Not Found')
+    expect(rendered()).toContain('Repair link not found')
   })
   it('recovers an already-open expired page when staff reactivate its repair', async () => {
     let expired = true

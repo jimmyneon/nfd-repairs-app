@@ -28,6 +28,8 @@ import CustomerPaymentSummary, {
   type TrackingPayment,
 } from '@/components/CustomerPaymentSummary'
 import CustomerWorkUpdates from '@/components/CustomerWorkUpdates'
+import TrackingShopContact from '@/components/TrackingShopContact'
+import { trackingStageTools } from '@/lib/tracking-presentation'
 import TrackingOptions, { TrackingOption } from '@/components/TrackingOptions'
 import CustomerInvoice from '@/components/CustomerInvoice'
 import CustomerDiagnosticReports from '@/components/CustomerDiagnosticReports'
@@ -63,13 +65,13 @@ export default function TrackingPageClient({
   const [job, setJob] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [showOptions, setShowOptions] = useState(false)
-  const [aftercareOpenRequest, setAftercareOpenRequest] = useState(0)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [hasPublishedReport, setHasPublishedReport] = useState(false)
   const [hasReports, setHasReports] = useState(false)
   const [hasPaymentDetails, setHasPaymentDetails] = useState(false)
   const [showQRCode, setShowQRCode] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [showJourney, setShowJourney] = useState(false)
   const [showActivityLog, setShowActivityLog] = useState(false)
   const [statusChangedAt, setStatusChangedAt] = useState<Date | null>(null)
   const [previousStatus, setPreviousStatus] = useState<string | null>(null)
@@ -227,10 +229,16 @@ export default function TrackingPageClient({
           setStatusTimestamps(timestamps)
 
           if (
-            ['DELAYED', 'AWAITING_CUSTOMER'].includes(jobData.status) &&
+            ['DELAYED', 'AWAITING_CUSTOMER', 'CANCELLED'].includes(
+              jobData.status,
+            ) &&
             events.length > 1
           ) {
-            const transientStatuses = new Set(['DELAYED', 'AWAITING_CUSTOMER'])
+            const transientStatuses = new Set([
+              'DELAYED',
+              'AWAITING_CUSTOMER',
+              'CANCELLED',
+            ])
             for (let i = 0; i < events.length; i++) {
               const statusKey = events[i].status
               if (statusKey && !transientStatuses.has(statusKey)) {
@@ -284,11 +292,37 @@ export default function TrackingPageClient({
     }
   }, [job, jobEvents, pageViews])
 
-  const handleManualRefresh = () => loadJob(true)
-  const openAftercare = () => {
-    setShowOptions(true)
-    setAftercareOpenRequest((value) => value + 1)
+  const handleManualRefresh = () => {
+    setRefreshKey((value) => value + 1)
+    return loadJob(true)
   }
+  const reportPanel = (
+    <section
+      hidden={!hasReports}
+      aria-label="Published diagnostic report"
+      className="overflow-hidden rounded-2xl border border-primary/30 bg-white dark:bg-gray-800 shadow-sm"
+    >
+      <TrackingOption title="View diagnostic report">
+        <CustomerDiagnosticReports
+          embedded
+          onAvailableChange={setHasReports}
+          onPublishedChange={setHasPublishedReport}
+          refreshKey={refreshKey}
+          endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`}
+        />
+      </TrackingOption>
+    </section>
+  )
+  const newRepairPanel = (
+    <a
+      href="https://nfdr.uk/quote/"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block rounded-2xl border border-primary/30 bg-white dark:bg-gray-800 px-5 py-4 text-center font-bold text-primary"
+    >
+      Book another repair
+    </a>
+  )
 
   const formatLastUpdated = () => {
     const now = new Date()
@@ -441,48 +475,31 @@ export default function TrackingPageClient({
           >
             Message us about my repair link
           </a>
-          <button
-            type="button"
-            onClick={openAftercare}
-            className="w-full rounded-xl bg-primary px-5 py-4 text-lg font-bold text-white mb-4"
-          >
-            Get help with my repair
-          </button>
           <CustomerWorkUpdates token={resolvedToken} />
-          <TrackingOptions
-            open={showOptions}
-            onToggle={() => setShowOptions(!showOptions)}
-          >
+          <div className="space-y-4 mt-4">
             <CustomerAftercare
-              compact
-              openRequest={aftercareOpenRequest}
               key={`aftercare-${resolvedToken}`}
               token={resolvedToken}
             />
-            <CustomerInvoice token={resolvedToken} />
-            <TrackingOption title="View diagnostic report" visible={hasReports}>
-              <CustomerDiagnosticReports
-                embedded
-                onAvailableChange={setHasReports}
-                endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`}
-              />
-            </TrackingOption>
-            <CustomerRepairContact
-              compact
-              key={`contact-${resolvedToken}`}
-              token={resolvedToken}
-              allowAdd={false}
-              onBookingChanged={setBookingChanged}
-            />
-            <a
-              href="https://nfdr.uk/quote/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block px-5 py-4 text-sm font-semibold text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-gray-700/50"
+            <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 shadow-sm">
+              <CustomerInvoice token={resolvedToken} />
+            </div>
+            {reportPanel}
+            {newRepairPanel}
+            <TrackingShopContact share />
+            <TrackingOptions
+              open={showOptions}
+              onToggle={() => setShowOptions(!showOptions)}
             >
-              Start a new repair request
-            </a>
-          </TrackingOptions>
+              <CustomerRepairContact
+                compact
+                key={`contact-${resolvedToken}`}
+                token={resolvedToken}
+                allowAdd={false}
+                onBookingChanged={setBookingChanged}
+              />
+            </TrackingOptions>
+          </div>
         </div>
       </div>
     )
@@ -494,7 +511,7 @@ export default function TrackingPageClient({
         <div className="max-w-md mx-auto">
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-8 text-center">
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
-              Job Not Found
+              Repair link not found
             </h1>
             <p className="text-gray-600 dark:text-gray-400">
               This tracking link is invalid or has expired.
@@ -511,6 +528,9 @@ export default function TrackingPageClient({
               Start a new repair request online
             </p>
           </a>
+          <div className="mt-4">
+            <TrackingShopContact share />
+          </div>
         </div>
       </div>
     )
@@ -519,6 +539,10 @@ export default function TrackingPageClient({
   // Calculate all the dynamic values
   const deviceType = getDeviceType(job.device_make, job.device_model)
   const repairAgreed = !!job.repair_agreed_at
+  const diagnosticFinished =
+    job.status === 'DIAGNOSTIC' && (repairAgreed || hasPublishedReport)
+  const stage = trackingStageTools(job.status)
+  const localCollection = stage.collection && job.source !== 'hdmi_repair_uk'
   // When repair is agreed, diagnostics are complete — treat as if we're moving to repair
   const effectiveStatus =
     job.status === 'DIAGNOSTIC' && repairAgreed ? 'IN_REPAIR' : job.status
@@ -563,13 +587,20 @@ export default function TrackingPageClient({
   if (job.status === 'PARTS_ARRIVED' && job.device_in_shop) {
     reassuranceMessage = `Good news — your parts have arrived and we're getting started. ${estimate.display} from this point.`
   }
+  if (job.status === 'DIAGNOSTIC' && hasPublishedReport && !repairAgreed) {
+    reassuranceMessage =
+      'Your diagnostic report is ready below. It explains what we found and any recommended next steps. Your device is not ready to collect unless we confirm it here.'
+  }
+  if (job.status === 'IN_STORAGE')
+    reassuranceMessage =
+      'Your device is still with us and ready to collect. Please check the opening hours below, or send us a message if you need to arrange collection.'
   const deviceDesc = getDeviceDescription(job.device_make, job.device_model)
 
   // Build status steps
   const buildStatusSteps = () => {
     const steps: string[] = []
     const journeyBaseStatus =
-      (job.status === 'AWAITING_CUSTOMER' || job.status === 'DELAYED') &&
+      ['AWAITING_CUSTOMER', 'DELAYED', 'CANCELLED'].includes(job.status) &&
       previousStatus
         ? previousStatus
         : job.status
@@ -577,16 +608,21 @@ export default function TrackingPageClient({
     if (job.source !== 'staff_manual') {
       // Use the last real journey status while a job is temporarily paused.
       steps.push(
-        journeyBaseStatus === 'AWAITING_DEVICE'
-          ? 'AWAITING_DEVICE'
-          : 'QUOTE_APPROVED',
+        journeyBaseStatus === 'QUOTE_REQUESTED'
+          ? 'QUOTE_REQUESTED'
+          : journeyBaseStatus === 'AWAITING_DEVICE'
+            ? 'AWAITING_DEVICE'
+            : 'QUOTE_APPROVED',
       )
     }
+    if (job.status === 'DROPPED_OFF' || statusTimestamps.DROPPED_OFF)
+      steps.push('DROPPED_OFF')
     steps.push('RECEIVED')
     // Show DIAGNOSTIC step if the job has been through it or is currently/temporarily paused there.
     // We rely on the status field only — diagnosis_notes/diagnostic_report are
     // internal free-text fields and are no longer exposed to the customer.
     if (
+      hasPublishedReport ||
       journeyBaseStatus === 'DIAGNOSTIC' ||
       (statusTimestamps && statusTimestamps.DIAGNOSTIC)
     ) {
@@ -629,32 +665,89 @@ export default function TrackingPageClient({
   }
   // When repair is agreed, DIAGNOSTIC is done — but we haven't started IN_REPAIR yet.
   // DELAYED and AWAITING_CUSTOMER stay anchored to the last real journey stage.
-  const displayStatus =
-    job.status === 'DELAYED' || job.status === 'AWAITING_CUSTOMER'
-      ? getActualStepForPausedStatus()
-      : job.status === 'DIAGNOSTIC' && repairAgreed
-        ? '__AGREED_WAITING__'
-        : job.status
-  const currentStepIndex =
-    job.status === 'DIAGNOSTIC' && repairAgreed
-      ? statusSteps.indexOf('DIAGNOSTIC') // DIAGNOSTIC is the last completed step
-      : statusSteps.indexOf(displayStatus)
+  const displayStatus = ['DELAYED', 'AWAITING_CUSTOMER', 'CANCELLED'].includes(
+    job.status,
+  )
+    ? getActualStepForPausedStatus()
+    : diagnosticFinished
+      ? '__AGREED_WAITING__'
+      : job.status === 'COMPLETED'
+        ? 'COLLECTED'
+        : job.status === 'IN_STORAGE'
+          ? 'READY_TO_COLLECT'
+          : job.status
+  const currentStepIndex = diagnosticFinished
+    ? statusSteps.indexOf('DIAGNOSTIC') // DIAGNOSTIC is the last completed step
+    : statusSteps.indexOf(displayStatus)
 
   // Show progress bar only for active repair stages (not when diagnostics are complete)
   const showProgressBar =
     ['IN_REPAIR', 'PARTS_ARRIVED'].includes(job.status) ||
-    (job.status === 'DIAGNOSTIC' && !repairAgreed)
+    (job.status === 'DIAGNOSTIC' && !diagnosticFinished)
 
   // Show turnaround time for active stages
-  const showTurnaround = [
-    'RECEIVED',
-    'IN_REPAIR',
-    'PARTS_ARRIVED',
-    'DIAGNOSTIC',
-  ].includes(job.status)
+  const showTurnaround =
+    !diagnosticFinished &&
+    ['RECEIVED', 'IN_REPAIR', 'PARTS_ARRIVED', 'DIAGNOSTIC'].includes(
+      job.status,
+    )
 
-  const showPrimaryPayment = ['AWAITING_DEPOSIT', 'READY_TO_COLLECT'].includes(
-    job.status,
+  const showPrimaryPayment = stage.payment
+
+  const collectionQR = (
+    <>
+      {' '}
+      {/* QR Code — Expandable */}
+      {job.source !== 'hdmi_repair_uk' &&
+        !['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && (
+          <div className="overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+            <button
+              type="button"
+              aria-expanded={showQRCode}
+              aria-controls="collection-qr"
+              onClick={() => setShowQRCode(!showQRCode)}
+              className="w-full p-5 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+            >
+              <div className="flex items-center">
+                <QrCode className="h-6 w-6 text-primary mr-3" />
+                <span className="font-bold text-gray-900 dark:text-white">
+                  {localCollection
+                    ? 'Show collection QR code'
+                    : 'Collection QR Code'}
+                </span>
+              </div>
+              {showQRCode ? (
+                <ChevronUp className="h-5 w-5 text-gray-400" />
+              ) : (
+                <ChevronDown className="h-5 w-5 text-gray-400" />
+              )}
+            </button>
+            {showQRCode && (
+              <div
+                id="collection-qr"
+                className="px-6 pb-6 text-center border-t border-gray-100 dark:border-gray-700"
+              >
+                <p className="text-sm text-gray-600 mb-4 mt-4">
+                  {localCollection
+                    ? 'Show this code to the team when you collect your device.'
+                    : 'Keep this code handy for collection. Please wait until we confirm your device is ready.'}
+                </p>
+                <div className="flex justify-center mb-4">
+                  <div className="bg-white p-4 rounded-xl shadow-inner border-2 border-gray-100">
+                    <QRCodeDisplay
+                      value={shortTrackingLink(shortToken)}
+                      size={200}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-gray-500">
+                  Save this page or take a screenshot for easy access
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+    </>
   )
 
   return (
@@ -721,11 +814,13 @@ export default function TrackingPageClient({
               >
                 {job.status === 'DIAGNOSTIC' && repairAgreed
                   ? 'Starting Soon'
-                  : job.status === 'AWAITING_CUSTOMER'
-                    ? 'Waiting for your reply'
-                    : JOB_STATUS_LABELS[
-                        job.status as keyof typeof JOB_STATUS_LABELS
-                      ]}
+                  : diagnosticFinished
+                    ? 'Diagnostic report ready'
+                    : job.status === 'AWAITING_CUSTOMER'
+                      ? 'Waiting for your reply'
+                      : JOB_STATUS_LABELS[
+                          job.status as keyof typeof JOB_STATUS_LABELS
+                        ]}
               </div>
             </div>
 
@@ -744,6 +839,8 @@ export default function TrackingPageClient({
                 token={resolvedToken}
                 onPayment={setPaymentSummary}
                 onAvailableChange={setHasPaymentDetails}
+                collection={stage.collection}
+                refreshKey={refreshKey}
               />
             )}
             {job.status === 'AWAITING_CUSTOMER' && (
@@ -871,7 +968,7 @@ export default function TrackingPageClient({
             )}
 
           {/* READY_TO_COLLECT — directions and I'm Here button */}
-          {job.status === 'READY_TO_COLLECT' && (
+          {localCollection && (
             <div className="px-5 md:px-6 pb-5 space-y-3">
               <ImHereButton
                 jobId={job.id}
@@ -880,57 +977,156 @@ export default function TrackingPageClient({
                 shopLongitude={shopCoordinates.longitude}
                 radiusMeters={shopCoordinates.radius}
               />
-              <a
-                href={SHOP_INFO.google_maps_link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block bg-gray-100 hover:bg-gray-200 text-gray-900 font-bold py-4 px-6 rounded-xl text-center transition-all shadow-md active:scale-95"
-              >
-                <div className="flex items-center justify-center space-x-2">
-                  <MapPin className="h-5 w-5" />
-                  <span>Directions & Opening Hours</span>
-                </div>
-              </a>
             </div>
           )}
         </div>
 
-        {['COLLECTED', 'COMPLETED'].includes(job.status) && (
-          <div>
-            <button
-              type="button"
-              onClick={openAftercare}
-              className="w-full rounded-xl bg-primary px-5 py-4 text-lg font-bold text-white hover:bg-primary-dark"
-            >
-              Get help with my repair
-            </button>
-            <p className="mt-2 text-center text-sm text-gray-600 dark:text-gray-300">
-              If something isn’t right, message us before making a trip.
-            </p>
+        {stage.aftercare && (
+          <CustomerAftercare
+            key={`aftercare-${resolvedToken}`}
+            token={resolvedToken}
+          />
+        )}
+        {stage.invoice && (
+          <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 shadow-sm">
+            <CustomerInvoice token={resolvedToken} />
           </div>
         )}
+        {reportPanel}
         <CustomerWorkUpdates token={resolvedToken} />
 
+        {localCollection && collectionQR}
+        {/* Repair Journey — simple vertical timeline */}
+        <section
+          aria-label="Repair progress"
+          className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm"
+        >
+          <h2 className="p-5 pb-3 font-bold text-gray-900 dark:text-white">
+            Your repair progress
+          </h2>
+          <div id="repair-journey" className="px-5 pb-1">
+            <div className="relative pl-1">
+              {statusSteps.map((step, index) => {
+                const isAgreedWaiting = displayStatus === '__AGREED_WAITING__'
+                const isCurrent = isAgreedWaiting
+                  ? false
+                  : step === displayStatus
+                const isCompleted = isAgreedWaiting
+                  ? index <= currentStepIndex
+                  : currentStepIndex >= 0
+                    ? index < currentStepIndex
+                    : false
+                const isUpNext =
+                  isAgreedWaiting && step === 'IN_REPAIR' && repairAgreed
+                const isDelayed =
+                  job.status === 'DELAYED' && step === displayStatus
+                const isAwaitingCustomerPause =
+                  job.status === 'AWAITING_CUSTOMER' && isCurrent
+                const stageTimestamp = statusTimestamps[step]
+                const isLast = index === statusSteps.length - 1
+
+                return (
+                  <div
+                    key={step}
+                    aria-current={isCurrent ? 'step' : undefined}
+                    className="flex items-start gap-3 pb-3 relative"
+                  >
+                    {/* Line */}
+                    {!isLast && (
+                      <div
+                        className={`absolute left-[7px] top-4 bottom-0 w-px ${isCompleted ? 'bg-green-400' : 'bg-gray-200 dark:bg-gray-700'}`}
+                      />
+                    )}
+
+                    {/* Dot */}
+                    <div
+                      className={`flex-shrink-0 w-3.5 h-3.5 rounded-full mt-1.5 relative z-10 ${
+                        isCompleted
+                          ? 'bg-green-500'
+                          : isCurrent
+                            ? isDelayed
+                              ? 'bg-red-500'
+                              : isAwaitingCustomerPause
+                                ? 'bg-amber-500'
+                                : 'bg-primary'
+                            : isUpNext
+                              ? 'bg-orange-400'
+                              : 'bg-gray-300 dark:bg-gray-600'
+                      }`}
+                    >
+                      {isCurrent &&
+                        !stage.newRepair &&
+                        !isDelayed &&
+                        !isAwaitingCustomerPause && (
+                          <div className="absolute inset-0 rounded-full bg-primary animate-ping opacity-75" />
+                        )}
+                    </div>
+
+                    {/* Text */}
+                    <div className="flex-1 -mt-0.5">
+                      <p
+                        className={`text-sm font-semibold ${
+                          isCurrent
+                            ? isDelayed
+                              ? 'text-red-600'
+                              : isAwaitingCustomerPause
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-primary'
+                            : isCompleted
+                              ? 'text-gray-900 dark:text-white'
+                              : isUpNext
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : 'text-gray-400 dark:text-gray-500'
+                        }`}
+                      >
+                        {
+                          JOB_STATUS_LABELS[
+                            step as keyof typeof JOB_STATUS_LABELS
+                          ]
+                        }
+                      </p>
+                      {isCurrent && (
+                        <p
+                          className={`text-xs mt-0.5 ${isAwaitingCustomerPause ? 'text-amber-600 dark:text-amber-400' : 'text-primary'}`}
+                        >
+                          {isAwaitingCustomerPause
+                            ? 'Paused here — waiting for your reply'
+                            : formatTimeSince(statusChangedAt)}
+                        </p>
+                      )}
+                      {isCompleted && stageTimestamp && (
+                        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+                          {formatStageTimestamp(stageTimestamp)}
+                        </p>
+                      )}
+                      {isUpNext && (
+                        <p className="text-xs text-orange-500 dark:text-orange-400 mt-0.5">
+                          Waiting to start
+                        </p>
+                      )}
+                      {diagnosticFinished &&
+                        step === 'DIAGNOSTIC' &&
+                        isCompleted && (
+                          <p className="text-xs text-green-600 dark:text-green-400 mt-0.5">
+                            {repairAgreed
+                              ? 'Agreed — starting soon'
+                              : 'Report ready'}
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </section>
+
+        {stage.newRepair && newRepairPanel}
         <TrackingOptions
           open={showOptions}
           onToggle={() => setShowOptions(!showOptions)}
         >
-          {['COLLECTED', 'COMPLETED'].includes(job.status) && (
-            <CustomerAftercare
-              compact
-              openRequest={aftercareOpenRequest}
-              key={`aftercare-${resolvedToken}`}
-              token={resolvedToken}
-            />
-          )}
-          <CustomerInvoice token={resolvedToken} />
-          <TrackingOption title="View diagnostic report" visible={hasReports}>
-            <CustomerDiagnosticReports
-              embedded
-              onAvailableChange={setHasReports}
-              endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`}
-            />
-          </TrackingOption>
+          {!stage.invoice && <CustomerInvoice token={resolvedToken} />}
           {job.status !== 'CANCELLED' && (
             <CustomerRepairContact
               compact
@@ -944,151 +1140,13 @@ export default function TrackingPageClient({
             <TrackingOption title="Payment details" visible={hasPaymentDetails}>
               <CustomerPaymentSummary
                 embedded
+                refreshKey={refreshKey}
                 token={resolvedToken}
                 onPayment={setPaymentSummary}
                 onAvailableChange={setHasPaymentDetails}
               />
             </TrackingOption>
           )}
-          {/* Repair Journey — simple vertical timeline */}
-          <div className="">
-            <button
-              type="button"
-              onClick={() => setShowJourney(!showJourney)}
-              aria-expanded={showJourney}
-              aria-controls="repair-journey"
-              className="w-full flex items-center justify-between gap-3 p-5 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
-            >
-              <span>
-                <span className="block font-bold text-gray-900 dark:text-white">
-                  Your repair journey
-                </span>
-                <span className="block mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  See all stages and recorded dates
-                </span>
-              </span>
-              {showJourney ? (
-                <ChevronUp className="h-5 w-5 text-gray-400" />
-              ) : (
-                <ChevronDown className="h-5 w-5 text-gray-400" />
-              )}
-            </button>
-            <div
-              id="repair-journey"
-              hidden={!showJourney}
-              className="px-5 pb-1"
-            >
-              <div className="relative pl-1">
-                {statusSteps.map((step, index) => {
-                  const isAgreedWaiting = displayStatus === '__AGREED_WAITING__'
-                  const isCurrent = isAgreedWaiting
-                    ? false
-                    : step === displayStatus
-                  const isCompleted = isAgreedWaiting
-                    ? index <= currentStepIndex
-                    : currentStepIndex >= 0
-                      ? index < currentStepIndex
-                      : false
-                  const isUpNext = isAgreedWaiting && step === 'IN_REPAIR'
-                  const isDelayed =
-                    job.status === 'DELAYED' && step === displayStatus
-                  const isAwaitingCustomerPause =
-                    job.status === 'AWAITING_CUSTOMER' && isCurrent
-                  const stageTimestamp = statusTimestamps[step]
-                  const isLast = index === statusSteps.length - 1
-
-                  return (
-                    <div
-                      key={step}
-                      className="flex items-start gap-3 pb-5 relative"
-                    >
-                      {/* Line */}
-                      {!isLast && (
-                        <div
-                          className={`absolute left-[7px] top-4 bottom-0 w-px ${isCompleted ? 'bg-green-400' : 'bg-gray-200 dark:bg-gray-700'}`}
-                        />
-                      )}
-
-                      {/* Dot */}
-                      <div
-                        className={`flex-shrink-0 w-3.5 h-3.5 rounded-full mt-1.5 relative z-10 ${
-                          isCompleted
-                            ? 'bg-green-500'
-                            : isCurrent
-                              ? isDelayed
-                                ? 'bg-red-500'
-                                : isAwaitingCustomerPause
-                                  ? 'bg-amber-500'
-                                  : 'bg-primary'
-                              : isUpNext
-                                ? 'bg-orange-400'
-                                : 'bg-gray-300 dark:bg-gray-600'
-                        }`}
-                      >
-                        {isCurrent &&
-                          !isDelayed &&
-                          !isAwaitingCustomerPause && (
-                            <div className="absolute inset-0 rounded-full bg-primary animate-ping opacity-75" />
-                          )}
-                      </div>
-
-                      {/* Text */}
-                      <div className="flex-1 -mt-0.5">
-                        <p
-                          className={`text-sm font-semibold ${
-                            isCurrent
-                              ? isDelayed
-                                ? 'text-red-600'
-                                : isAwaitingCustomerPause
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-primary'
-                              : isCompleted
-                                ? 'text-gray-900 dark:text-white'
-                                : isUpNext
-                                  ? 'text-orange-600 dark:text-orange-400'
-                                  : 'text-gray-400 dark:text-gray-500'
-                          }`}
-                        >
-                          {
-                            JOB_STATUS_LABELS[
-                              step as keyof typeof JOB_STATUS_LABELS
-                            ]
-                          }
-                        </p>
-                        {isCurrent && (
-                          <p
-                            className={`text-xs mt-0.5 ${isAwaitingCustomerPause ? 'text-amber-600 dark:text-amber-400' : 'text-primary'}`}
-                          >
-                            {isAwaitingCustomerPause
-                              ? 'Paused here — waiting for your reply'
-                              : formatTimeSince(statusChangedAt)}
-                          </p>
-                        )}
-                        {isCompleted && stageTimestamp && (
-                          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-                            {formatStageTimestamp(stageTimestamp)}
-                          </p>
-                        )}
-                        {isUpNext && (
-                          <p className="text-xs text-orange-500 dark:text-orange-400 mt-0.5">
-                            Waiting to start
-                          </p>
-                        )}
-                        {repairAgreed &&
-                          step === 'DIAGNOSTIC' &&
-                          isCompleted && (
-                            <p className="text-xs text-green-600 dark:text-green-400 mt-0.5">
-                              Agreed — starting soon
-                            </p>
-                          )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          </div>
-
           {/* Activity Log — Expandable */}
           {activityLog.length > 0 && (
             <div className="">
@@ -1137,95 +1195,9 @@ export default function TrackingPageClient({
             </div>
           )}
 
-          {/* QR Code — Expandable */}
-          {!['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && (
-            <div className="">
-              <button
-                type="button"
-                aria-expanded={showQRCode}
-                aria-controls="collection-qr"
-                onClick={() => setShowQRCode(!showQRCode)}
-                className="w-full p-5 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-              >
-                <div className="flex items-center">
-                  <QrCode className="h-6 w-6 text-primary mr-3" />
-                  <span className="font-bold text-gray-900 dark:text-white">
-                    Collection QR Code
-                  </span>
-                </div>
-                {showQRCode ? (
-                  <ChevronUp className="h-5 w-5 text-gray-400" />
-                ) : (
-                  <ChevronDown className="h-5 w-5 text-gray-400" />
-                )}
-              </button>
-              {showQRCode && (
-                <div
-                  id="collection-qr"
-                  className="px-6 pb-6 text-center border-t border-gray-100 dark:border-gray-700"
-                >
-                  <p className="text-sm text-gray-600 mb-4 mt-4">
-                    Keep this code handy for collection. Please wait until we
-                    confirm your device is ready.
-                  </p>
-                  <div className="flex justify-center mb-4">
-                    <div className="bg-white p-4 rounded-xl shadow-inner border-2 border-gray-100">
-                      <QRCodeDisplay
-                        value={shortTrackingLink(shortToken)}
-                        size={200}
-                      />
-                    </div>
-                  </div>
-                  <p className="text-xs text-gray-500">
-                    Save this page or take a screenshot for easy access
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Bottom section — Questions about your repair? */}
-          <TrackingOption title="Contact the shop">
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400 text-center mb-2">
-                If the link stops working or anything is unclear, please text us
-                before making a trip.
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <a
-                  href={SHOP_INFO.google_maps_link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 bg-gray-50 dark:bg-gray-700 rounded-xl p-4 transition-all active:scale-95 hover:bg-gray-100 dark:hover:bg-gray-600"
-                >
-                  <MapPin className="h-5 w-5 text-primary flex-shrink-0" />
-                  <div>
-                    <p className="font-bold text-gray-900 dark:text-white text-sm">
-                      Directions & Opening Hours
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      View on Google Maps
-                    </p>
-                  </div>
-                </a>
-                <a
-                  href={`sms:${SHOP_INFO.phone}`}
-                  className="flex items-center gap-3 bg-gray-50 dark:bg-gray-700 rounded-xl p-4 transition-all active:scale-95 hover:bg-gray-100 dark:hover:bg-gray-600"
-                >
-                  <MessageSquare className="h-5 w-5 text-primary flex-shrink-0" />
-                  <div>
-                    <p className="font-bold text-gray-900 dark:text-white text-sm">
-                      Have a question? Text us
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Link not working, or need help? Tell us here
-                    </p>
-                  </div>
-                </a>
-              </div>
-            </div>
-          </TrackingOption>
+          {!localCollection && collectionQR}
         </TrackingOptions>
+        <TrackingShopContact share={stage.newRepair} />
       </main>
     </div>
   )
