@@ -7,10 +7,14 @@ export default function CustomerDiagnosticReports({
   endpoint,
   embedded = false,
   onAvailableChange,
+  onPublishedChange,
+  refreshKey = 0,
 }: {
   endpoint: string
   embedded?: boolean
   onAvailableChange?: (available: boolean) => void
+  onPublishedChange?: (report: DiagnosticReport | null) => void
+  refreshKey?: number
 }) {
   const [reports, setReports] = useState<DiagnosticReport[]>([])
   const [error, setError] = useState('')
@@ -35,11 +39,12 @@ export default function CustomerDiagnosticReports({
     load()
     const timer = setInterval(load, 30000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [load, refreshKey])
 
   useEffect(() => {
     onAvailableChange?.(reports.length > 0 || !!error)
-  }, [reports.length, error, onAvailableChange])
+    onPublishedChange?.(reports[0] || null)
+  }, [reports, error, onAvailableChange, onPublishedChange])
 
   async function download(report: DiagnosticReport) {
     setDownloading(true)

@@ -37,7 +37,7 @@ export default function DiagnosticReportEditor({ job, onUpdate, onSendMessage }:
       const res = await fetch('/api/jobs/diagnostic-reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...report, jobId: job.id, action }) })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Report could not be saved.')
-      setMessage(data.legacyDraft ? 'Private findings saved. Apply the database migration to save all report sections and publish.' : action === 'publish' ? 'Published — available on customer tracking now.' : 'Draft saved — private to staff. The last published version remains available.')
+      setMessage(data.legacyDraft ? 'Private findings saved. Apply the database migration to save all report sections and publish.' : action === 'publish' ? 'Published — available on customer tracking now.' : 'Draft saved — private to staff. Choose Publish to Customer when it is ready to share. Any previously published version stays visible.')
       if (action === 'publish') { setVersions(v => v + 1); setPublished(report) }
       onUpdate?.()
     } catch (e) { setError((e as Error).message) }
@@ -46,8 +46,8 @@ export default function DiagnosticReportEditor({ job, onUpdate, onSendMessage }:
   if (loading) return <p>Loading diagnostic report…</p>
   const fields = [['title', 'Report title'], ['report_text', 'Diagnostic findings'], ['conclusion', 'Technician’s conclusion (optional)'], ['recommendations', 'Recommendations (optional)'], ['outcome', 'Repair outcome (optional)']] as const
   return <div className="space-y-4">
-    <p className="text-sm text-gray-600 dark:text-gray-300">Drafts are private. Publish only customer-facing findings. Internal technician notes are kept separately.</p>
-    <p className="text-sm font-semibold">{versions ? `${versions} published version(s) retained` : 'No published report yet'}</p>
+    <p className="text-sm text-gray-600 dark:text-gray-300">Saving a draft keeps it private. Choose “Publish to Customer” to show a report button on their tracking page. Publishing a report does not mark the repair ready for collection. Internal technician notes are kept separately.</p>
+    <p role="status" className={`rounded-xl p-3 text-sm font-semibold ${published ? 'bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-200' : 'bg-amber-50 text-amber-900 dark:bg-amber-900/20 dark:text-amber-200'}`}>{published ? 'Customer tracking: a published report is visible.' : 'Customer tracking: no report is visible yet. Use Publish to Customer when it is ready to share.'} {versions > 0 && `${versions} published version(s) retained.`}</p>
     {!migrationReady && <p role="status" className="text-amber-700">Database setup is pending. You can still save private findings; publishing and the other report sections will be available after the migration.</p>}
     {fields.map(([key, label]) => <label key={key} className="block text-sm font-semibold text-gray-800 dark:text-gray-200">{label}
       <textarea disabled={saving || loadFailed || (!migrationReady && key !== 'report_text')} rows={key === 'report_text' ? 8 : key === 'title' ? 1 : 3} maxLength={key === 'title' ? 200 : 50000} value={report[key]}
