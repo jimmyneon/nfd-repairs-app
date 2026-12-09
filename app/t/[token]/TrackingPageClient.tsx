@@ -159,12 +159,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
       }
     } catch (e) {
       console.error('[tracking] Failed to load job:', e)
-    }
-
-    setLoading(false)
-
-    if (showSpinner) {
-      setTimeout(() => setIsRefreshing(false), 800)
+    } finally {
+      setLoading(false)
+      // Also release Refresh after an expired link or a failed read.
+      if (showSpinner) setTimeout(() => setIsRefreshing(false), 800)
     }
   }, [resolvedToken, bookingChanged?.linkChanged])
 
