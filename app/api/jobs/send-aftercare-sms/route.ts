@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
-import { shortReviewLink } from '@/lib/utils'
+import { serviceAftercareMessage } from '@/lib/repair-aftercare-message'
 import { createServiceClient, supabaseRetry, sendSms } from '@/lib/resilience'
 import { sendEmail } from '@/lib/email'
 import { requireStaffOrCron } from '@/lib/api-auth'
@@ -43,30 +42,14 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (!['COLLECTED', 'COMPLETED'].includes(job.status)) return NextResponse.json({ success: true, skipped: true, message: 'Repair is still active; aftercare is available after collection.' })
+
     // Check if already sent
     if (job.aftercare_sms_sent_at) {
       return NextResponse.json({
         success: false,
         message: 'Aftercare SMS already sent for this job',
         alreadySent: true
-      })
-    }
-
-    // Check if review request was disabled
-    if (job.skip_review_request) {
-      return NextResponse.json({
-        success: false,
-        message: 'Review request disabled for this job',
-        skipped: true
-      })
-    }
-
-    // Check if customer was flagged as sensitive/awkward
-    if (job.customer_flag === 'sensitive' || job.customer_flag === 'awkward') {
-      return NextResponse.json({
-        success: false,
-        message: `Aftercare skipped - customer flagged as ${job.customer_flag}`,
-        skipped: true
       })
     }
 
@@ -79,33 +62,7 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    // Build the aftercare SMS
-    const firstName = getFirstName(job.customer_name)
-    const aftercareReviewLink = shortReviewLink(job.job_ref)
-
-    // Fetch the AFTERCARE_CHECKIN template
-    const { data: aftercareTemplate } = await supabase
-      .from('sms_templates')
-      .select('*')
-      .eq('key', 'AFTERCARE_CHECKIN')
-      .eq('is_active', true)
-      .single()
-
-    let aftercareBody: string
-    if (aftercareTemplate && aftercareTemplate.body) {
-      aftercareBody = renderSmsTemplate(aftercareTemplate.body, {
-        first_name: firstName,
-        customer_name: job.customer_name,
-        device_make: job.device_make || '',
-        device_model: safeDeviceLabel(job.device_make, job.device_model),
-        device_summary: safeDeviceLabel(job.device_make, job.device_model),
-        job_ref: job.job_ref,
-        review_link: aftercareReviewLink,
-      })
-    } else {
-      // Fallback if template not in database
-      aftercareBody = `Hi ${firstName},\n\nJust checking in — how is your ${job.device_model} getting on? Any issues, please reply with what is happening before bringing it back. Messaging first is usually quickest: we can advise you and arrange any parts before you make a trip.\n\nA quick review really helps us →\n${aftercareReviewLink}\n\nNFD Repairs`
-    }
+    const aftercareBody = serviceAftercareMessage(job)
 
     // Guard: don't send empty SMS
     if (!aftercareBody || !aftercareBody.trim()) {

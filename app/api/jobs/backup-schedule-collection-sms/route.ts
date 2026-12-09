@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { canBackfillCollectionMessage } from '@/lib/repair-aftercare-message'
 import { createClient } from '@supabase/supabase-js'
 
 export const maxDuration = 300;
@@ -56,16 +57,17 @@ async function runBackupSchedule() {
     // Include COMPLETED to catch jobs that were auto-closed before review was scheduled
     // Only look at jobs updated in the last 14 days to avoid scheduling very old jobs
     const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString()
-    const { data: jobs } = await supabase
+    const { data: candidates, error: candidateError } = await supabase
       .from('jobs')
-      .select('id, job_ref, repair_outcome')
+      .select('id, job_ref, repair_outcome, skip_review_request, customer_flag, collected_at, closed_at')
       .in('status', ['COLLECTED', 'COMPLETED'])
       .is('post_collection_sms_scheduled_at', null)
       .is('post_collection_sms_sent_at', null)
-      .is('skip_review_request', false)
-      .or('customer_flag.is.null,customer_flag.neq.sensitive,customer_flag.neq.awkward')
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
       .gte('updated_at', fourteenDaysAgo)
+
+    if (candidateError) return NextResponse.json({ error: 'Failed to find collection follow-ups' }, { status: 500 })
+    const jobs = (candidates || []).filter(canBackfillCollectionMessage)
 
     if (!jobs || jobs.length === 0) {
       // Aftercare SMS is now manual-only — no automatic scheduling
@@ -79,8 +81,9 @@ async function runBackupSchedule() {
         .is('review_reminder_sms_scheduled_at', null)
         .is('review_reminder_sms_sent_at', null)
         .not('post_collection_sms_sent_at', 'is', null)
+        .not('last_review_platform_requested', 'is', null)
         .is('skip_review_request', false)
-        .or('customer_flag.is.null,customer_flag.neq.sensitive,customer_flag.neq.awkward')
+        .or('customer_flag.is.null,customer_flag.not.in.(sensitive,awkward)')
         .or('repair_outcome.is.null,repair_outcome.eq.repaired')
 
       let reminderCount = 0
@@ -135,8 +138,9 @@ async function runBackupSchedule() {
       .is('review_reminder_sms_scheduled_at', null)
       .is('review_reminder_sms_sent_at', null)
       .not('post_collection_sms_sent_at', 'is', null)
+        .not('last_review_platform_requested', 'is', null)
       .is('skip_review_request', false)
-      .or('customer_flag.is.null,customer_flag.neq.sensitive,customer_flag.neq.awkward')
+      .or('customer_flag.is.null,customer_flag.not.in.(sensitive,awkward)')
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
 
     let reminderCount = 0

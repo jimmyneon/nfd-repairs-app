@@ -1,9 +1,11 @@
 import { Job } from './types-v3'
+import { reviewRequestsAllowed } from './repair-aftercare-message'
 import { getFirstName } from './sms-template'
 
 export interface PostCollectionEmailData {
   job: Job
   googleReviewLink: string
+  includeReview?: boolean
 }
 
 /**
@@ -154,6 +156,7 @@ export function generatePostCollectionEmail(data: PostCollectionEmailData): {
 } {
   const { job, googleReviewLink } = data
   const firstName = getFirstName(job.customer_name)
+  const includeReview = reviewRequestsAllowed(job) && data.includeReview !== false
   const crossSell = getCrossSellContent(job.device_make, job.device_model)
 
   const subject = `Thanks for choosing us - ${job.job_ref}`
@@ -193,15 +196,15 @@ export function generatePostCollectionEmail(data: PostCollectionEmailData): {
               <div style="background-color: #F0FDF4; border-left: 4px solid #009B4D; border-radius: 8px; padding: 20px; margin: 25px 0;">
                 <h3 style="color: #009B4D; margin: 0 0 12px 0; font-size: 18px; font-weight: bold;">Need Help?</h3>
                 <p style="color: #166534; margin: 0; font-size: 15px; line-height: 1.6;">
-                  If you notice any problems at all with your repair, please don't hesitate to get in touch. Just reply to this email or give us a call, and we'll sort it out straight away.
+                  If something doesn't seem right, please reply to this email with what's happening before making a trip. Messaging first is usually quickest: we can advise you and arrange the next step, including any warranty check. If we need to see your device, we'll arrange that with you. Once it's back with us, please wait for a new ready-to-collect message before coming to collect.
                 </p>
               </div>
 
-              <!-- Review Request -->
+              ${includeReview ? `<!-- Review Request -->
               <div style="background-color: #EFF6FF; border: 2px solid #3B82F6; border-radius: 8px; padding: 25px; margin: 25px 0; text-align: center;">
-                <h3 style="color: #1E40AF; margin: 0 0 15px 0; font-size: 20px; font-weight: bold;">Everything Working Well?</h3>
+                <h3 style="color: #1E40AF; margin: 0 0 15px 0; font-size: 20px; font-weight: bold;">Share Your Experience</h3>
                 <p style="color: #1E3A8A; margin: 0 0 20px 0; font-size: 15px; line-height: 1.6;">
-                  A 5-star Google review helps our small business so much. It takes less than a minute.
+                  If you have a moment, we'd appreciate an honest review of your experience. It helps other customers find us.
                 </p>
                 <a href="${googleReviewLink}" style="display: inline-block; background-color: #3B82F6; color: #ffffff; padding: 14px 35px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px; box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);">
                   Leave a Google Review
@@ -243,6 +246,8 @@ export function generatePostCollectionEmail(data: PostCollectionEmailData): {
                   Get in Touch
                 </a>
               </div>
+
+              ` : ''}
 
               <!-- Footer Note -->
               <div style="border-top: 1px solid #E5E7EB; padding-top: 20px; margin-top: 30px;">
@@ -286,10 +291,10 @@ Hi ${firstName},
 Thanks again for choosing New Forest Device Repairs for your ${job.device_make} ${job.device_model} repair.
 
 NEED HELP?
-If you notice any problems at all with your repair, please don't hesitate to get in touch. Just reply to this email or give us a call, and we'll sort it out straight away.
+If something doesn't seem right, please reply to this email with what's happening before making a trip. Messaging first is usually quickest: we can advise you and arrange the next step, including any warranty check. If we need to see your device, we'll arrange that with you. Once it's back with us, please wait for a new ready-to-collect message before coming to collect.
 
-EVERYTHING WORKING WELL?
-A 5-star Google review helps our small business so much. It takes less than a minute.
+${includeReview ? `SHARE YOUR EXPERIENCE
+If you have a moment, we'd appreciate an honest review of your experience. It helps other customers find us.
 
 Leave a Google review here: ${googleReviewLink}
 
@@ -301,7 +306,7 @@ ${service.description}
 `).join('\n')}
 
 Got another device that needs fixing?
-Get in touch: https://nfdr.uk/start
+Get in touch: https://nfdr.uk/start` : ''}
 
 ---
 Job Reference: ${job.job_ref}

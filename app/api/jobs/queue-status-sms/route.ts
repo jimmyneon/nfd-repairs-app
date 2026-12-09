@@ -105,9 +105,9 @@ export async function POST(request: NextRequest) {
 
     // Special handling for COMPLETED status - if no review request was sent at COLLECTED,
     // trigger it now (covers cases where COLLECTED was skipped via manual status change)
-    if (status === 'COMPLETED' && !job.post_collection_sms_sent_at && !job.skip_review_request) {
+    if (status === 'COMPLETED' && !job.post_collection_sms_sent_at) {
       // Only trigger if customer isn't flagged and repair was fixed (or outcome not set)
-      const shouldSendReview = job.customer_flag !== 'sensitive' && job.customer_flag !== 'awkward' && job.repair_outcome !== 'unrepaired'
+      const shouldSendReview = job.repair_outcome !== 'unrepaired'
       
       if (shouldSendReview) {
         try {

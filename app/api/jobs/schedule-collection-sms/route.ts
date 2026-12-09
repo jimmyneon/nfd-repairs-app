@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { reviewRequestsAllowed } from '@/lib/repair-aftercare-message'
 import { requireStaffOrCron } from '@/lib/api-auth'
 
 export const maxDuration = 300;
@@ -8,8 +9,8 @@ export const maxDuration = 300;
  * POST /api/jobs/schedule-collection-sms
  * Called when job status changes to COLLECTED or COMPLETED.
  *
- * 1. Schedules review request SMS for 6pm evening (via cron GET handler on send-collection-sms)
- * 2. Schedules aftercare SMS (with review link) for 3 days later
+ * 1. Schedules a collection follow-up (with optional review request) for 6pm (via cron GET handler on send-collection-sms)
+ * 2. Keeps separate aftercare check-ins manual-only
  * 3. Schedules review reminder SMS for 5 days later (only sent if no review clicked)
  * 4. Schedules post-collection email for same evening as SMS
  */
@@ -46,40 +47,16 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Check if review request should be skipped
-    if (job.skip_review_request) {
-      console.log(`Review request disabled for job ${job.job_ref}`)
-      return NextResponse.json({
-        success: true,
-        message: 'Review request disabled for this job',
-        skipped: true
-      })
-    }
+    if (!['COLLECTED', 'COMPLETED'].includes(job.status)) return NextResponse.json({ success: true, skipped: true, message: 'Repair is still active' })
 
-    // Check if customer is flagged as sensitive/awkward
-    if (job.customer_flag === 'sensitive' || job.customer_flag === 'awkward') {
-      console.log(`Review request skipped for ${job.customer_flag} customer: ${job.job_ref}`)
-      await supabase
-        .from('job_events')
-        .insert({
-          job_id: jobId,
-          type: 'SYSTEM',
-          message: `Post-collection SMS skipped - customer flagged as ${job.customer_flag}`
-        })
-
-      return NextResponse.json({
-        success: true,
-        message: `Review request skipped - customer flagged as ${job.customer_flag}`,
-        skipped: true
-      })
-    }
+    const includeReview = reviewRequestsAllowed(job)
 
     // Check repair outcome - skip all post-collection SMS if not fixed
     if (job.repair_outcome === 'unrepaired') {
       console.log(`Post-collection SMS skipped - device not fixed: ${job.job_ref}`)
       await supabase.from('job_events').insert({
         job_id: jobId, type: 'SYSTEM',
-        message: 'Post-collection SMS skipped - device was not fixed'
+        message: 'Collection follow-up skipped - device was not fixed'
       })
       return NextResponse.json({ success: true, message: 'Skipped - device not fixed', skipped: true })
     }
@@ -95,9 +72,9 @@ export async function POST(request: NextRequest) {
         .from('jobs')
         .update({ post_collection_sms_scheduled_at: reviewTime.toISOString() })
         .eq('id', jobId)
-      eventMessages.push(`Review SMS scheduled for ${reviewTime.toLocaleString()}`)
+      eventMessages.push(`Collection follow-up scheduled for ${reviewTime.toLocaleString()}`)
     } else if (job.post_collection_sms_sent_at) {
-      eventMessages.push('Review SMS already sent')
+      eventMessages.push('Collection follow-up already sent')
     }
 
     // Schedule remaining follow-up SMS and email
@@ -107,7 +84,7 @@ export async function POST(request: NextRequest) {
     // No automatic scheduling — too many messages were being sent
 
     // 3. Schedule review reminder SMS for 5 days later (if not already scheduled)
-    if (!job.review_reminder_sms_scheduled_at) {
+    if (includeReview && !job.review_reminder_sms_scheduled_at && !job.review_reminder_sms_sent_at) {
       const reviewReminderTime = calculateReviewReminderTime()
       updates.review_reminder_sms_scheduled_at = reviewReminderTime.toISOString()
       eventMessages.push(`Review reminder scheduled for ${reviewReminderTime.toLocaleString()}`)

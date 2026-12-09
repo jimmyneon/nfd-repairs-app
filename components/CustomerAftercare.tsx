@@ -32,7 +32,7 @@ export default function CustomerAftercare({ token }: { token: string }) {
   const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-3 text-gray-900 dark:text-white'
   return <section className="rounded-2xl border-2 border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 md:p-6 shadow-lg space-y-4" aria-label="Warranty and aftercare">
     <h2 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-white"><ShieldCheck className="h-6 w-6 text-primary" /> Need help with your repair?</h2>
-    <p className="text-sm text-gray-700 dark:text-gray-300">If something doesn’t seem right, send us a message before making a trip. It’s usually the quickest way to help: we can talk it through, check the repair and arrange any parts you might need.</p>
+    <p className="text-sm text-gray-700 dark:text-gray-300">If something doesn’t seem right, send us a message before making a trip. It’s usually the quickest way to help: we can talk it through and arrange the next step, including any warranty check. If your device comes back to us, please wait for a new ready-to-collect message before coming to collect.</p>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-full rounded-xl bg-primary px-5 py-4 text-lg font-bold text-white hover:bg-primary-dark">Get help with my repair</button>
     {open && (ticketRef ? <div role="status" className="rounded-xl bg-green-50 dark:bg-green-900/30 p-4 text-green-900 dark:text-green-200">
       <p className="font-bold">Thanks — we’ve got your message.</p><p className="mt-1">Reference: {ticketRef}</p>

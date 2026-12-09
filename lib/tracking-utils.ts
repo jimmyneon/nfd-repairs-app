@@ -892,7 +892,7 @@ export function getReassuranceMessage(
     if (tier === 'frequent') {
       return "Parts are still on their way — we check deliveries daily and will update this page when they arrive."
     }
-    return "Parts are on their way — we'll update this page when they arrive and start your repair straight away."
+    return "Parts are on their way — we'll update this page when they arrive and arrange the repair."
   }
 
   // PARTS_ARRIVED — message depends on whether device is in shop
@@ -904,7 +904,7 @@ export function getReassuranceMessage(
     if (tier === 'first') {
       return `Good news — your parts have arrived! Bring your device in whenever suits you and we'll get started. ${estimate.display} once we start.`
     }
-    return "Parts have arrived! Bring your device in during opening hours and we'll get started straight away."
+    return "Parts have arrived! Bring your device in during opening hours and we'll book it in for repair."
   }
 
   // AWAITING_CUSTOMER — repair is paused until the customer replies
@@ -914,7 +914,7 @@ export function getReassuranceMessage(
 
   // Payment options are linked by the tracking page using this repair's token.
   if (status === 'AWAITING_DEPOSIT') {
-    return 'We need to order your parts. Choose a deposit (deducted from the total), or full payment with card or eligible Klarna.'
+    return 'To get your parts order started, you can arrange a deposit below. It comes off your total. Full payment by card or eligible Klarna is available too.'
   }
 
   // AWAITING_DEVICE — parts in stock, waiting for customer to bring device

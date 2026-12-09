@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { getFirstName, renderSmsTemplate } from '@/lib/sms-template'
+import { CUSTOMER_MESSAGE_TEMPLATES } from '@/lib/customer-message-templates'
+import { SHOP_INFO } from '@/lib/constants'
+import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { requireStaffUser } from '@/lib/api-auth'
 import { sendSms, isSmsConfigured } from '@/lib/resilience'
 
@@ -59,17 +61,13 @@ export async function POST(request: NextRequest) {
         .eq('is_active', true)
         .single()
 
-      const fallbackTemplates: Record<string, string> = {
-        WARRANTY_APPROVED: 'Hi {first_name}! 👋\n\nGood news — we have approved your warranty request for your {device_model} ✅\n\nPlease bring it in when convenient.\n\nRef: {ticket_ref}\nNFD Repairs',
-        WARRANTY_APPROVED_PARTS: 'Hi {first_name}! 👋\n\nGood news — we have approved your warranty request for your {device_model} ✅\n\nWe need to order parts and will text when they arrive.\n\nRef: {ticket_ref}\nNFD Repairs',
-        WARRANTY_DECLINED: 'Hi {first_name} 👋\n\nWe have reviewed your warranty request for your {device_model}.\n\nUnfortunately this issue is not covered: {decline_reason}\n\nPlease reply if you would like a paid repair quote.\n\nNFD Repairs',
-      }
-
-      smsBody = renderSmsTemplate(template?.body || fallbackTemplates[templateKey] || '', {
+      smsBody = renderSmsTemplate(template?.body || CUSTOMER_MESSAGE_TEMPLATES[templateKey] || '', {
         customer_name: ticketData.customer_name,
         first_name: getFirstName(ticketData.customer_name),
         device_make: '',
         device_model: ticketData.device_model || 'device',
+        device_summary: safeDeviceLabel('', ticketData.device_model),
+        google_maps_link: SHOP_INFO.google_maps_link,
         ticket_ref: ticketData.ticket_ref,
         ...variables,
       })

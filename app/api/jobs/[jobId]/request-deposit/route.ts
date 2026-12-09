@@ -107,7 +107,7 @@ export async function POST(
         })
       } else {
         // Fallback if template not in database — concise, explains why deposit is needed
-        smsMessage = `Hi ${firstName}!\n\nWe need to order parts for your ${job.device_model || 'device'} repair.\n\nTo get the order started, we just need a £${depositAmount} deposit.\n\nThe deposit comes off your total. Or pay in full by card or Klarna where eligible. If you choose the deposit, pay the remaining balance cash/card on collection.\n\nPay online here:\n${depositUrl}\n\nPayment is confirmed automatically.\n\nNFD Repairs`
+        smsMessage = `Hi ${firstName}!\n\nWe need to order parts for your ${job.device_model || 'device'} repair.\n\nTo get the order started, could you please arrange a £${depositAmount} deposit?\n\nThe deposit comes off your total. Or pay in full by card or Klarna where eligible. With a deposit, the remaining balance is payable by cash or card on collection.\n\nYou can choose here:\n${depositUrl}\n\nPayment is confirmed automatically.\n\nNFD Repairs`
       }
 
       if (job.customer_phone && String(job.customer_phone).trim()) {

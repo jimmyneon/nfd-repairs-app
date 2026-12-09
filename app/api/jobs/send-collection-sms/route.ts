@@ -5,6 +5,8 @@ import { sendEmail } from '@/lib/email'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { shortTrackingLink, shortReviewLink, getAppUrl } from '@/lib/utils'
 import { createServiceClient, supabaseRetry, sendSms, sendViaMacroDroid, isWithinUKSendingHours } from '@/lib/resilience'
+import { CUSTOMER_MESSAGE_TEMPLATES } from '@/lib/customer-message-templates'
+import { reviewRequestsAllowed, serviceAftercareMessage } from '@/lib/repair-aftercare-message'
 import { normaliseUkPhoneForLookup } from '@/lib/phone-lookup'
 
 // Allow up to 5 minutes for the cron handler (it has 30s delays between sends)
@@ -45,6 +47,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (!['COLLECTED', 'COMPLETED'].includes(job.status)) return NextResponse.json({ success: true, skipped: true, message: 'Repair is still active; collection follow-up deferred.' })
+
     // Retry each channel independently. A failed SMS must never resend an
     // email that already succeeded (and vice versa). Staff can still resend
     // deliberately using the existing manual override.
@@ -76,31 +80,7 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    // Check if review request was disabled after scheduling
-    if (job.skip_review_request) {
-      await supabase.from('jobs').update({
-        post_collection_sms_sent_at: new Date().toISOString(),
-        post_collection_sms_delivery_status: 'SKIPPED_REVIEW_DISABLED',
-      }).eq('id', jobId)
-      return NextResponse.json({
-        success: false,
-        message: 'Review request disabled for this job',
-        skipped: true
-      })
-    }
-
-    // Check if customer was flagged as sensitive/awkward after scheduling
-    if (job.customer_flag === 'sensitive' || job.customer_flag === 'awkward') {
-      await supabase.from('jobs').update({
-        post_collection_sms_sent_at: new Date().toISOString(),
-        post_collection_sms_delivery_status: `SKIPPED_${job.customer_flag.toUpperCase()}`,
-      }).eq('id', jobId)
-      return NextResponse.json({
-        success: false,
-        message: `Review skipped - customer flagged as ${job.customer_flag}`,
-        skipped: true
-      })
-    }
+    let includeReview = reviewRequestsAllowed(job)
 
     // The review link is now a single landing page that shows all platforms
     // The ref parameter is the job_ref so the page can track which platforms were clicked
@@ -114,13 +94,7 @@ export async function POST(request: NextRequest) {
       selectedPlatform = PLATFORM_ORDER.find(p => !completedPlatforms.includes(p)) || 'all_done'
     }
 
-    if (selectedPlatform === 'all_done') {
-      return NextResponse.json({
-        success: false,
-        message: 'All review platforms completed',
-        skipped: true,
-      })
-    }
+    if (selectedPlatform === 'all_done') includeReview = false
 
     const events: any[] = []
     let smsDeliveryStatus = job.post_collection_sms_delivery_status || 'SKIPPED'
@@ -149,7 +123,9 @@ export async function POST(request: NextRequest) {
 
       // Build SMS message from template, or fall back to hardcoded default
       let smsBody: string
-      if (reviewTemplate && reviewTemplate.body) {
+      if (!includeReview) {
+        smsBody = serviceAftercareMessage(job)
+      } else if (reviewTemplate && reviewTemplate.body) {
         smsBody = renderSmsTemplate(reviewTemplate.body, {
           first_name: firstName,
           customer_name: job.customer_name,
@@ -162,7 +138,7 @@ export async function POST(request: NextRequest) {
         })
       } else {
         // Fallback if template not in database
-        smsBody = `Hi ${firstName}!\n\nHope you are happy with your ${job.device_model || 'device'} repair!\n\nIf so, a 5-star Google review would mean the world to our small business:\n\nIt takes 60 seconds — just tap here:\n${reviewLink}\n\nIf anything is not right, please text us — we will sort it.\n\nNFD Repairs`
+        smsBody = renderSmsTemplate(CUSTOMER_MESSAGE_TEMPLATES.POST_COLLECTION_REVIEW, { first_name: firstName, device_summary: safeDeviceLabel(job.device_make, job.device_model), tracking_link: shortTrackingLink(job.short_token || job.tracking_token), review_link: reviewLink })
       }
 
       // SMS configuration/template failures must not block an email-only retry.
@@ -177,12 +153,12 @@ export async function POST(request: NextRequest) {
         ...(smsResult.ok ? { post_collection_sms_sent_at: new Date().toISOString() } : {}),
         post_collection_sms_delivery_status: smsDeliveryStatus,
         post_collection_sms_body: smsBody,
-        last_review_platform_requested: selectedPlatform,
+        ...(includeReview ? { last_review_platform_requested: selectedPlatform } : {}),
       })
       events.push({
         job_id: jobId,
         type: 'SYSTEM',
-        message: `Post-collection SMS ${smsDeliveryStatus.toLowerCase()}: ${selectedPlatform} review request`,
+        message: `Post-collection SMS ${smsDeliveryStatus.toLowerCase()}: ${includeReview ? `${selectedPlatform} review request and aftercare` : 'aftercare guidance (no review request)'}`,
       })
     }
 
@@ -190,7 +166,8 @@ export async function POST(request: NextRequest) {
     if (shouldSendEmail) {
       let emailTemplate = generatePostCollectionEmail({
         job,
-        googleReviewLink: reviewLink
+        googleReviewLink: reviewLink,
+        includeReview
       })
 
       const invoiceEmail = await repairInvoiceEmail(supabase, job, emailTemplate)
@@ -213,7 +190,7 @@ export async function POST(request: NextRequest) {
       events.push({
         job_id: jobId,
         type: 'SYSTEM',
-        message: `Post-collection email ${emailDeliveryStatus.toLowerCase()}: Review request with cross-sell content`,
+        message: `Post-collection email ${emailDeliveryStatus.toLowerCase()}: Aftercare guidance${includeReview ? ' and review request' : ' (no review request)'}`,
       })
     }
 
@@ -310,18 +287,18 @@ export async function GET(request: NextRequest) {
       .not('post_collection_sms_scheduled_at', 'is', null)
       .or('post_collection_sms_sent_at.is.null,and(post_collection_sms_delivery_status.eq.SENT,post_collection_email_sent_at.is.null,post_collection_email_delivery_status.eq.FAILED,customer_email.not.is.null,customer_email.neq."")')
       .lte('post_collection_sms_scheduled_at', new Date().toISOString())
+      .in('status', ['COLLECTED', 'COMPLETED'])
       .order('post_collection_sms_scheduled_at', { ascending: true })
 
     // Also get jobs with scheduled aftercare SMS that haven't been sent yet
-    // (exclude flagged/skipped customers and unrepaired devices)
+    // Service guidance is independent of review settings.
     const { data: aftercareJobs, error: aftercareError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_phone, customer_name, device_make, device_model, aftercare_sms_delivery_status')
+      .select('id, job_ref, customer_phone, customer_name, device_make, device_model, short_token, tracking_token, aftercare_sms_delivery_status')
       .not('aftercare_sms_scheduled_at', 'is', null)
       .is('aftercare_sms_sent_at', null)
       .lte('aftercare_sms_scheduled_at', new Date().toISOString())
-      .is('skip_review_request', false)
-      .or('customer_flag.is.null,customer_flag.neq.sensitive,customer_flag.neq.awkward')
+      .in('status', ['COLLECTED', 'COMPLETED'])
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
       .order('aftercare_sms_scheduled_at', { ascending: true })
 
@@ -333,8 +310,9 @@ export async function GET(request: NextRequest) {
       .not('review_reminder_sms_scheduled_at', 'is', null)
       .is('review_reminder_sms_sent_at', null)
       .lte('review_reminder_sms_scheduled_at', new Date().toISOString())
+      .in('status', ['COLLECTED', 'COMPLETED'])
       .is('skip_review_request', false)
-      .or('customer_flag.is.null,customer_flag.neq.sensitive,customer_flag.neq.awkward')
+      .or('customer_flag.is.null,customer_flag.not.in.(sensitive,awkward)')
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
       .order('review_reminder_sms_scheduled_at', { ascending: true })
 
@@ -419,17 +397,9 @@ export async function GET(request: NextRequest) {
         .in('id', duplicateJobIds)
     }
 
-    // Send aftercare SMS directly (check-in with review link)
+    // Send service-only aftercare; review preferences never block repair help.
     const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
     if (aftercareJobs && aftercareJobs.length > 0 && webhookUrl) {
-      // Fetch the AFTERCARE_CHECKIN template
-      const { data: aftercareTemplate } = await supabase
-        .from('sms_templates')
-        .select('*')
-        .eq('key', 'AFTERCARE_CHECKIN')
-        .eq('is_active', true)
-        .single()
-
       console.log(`Processing ${aftercareJobs.length} aftercare SMS`)
 
       for (let i = 0; i < aftercareJobs.length; i++) {
@@ -463,24 +433,7 @@ export async function GET(request: NextRequest) {
             continue
           }
 
-          const firstName = getFirstName(job.customer_name)
-          const aftercareReviewLink = shortReviewLink(job.job_ref)
-          let aftercareBody: string
-
-          if (aftercareTemplate && aftercareTemplate.body) {
-            aftercareBody = renderSmsTemplate(aftercareTemplate.body, {
-              first_name: firstName,
-              customer_name: job.customer_name,
-              device_make: job.device_make || '',
-              device_model: safeDeviceLabel(job.device_make, job.device_model),
-              device_summary: safeDeviceLabel(job.device_make, job.device_model),
-              job_ref: job.job_ref,
-              review_link: aftercareReviewLink,
-            })
-          } else {
-            // Fallback if template not in database - includes review link
-            aftercareBody = `Hi ${firstName},\n\nJust checking in — how is your ${job.device_model} getting on? Any issues at all, just reply here and we will sort it.\n\nIf you are happy with the repair, a quick review really helps us →\n${aftercareReviewLink}\n\nNFD Repairs`
-          }
+          const aftercareBody = serviceAftercareMessage(job)
 
           // Guard: don't send empty SMS to MacroDroid
           if (!aftercareBody || !aftercareBody.trim()) {

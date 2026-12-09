@@ -570,7 +570,7 @@ function buildTrackingWording(job: any, estimate: TurnaroundEstimate, workload: 
   }
 
   if (status === 'PARTS_ORDERED') {
-    return `Parts are on their way — expected within 2-3 working days. We'll update this page when they arrive and start your repair straight away. ${fullEta} once parts arrive.`
+    return `Parts are on their way — expected within 2-3 working days. We'll update this page when they arrive and arrange the repair. ${fullEta} once parts arrive.`
   }
 
   if (status === 'PARTS_ARRIVED') {
@@ -687,7 +687,7 @@ function buildCollectionSms(job: any): string {
     if (job.device_in_shop) {
       return `Hi ${firstName},\n\nNot yet — parts have just arrived and we're starting on it now. Shouldn't be too long! We'll text when it's ready.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
     }
-    return `Hi ${firstName},\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll get started straight away.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
+    return `Hi ${firstName},\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll book it in for repair.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
   }
   if (status === 'AWAITING_DEVICE' || (status === 'QUOTE_APPROVED' && !job.device_in_shop)) {
     return `Hi ${firstName},\n\nNot yet — we need your device first! Bring it in during opening hours and we'll get started.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
@@ -747,12 +747,12 @@ function getStatusVariant(status: string, count: number): string {
     QUOTE_APPROVED: [
       "We're ready for your device — bring it in whenever suits you during opening hours. No appointment needed!",
       "All sorted on our end — just pop in with your device whenever you're ready.",
-      "We're ready to start! Drop in during opening hours and we'll get going straight away.",
+      "We're ready to start! Drop in during opening hours and we'll book it in for repair.",
     ],
     AWAITING_DEVICE: [
       "Great news — we have the parts in stock for your repair! Just bring your device in whenever suits you during opening hours. No appointment needed!",
       "We've got everything ready for your repair — just bring your device in whenever you're ready. No appointment needed!",
-      "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll start straight away.",
+      "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll book it in for repair.",
     ],
     RECEIVED: [
       "Your device is with us and in the queue. We'll text you the moment work starts — no need to chase us!",

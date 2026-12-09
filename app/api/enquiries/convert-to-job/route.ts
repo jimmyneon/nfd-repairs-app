@@ -393,7 +393,7 @@ export async function POST(request: NextRequest) {
             tracking_link: trackingUrl,
             job_ref: job.job_ref,
           }))
-        : `Hi ${getFirstName(enquiry.customer_name)}!\n\nWe need to order parts for your ${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} repair.\n\nPay a £20 deposit (deducted from your total), or pay in full by card or Klarna where eligible.\n\nIf you choose the deposit, pay the remaining balance cash/card when you collect.\n\nPay online here:\n${depositUrl}\n\nWe will confirm payment automatically and arrange your parts order.${getInfoBlock()}\n\nNFD Repairs`
+        : `Hi ${getFirstName(enquiry.customer_name)}!\n\nWe need to order parts for your ${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} repair.\n\nTo get the parts order started, could you please arrange a £20 deposit? It comes off your total. You can also pay in full by card or Klarna where eligible.\n\nWith a deposit, the remaining balance is payable by cash or card when you collect.\n\nYou can choose here:\n${depositUrl}\n\nWe will confirm payment automatically and arrange your parts order.${getInfoBlock()}\n\nNFD Repairs`
     } else if (isNoParts) {
       // Service job — nothing to order, customer just needs to bring it in
       const { data: hoursSetting } = await supabase

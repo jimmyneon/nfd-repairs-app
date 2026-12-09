@@ -1409,7 +1409,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 ? 'bg-red-50 dark:bg-red-900/30 border-red-200 dark:border-red-700 text-red-700 dark:text-red-300'
                 : 'bg-green-50 dark:bg-green-900/30 border-green-200 dark:border-green-700 text-green-700 dark:text-green-300'
             }`}
-            title="Tap for review platforms · Long-press for customer settings"
+            title="Tap for review platforms · Long-press for customer settings. Turning reviews off keeps aftercare guidance on."
           >
             <Star className="h-5 w-5" />
             <span className="text-[10px]">Reviews</span>
@@ -1471,7 +1471,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 ? 'bg-green-50 dark:bg-green-900/30 border-green-200 dark:border-green-700 text-green-700 dark:text-green-300'
                 : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white hover:border-primary'
             } disabled:opacity-60`}
-            title={job.aftercare_sms_sent_at ? `Aftercare sent ${new Date(job.aftercare_sms_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : 'Send aftercare check-in SMS'}
+            title={job.aftercare_sms_sent_at ? `Aftercare sent ${new Date(job.aftercare_sms_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : 'Send repair help and warranty guidance (no review request)'}
           >
             {aftercareSending ? (
               <RefreshCw className="h-5 w-5 animate-spin" />
@@ -1839,7 +1839,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                       const deviceName = `${job!.device_make || ''} ${job!.device_model || ''}`.trim() || 'your device'
                       const firstName = job!.customer_name?.split(' ')[0] || 'there'
                       const depositUrl = repairPaymentLink(job!)
-                      const smsMessage = `Hi ${firstName}, thanks for approving the quote for your ${deviceName}! We need to order your parts. Pay a £20 deposit (deducted from the total), or pay in full by card or Klarna where eligible.\n\nPay online here: ${depositUrl}\n\nOr pop in to the shop to pay. Please check our live hours before setting off: ${shortHoursLink()}`
+                      const smsMessage = `Hi ${firstName}, thanks for approving the quote for your ${deviceName}! To get your parts order started, could you please arrange a £20 deposit? It comes off your total. You can also pay in full by card or Klarna where eligible.\n\nYou can choose here: ${depositUrl}\n\nOr pop in to the shop to pay. Please check our live hours before setting off: ${shortHoursLink()}`
                       await fetch('/api/sms/send-custom', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
