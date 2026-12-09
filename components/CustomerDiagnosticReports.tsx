@@ -9,12 +9,14 @@ export default function CustomerDiagnosticReports({
   onAvailableChange,
   onPublishedChange,
   refreshKey = 0,
+  visitStartedAt,
 }: {
   endpoint: string
   embedded?: boolean
   onAvailableChange?: (available: boolean) => void
   onPublishedChange?: (report: DiagnosticReport | null) => void
   refreshKey?: number
+  visitStartedAt?: string | null
 }) {
   const [reports, setReports] = useState<DiagnosticReport[]>([])
   const [error, setError] = useState('')
@@ -101,6 +103,14 @@ export default function CustomerDiagnosticReports({
         const open = embedded || openId === report.id
         return (
           <article key={report.id} className="space-y-4 break-words">
+            {visitStartedAt &&
+              Date.parse(report.published_at || '') <
+                Date.parse(visitStartedAt) && (
+                <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+                  Report from an earlier visit. It does not describe the
+                  progress of the current check.
+                </p>
+              )}
             <h3 className="font-bold text-lg text-gray-900 dark:text-white">
               {report.title}
             </h3>

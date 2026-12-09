@@ -1,5 +1,6 @@
 'use client'
 import { CheckCircle, Circle, Wallet, Clock } from 'lucide-react'
+import RepairOutcomeSelector from './RepairOutcomeSelector'
 import type { CompletionDraft } from '@/lib/job-completion-checks'
 export default function JobCompletionChecks({
   status,
@@ -22,6 +23,10 @@ export default function JobCompletionChecks({
           ? 'Check payment before collection'
           : 'Confirm the repair total'}
       </legend>
+      <RepairOutcomeSelector
+        value={value.outcome}
+        onChange={(outcome) => onChange({ ...value, outcome })}
+      />
       {!value.noCharge && (
         <label className="block text-sm font-semibold text-gray-900 dark:text-white">
           Repair total (£)

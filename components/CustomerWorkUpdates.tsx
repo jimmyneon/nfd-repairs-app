@@ -2,7 +2,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { WorkEntry } from '@/lib/job-work-log'
 import WorkEntryView from './WorkEntryView'
-export default function CustomerWorkUpdates({ token }: { token: string }) {
+export default function CustomerWorkUpdates({
+  token,
+  visitStartedAt,
+}: {
+  token: string
+  visitStartedAt?: string | null
+}) {
   const [entries, setEntries] = useState<WorkEntry[]>([]),
     [error, setError] = useState('')
   const load = useCallback(async () => {
@@ -37,6 +43,15 @@ export default function CustomerWorkUpdates({ token }: { token: string }) {
     }
   }, [load])
   if (!entries.length && !error) return null
+  const current = visitStartedAt
+    ? entries.filter(
+        (entry) =>
+          Date.parse(entry.published_at || '') >= Date.parse(visitStartedAt),
+      )
+    : entries
+  const earlier = visitStartedAt
+    ? entries.filter((entry) => !current.includes(entry))
+    : []
   return (
     <section
       aria-label="Workshop updates"
@@ -50,14 +65,30 @@ export default function CustomerWorkUpdates({ token }: { token: string }) {
           {error}
         </p>
       )}
-      {entries[0] && <WorkEntryView entry={entries[0]} />}
-      {entries.length > 1 && (
+      {current[0] && <WorkEntryView entry={current[0]} />}
+      {current.length > 1 && (
         <details className="border-t border-gray-200 dark:border-gray-700 pt-3">
           <summary className="cursor-pointer py-2 font-semibold text-sm text-primary">
-            Earlier updates ({entries.length - 1})
+            Earlier updates ({current.length - 1})
           </summary>
           <div className="pt-3 space-y-5">
-            {entries.slice(1).map((entry) => (
+            {current.slice(1).map((entry) => (
+              <WorkEntryView key={entry.id} entry={entry} />
+            ))}
+          </div>
+        </details>
+      )}
+      {earlier.length > 0 && (
+        <details className="border-t border-gray-200 dark:border-gray-700 pt-3">
+          <summary className="cursor-pointer py-2 font-semibold text-sm text-primary">
+            Updates from previous visits ({earlier.length})
+          </summary>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            These updates are historical. Follow the current visit status above
+            for collection.
+          </p>
+          <div className="pt-3 space-y-5">
+            {earlier.map((entry) => (
               <WorkEntryView key={entry.id} entry={entry} />
             ))}
           </div>

@@ -7,7 +7,10 @@ interface RepairOutcomeSelectorProps {
   onChange: (v: 'repaired' | 'unrepaired') => void
 }
 
-export default function RepairOutcomeSelector({ value, onChange }: RepairOutcomeSelectorProps) {
+export default function RepairOutcomeSelector({
+  value,
+  onChange,
+}: RepairOutcomeSelectorProps) {
   const options = [
     { value: 'repaired' as const, label: 'Fixed', icon: CheckCircle },
     { value: 'unrepaired' as const, label: 'Not Fixed', icon: XCircle },
@@ -15,13 +18,17 @@ export default function RepairOutcomeSelector({ value, onChange }: RepairOutcome
 
   return (
     <div className="mb-4">
-      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2 font-semibold">Repair Outcome</p>
-      <div className="flex gap-2">
+      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2 font-semibold">
+        Repair Outcome
+      </p>
+      <div className="flex gap-2" role="group" aria-label="Repair outcome">
         {options.map((opt) => {
           const Icon = opt.icon
           return (
             <button
               key={opt.value}
+              type="button"
+              aria-pressed={value === opt.value}
               onClick={() => onChange(opt.value)}
               className={`flex flex-col items-center justify-center gap-1 flex-1 h-14 rounded-xl transition-all ${
                 value === opt.value

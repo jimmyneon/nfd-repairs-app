@@ -11,6 +11,10 @@ on:
       - 'components/TrackingOptions.tsx'
       - 'components/TrackingShopContact.tsx'
       - 'lib/tracking-presentation.ts'
+      - 'lib/tracking-visit.ts'
+      - 'lib/status-messages.ts'
+      - 'components/RepairOutcomeSelector.tsx'
+      - 'tests/repair-return-visits.test.ts'
       - 'components/CustomerDiagnosticReports.tsx'
       - 'tests/customer-invoice-button.test.ts'
       - 'components/CustomerInvoice.tsx'
@@ -77,6 +81,10 @@ on:
       - 'components/TrackingOptions.tsx'
       - 'components/TrackingShopContact.tsx'
       - 'lib/tracking-presentation.ts'
+      - 'lib/tracking-visit.ts'
+      - 'lib/status-messages.ts'
+      - 'components/RepairOutcomeSelector.tsx'
+      - 'tests/repair-return-visits.test.ts'
       - 'components/CustomerDiagnosticReports.tsx'
       - 'tests/customer-invoice-button.test.ts'
       - 'components/CustomerInvoice.tsx'
@@ -153,7 +161,7 @@ jobs:
         run: npm ci
 
       - name: Run repair-flow tests
-        run: npx vitest run tests/fast-dropoff.test.ts tests/enquiry-phone-conversion.test.ts tests/awaiting-device-followup.test.ts tests/quote-followup.test.ts tests/quote-followup-analytics.test.ts tests/diagnostic-reports.test.ts tests/invoices.test.ts tests/invoice-editor.test.ts tests/invoice-preview.test.ts tests/invoice-workspace.test.ts tests/booking-details.test.ts tests/booking-details-ui.test.ts tests/booking-details-migration.test.ts tests/customer-aftercare.test.ts tests/customer-aftercare-ui.test.ts tests/repair-contact-migration.test.ts tests/active-tracking-migration.test.ts tests/tracking-activity.test.ts tests/tracking-activity-ui.test.ts tests/service-aftercare.test.ts tests/collection-notification-retries.test.ts tests/parts-payment-message.test.ts tests/automatic-sms-hours.test.ts tests/work-log.test.ts tests/job-completion-checks.test.ts tests/tracking-layout.test.ts tests/technician-workspace-ui.test.ts tests/private-cache.test.ts tests/customer-invoice-button.test.ts
+        run: npx vitest run tests/fast-dropoff.test.ts tests/enquiry-phone-conversion.test.ts tests/awaiting-device-followup.test.ts tests/quote-followup.test.ts tests/quote-followup-analytics.test.ts tests/diagnostic-reports.test.ts tests/invoices.test.ts tests/invoice-editor.test.ts tests/invoice-preview.test.ts tests/invoice-workspace.test.ts tests/booking-details.test.ts tests/booking-details-ui.test.ts tests/booking-details-migration.test.ts tests/customer-aftercare.test.ts tests/customer-aftercare-ui.test.ts tests/repair-contact-migration.test.ts tests/active-tracking-migration.test.ts tests/tracking-activity.test.ts tests/tracking-activity-ui.test.ts tests/service-aftercare.test.ts tests/collection-notification-retries.test.ts tests/parts-payment-message.test.ts tests/automatic-sms-hours.test.ts tests/work-log.test.ts tests/job-completion-checks.test.ts tests/tracking-layout.test.ts tests/technician-workspace-ui.test.ts tests/private-cache.test.ts tests/customer-invoice-button.test.ts tests/repair-return-visits.test.ts
 
       - name: Verify progressive quote commitment safeguards
         run: |

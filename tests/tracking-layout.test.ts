@@ -14,10 +14,14 @@ let root: TestRenderer.ReactTestRenderer,
   job: any,
   fetcher: any,
   reports: any[],
-  expired: boolean
+  expired: boolean,
+  visitEvents: any[],
+  workEntries: any[]
 beforeEach(() => {
   vi.useFakeTimers()
   reports = []
+  visitEvents = []
+  workEntries = []
   expired = false
   job = {
     status: 'IN_REPAIR',
@@ -35,7 +39,9 @@ beforeEach(() => {
       return { ok: false, status: 410 }
     let data: any = {
       job,
-      events: [{ status: 'RECEIVED', created_at: '2026-12-07T10:00:00Z' }],
+      events: visitEvents.length
+        ? visitEvents
+        : [{ status: 'RECEIVED', created_at: '2026-12-07T10:00:00Z' }],
       views: [],
     }
     if (url.includes('/payments/due'))
@@ -48,7 +54,7 @@ beforeEach(() => {
         can_pay: true,
       }
     if (url.endsWith('/diagnostic-reports')) data = { reports }
-    if (url.endsWith('/work-log')) data = { entries: [] }
+    if (url.endsWith('/work-log')) data = { entries: workEntries }
     if (url.endsWith('/aftercare')) data = { available: true, reviewLinks: [] }
     return { ok: true, json: async () => data }
   })
@@ -419,5 +425,112 @@ describe('sharing shop details', () => {
     await act(async () => button.props.onClick())
     expect(writeText).toHaveBeenCalledWith('https://nfdr.uk/')
     expect(text()).toContain('Shop website copied')
+  })
+})
+
+describe('unsuccessful repairs and return visits on customer tracking', () => {
+  it.each(['READY_TO_COLLECT', 'IN_STORAGE', 'COLLECTED', 'COMPLETED'])(
+    'explains an unrepaired %s without implying success',
+    async (status) => {
+      job.status = status
+      job.repair_outcome = 'unrepaired'
+      await mount()
+      expect(text()).toMatch(/could not complete|without a successful repair/)
+      expect(text()).not.toContain("Hope everything's working perfectly")
+      if (['READY_TO_COLLECT', 'IN_STORAGE'].includes(status))
+        expect(text()).toContain('Ready to collect — not repaired')
+    },
+  )
+  it('drops old readiness and agreement while polling the same link after a warranty return', async () => {
+    job.status = 'COLLECTED'
+    visitEvents = [
+      { status: 'COLLECTED', created_at: '2026-12-07T11:00:00Z' },
+      { status: 'READY_TO_COLLECT', created_at: '2026-12-07T10:00:00Z' },
+    ]
+    await mount()
+    expect(text()).toContain('Previous repair visit')
+    job = {
+      ...job,
+      status: 'DIAGNOSTIC',
+      tracking_visit_started_at: '2026-12-09T10:00:00Z',
+      status_changed_at: '2026-12-09T11:00:00Z',
+      repair_agreed_at: '2026-12-07T09:00:00Z',
+      repair_outcome: null,
+    }
+    visitEvents.unshift(
+      { status: 'DIAGNOSTIC', created_at: '2026-12-09T11:00:00Z' },
+      { status: 'RECEIVED', created_at: '2026-12-09T10:00:00Z' },
+    )
+    reports = [{ ...publishedReport, published_at: '2026-12-07T09:00:00Z' }]
+    await act(async () => {
+      vi.advanceTimersByTime(30000)
+    })
+    expect(text()).toContain('Your device is back with us')
+    expect(text()).toContain('Not ready to collect yet')
+    expect(text()).not.toContain('Starting Soon')
+    expect(text()).not.toContain('Diagnostic report ready')
+    expect(text()).not.toContain('07 Dec')
+    expect(
+      root.root
+        .findAllByType('button')
+        .filter((button) => button.children.includes("I'm here")),
+    ).toHaveLength(0)
+    expect(
+      root.root
+        .findByProps({ id: 'repair-journey' })
+        .findAllByProps({ 'aria-current': 'step' })[0]
+        .findAllByType('p')[0].children,
+    ).toContain('Diagnostic')
+    expect(
+      fetcher.mock.calls.filter(
+        ([, options]: any) => options?.method === 'POST',
+      ),
+    ).toHaveLength(1)
+    const previous = root.root
+      .findAllByType('button')
+      .find((button) =>
+        button
+          .findAllByType('span')
+          .some((span) => span.children.includes('View diagnostic report')),
+      )!
+    act(() => previous.props.onClick())
+    expect(text()).toContain('Report from an earlier visit')
+  })
+  it('labels old workshop updates as previous visits instead of current readiness', async () => {
+    job.status = 'RECEIVED'
+    job.tracking_visit_started_at = '2026-12-09T10:00:00Z'
+    workEntries = [
+      {
+        id: 'old',
+        body: 'Ready for collection from the previous visit',
+        category: 'tests',
+        published_at: '2026-12-07T09:00:00Z',
+        created_at: '2026-12-07T09:00:00Z',
+        hasPhoto: false,
+      },
+    ]
+    await mount()
+    expect(text()).toContain('Updates from previous visits')
+    const old = root.root
+      .findAllByType('details')
+      .find((details) =>
+        details
+          .findAllByType('summary')
+          .some((summary) =>
+            summary.children.some(
+              (child) =>
+                typeof child === 'string' &&
+                child.includes('Updates from previous visits'),
+            ),
+          ),
+      )!
+    expect(old.props.open).not.toBe(true)
+    expect(
+      old
+        .findAllByType('p')
+        .some((p) =>
+          p.children.includes('Ready for collection from the previous visit'),
+        ),
+    ).toBe(true)
   })
 })
