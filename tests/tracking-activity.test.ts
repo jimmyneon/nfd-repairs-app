@@ -139,7 +139,20 @@ describe('customer visit recording', () => {
   it('rejects missing and expired jobs without writing activity', async () => {
     expect((await postVisit({ trackingToken: 'does-not-exist' })).status).toBe(404)
     mocks.tables.jobs[0].tracking_link_expires_at = '2026-12-08T12:00:00Z'
+    mocks.tables.jobs[0].status = 'COLLECTED'
     expect((await postVisit({ trackingToken: 'long-tracking-token' })).status).toBe(410)
+    expect(mocks.insert).not.toHaveBeenCalled()
+  })
+  it('serves and records an active repair even if a previous visit left an expired timestamp', async () => {
+    mocks.tables.jobs[0].tracking_link_expires_at = '2026-12-08T12:00:00Z'
+    expect((await tracking(new NextRequest('https://example.test/api/tracking/long-tracking-token'), { params: { token: 'long-tracking-token' } })).status).toBe(200)
+    expect((await postVisit({ trackingToken: 'long-tracking-token' })).status).toBe(200)
+    expect(mocks.insert).toHaveBeenCalledTimes(1)
+  })
+  it.each(['COLLECTED', 'COMPLETED', 'CANCELLED'])('still expires %s records normally', async status => {
+    mocks.tables.jobs[0].status = status
+    mocks.tables.jobs[0].tracking_link_expires_at = '2026-12-08T12:00:00Z'
+    expect((await tracking(new NextRequest('https://example.test/api/tracking/long-tracking-token'), { params: { token: 'long-tracking-token' } })).status).toBe(410)
     expect(mocks.insert).not.toHaveBeenCalled()
   })
   it('does not report success when the insert fails', async () => {

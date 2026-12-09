@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
     const { data: job, error: jobError }: any = await supabaseRetry(() =>
       supabase
         .from('jobs')
-        .select('id, tracking_link_expires_at')
+        .select('id, status, tracking_link_expires_at')
         .eq('tracking_token', trackingToken)
         .maybeSingle()
     )
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     if (!job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
-    if (isTrackingLinkExpired(job.tracking_link_expires_at)) {
+    if (isTrackingLinkExpired(job.tracking_link_expires_at, job.status)) {
       return NextResponse.json({ error: 'Tracking link expired' }, { status: 410 })
     }
     const resolvedJobId = job.id

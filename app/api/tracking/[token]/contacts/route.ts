@@ -33,7 +33,7 @@ export async function POST(request: NextRequest, { params }: { params: { token: 
     }
     const operation = body.operation, phone = contactPhone(body.phone), name = boundedText(body.name, 100)
     if (!phone || !['add', 'remove'].includes(operation) || (operation === 'add' && (!name || body.permission !== true || typeof body.receiveUpdates !== 'boolean'))) return reply({ error: 'Enter the contact details and confirm permission.' }, 400)
-    if (operation === 'add' && (AFTERCARE_STATUSES.includes(job.status) || job.status === 'CANCELLED' || isTrackingLinkExpired(job.tracking_link_expires_at))) return reply({ error: 'This repair has ended. Please text us to discuss contact permissions.' }, 409)
+    if (operation === 'add' && (AFTERCARE_STATUSES.includes(job.status) || job.status === 'CANCELLED' || isTrackingLinkExpired(job.tracking_link_expires_at, job.status))) return reply({ error: 'This repair has ended. Please text us to discuss contact permissions.' }, 409)
     if (phone === contactPhone(job.customer_phone)) return reply({ error: 'That is already the main booking number.' }, 400)
     if (!isSafeSmsDestination(job.customer_phone || '').ok) return reply({ error: 'The booking number cannot receive a verification text. Please message us for help.' }, 400)
     if (operation === 'add' && body.receiveUpdates && !isSafeSmsDestination(phone).ok) return reply({ error: 'Automatic texts need a standard UK mobile number. Choose permission to ask instead.' }, 400)

@@ -2530,6 +2530,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
               <TrackingActivity jobId={params.id} />
 
+              {['COLLECTED', 'COMPLETED'].includes(job!.status) && <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mb-3">
+                <button type="button" onClick={() => { setShowTrackingLinkModal(false); void handleManualStatusChange('RECEIVED') }} className="w-full rounded-lg bg-primary px-4 py-3 font-semibold text-white hover:bg-primary-dark">Device back? Reopen repair & tracking</button>
+                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Use once the customer has left the device with you again. This marks it as Received and reactivates the same link. It does not mark the repair ready or approve warranty cover.</p>
+              </div>}
+
               <button
                 onClick={() => {
                   setShowTrackingLinkModal(false)

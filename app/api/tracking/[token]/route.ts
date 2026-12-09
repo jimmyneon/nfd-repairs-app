@@ -76,7 +76,7 @@ export async function GET(
     }
 
     // Check if tracking link has expired
-    if (isTrackingLinkExpired(job.tracking_link_expires_at)) {
+    if (isTrackingLinkExpired(job.tracking_link_expires_at, job.status)) {
       return NextResponse.json({ error: 'Tracking link expired', expired: true }, { status: 410 })
     }
 
