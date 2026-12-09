@@ -1,0 +1,420 @@
+'use client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Job } from '@/lib/types-v3'
+import {
+  WORK_CATEGORIES,
+  type WorkCategory,
+  type WorkEntry,
+} from '@/lib/job-work-log'
+import DiagnosticReportEditor from './DiagnosticReportEditor'
+import CustomerNotesEditor from './CustomerNotesEditor'
+import WorkEntryView from './WorkEntryView'
+type StaffEntry = WorkEntry & { photoPath: string | null }
+async function preparePhoto(file: File) {
+  if (
+    !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+    file.size > 15000000
+  )
+    throw new Error(
+      'Please choose a JPEG, PNG or WebP photo smaller than 15 MB.',
+    )
+  const image = await createImageBitmap(file),
+    scale = Math.min(1, 1600 / Math.max(image.width, image.height)),
+    canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.width * scale))
+  canvas.height = Math.max(1, Math.round(image.height * scale))
+  const context = canvas.getContext('2d')
+  if (!context) {
+    image.close()
+    throw new Error('Photo could not be prepared. Please try a smaller image.')
+  }
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  image.close()
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/jpeg', 0.82),
+  )
+  if (!blob || blob.size > 3145728)
+    throw new Error('Please try a smaller photo.')
+  return new File([blob], 'repair-photo.jpg', { type: 'image/jpeg' })
+}
+export default function TechnicianWorkspace({
+  job,
+  onUpdate,
+  onSendReport,
+}: {
+  job: Job
+  onUpdate: () => void
+  onSendReport: (report: string) => void
+}) {
+  const [tab, setTab] = useState<'log' | 'reports' | 'preview'>('log'),
+    [entries, setEntries] = useState<StaffEntry[]>([]),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(''),
+    [message, setMessage] = useState(''),
+    [busy, setBusy] = useState(false)
+  const [category, setCategory] = useState<WorkCategory>('note'),
+    [body, setBody] = useState(''),
+    [photo, setPhoto] = useState<File | null>(null),
+    [editing, setEditing] = useState<StaffEntry | null>(null)
+  const photoInput = useRef<HTMLInputElement>(null)
+  const requestId = useRef(''),
+    photoPath = useRef<string | null>(null)
+  const endpoint = `/api/jobs/${job.id}/work-log`
+  const load = useCallback(async () => {
+    const response = await fetch(endpoint, { cache: 'no-store' }),
+      data = await response.json()
+    if (!response.ok)
+      throw new Error(data.error || 'Workshop records could not be loaded.')
+    setEntries(data.entries || [])
+  }, [endpoint])
+  useEffect(() => {
+    let live = true
+    load()
+      .catch((e) => {
+        if (live) setError(e.message)
+      })
+      .finally(() => {
+        if (live) setLoading(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [load])
+  const reset = () => {
+    if (photoInput.current) photoInput.current.value = ''
+    setBody('')
+    setPhoto(null)
+    setEditing(null)
+    setCategory('note')
+    requestId.current = ''
+    photoPath.current = null
+  }
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      if (photo && !photoPath.current) {
+        const form = new FormData()
+        form.set('photo', await preparePhoto(photo))
+        const upload = await fetch(endpoint, { method: 'POST', body: form }),
+          data = await upload.json()
+        if (!upload.ok)
+          throw new Error(data.error || 'Photo could not be uploaded.')
+        photoPath.current = data.photoPath
+      }
+      if (!requestId.current) requestId.current = crypto.randomUUID()
+      const response = await fetch(endpoint, {
+          method: editing ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category,
+            body,
+            photoPath: photoPath.current,
+            requestId: requestId.current,
+            ...(editing
+              ? {
+                  id: editing.id,
+                  updatedAt: editing.updated_at,
+                  action: 'save',
+                }
+              : {}),
+          }),
+        }),
+        data = await response.json()
+      if (!response.ok)
+        throw new Error(data.error || 'Entry could not be saved.')
+      reset()
+      setMessage(
+        'Saved privately. Use Share with customer only when you want it on tracking.',
+      )
+      await load()
+      onUpdate()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function visibility(entry: StaffEntry) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const response = await fetch(endpoint, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: entry.id,
+            updatedAt: entry.updated_at,
+            action: entry.published_at ? 'revoke' : 'publish',
+          }),
+        }),
+        data = await response.json()
+      if (!response.ok)
+        throw new Error(data.error || 'Visibility could not be changed.')
+      setMessage(
+        entry.published_at
+          ? 'Kept private. It is no longer available on tracking.'
+          : 'Shared on tracking. No text message has been sent.',
+      )
+      await load()
+      onUpdate()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+        <p className="font-bold text-gray-900 dark:text-white">
+          Your workshop record
+        </p>
+        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          Notes and photos start private. You choose which entries or reports
+          the customer can see.
+        </p>
+      </div>
+      {job.is_warranty && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+          <p className="font-bold">Warranty return</p>
+          <p>
+            Record what was reported, what you checked and the agreed next step.
+          </p>
+          {job.linked_warranty_ticket_id && (
+            <a
+              className="inline-block py-2 font-bold underline"
+              href={`/app/warranty/${job.linked_warranty_ticket_id}`}
+            >
+              Open warranty case
+            </a>
+          )}
+        </div>
+      )}
+      <div
+        className="grid grid-cols-3 gap-2"
+        aria-label="Technician workspace views"
+      >
+        {(['log', 'reports', 'preview'] as const).map((key) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
+            className={`rounded-lg px-2 py-3 text-sm font-semibold ${tab === key ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'}`}
+          >
+            {key === 'log'
+              ? 'Notes & photos'
+              : key === 'reports'
+                ? 'Reports'
+                : 'Customer view'}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <div role="alert" className="text-sm text-red-700 dark:text-red-300">
+          {error}
+          <button
+            type="button"
+            onClick={() =>
+              load()
+                .then(() => setError(''))
+                .catch((e) => setError(e.message))
+            }
+            className="ml-2 underline font-semibold"
+          >
+            Refresh log
+          </button>
+        </div>
+      )}
+      {message && (
+        <p role="status" className="text-sm text-primary">
+          {message}
+        </p>
+      )}
+      <div hidden={tab !== 'log'} className="space-y-4">
+        <form onSubmit={save} className="space-y-3">
+          <h3 className="font-bold text-gray-900 dark:text-white">
+            {editing ? 'Edit privately' : 'Add a private entry'}
+          </h3>
+          <label className="block text-sm font-semibold text-gray-900 dark:text-white">
+            Entry type
+            <select
+              aria-label="Entry type"
+              disabled={busy}
+              value={category}
+              onChange={(e) => setCategory(e.target.value as WorkCategory)}
+              className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-3"
+            >
+              {Object.entries(WORK_CATEGORIES).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm font-semibold text-gray-900 dark:text-white">
+            Notes
+            <textarea
+              aria-label="Technician notes"
+              disabled={busy}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              maxLength={10000}
+              rows={5}
+              placeholder="Findings, work done, test results or advice for this repair…"
+              className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-3"
+            />
+          </label>
+          <label className="block text-sm font-semibold text-gray-900 dark:text-white">
+            Add a photo (optional)
+            <input
+              aria-label="Add repair photo"
+              ref={photoInput}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={busy}
+              onChange={(e) => {
+                const selected = e.target.files?.[0] || null
+                setPhoto(selected)
+                photoPath.current = selected ? null : editing?.photoPath || null
+              }}
+              className="mt-2 block w-full text-sm"
+            />
+          </label>
+          {photo && (
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {photo.name} — resized before upload.
+            </p>
+          )}
+          {editing?.hasPhoto && !photo && (
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              The existing photo will be kept unless you choose a replacement.
+            </p>
+          )}
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Saving edits keeps the entry private until you share it again.
+            Please check photos for passwords, messages or personal information
+            before sharing.
+          </p>
+          <div className="flex gap-2">
+            <button
+              disabled={
+                busy ||
+                loading ||
+                (!body.trim() && !photo && !photoPath.current)
+              }
+              className="rounded-xl bg-primary px-5 py-3 font-bold text-white disabled:opacity-50"
+            >
+              {busy ? 'Saving…' : 'Save privately'}
+            </button>
+            {editing && (
+              <button
+                type="button"
+                onClick={reset}
+                disabled={busy}
+                className="px-4 py-3 font-semibold"
+              >
+                Cancel edit
+              </button>
+            )}
+          </div>
+        </form>
+        {loading && <p>Loading workshop records…</p>}
+        {!loading && !entries.length && (
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            No workshop entries yet. Add findings, work done, test results or
+            warranty advice above.
+          </p>
+        )}
+        {entries.map((entry) => (
+          <div
+            key={entry.id}
+            className="rounded-xl border border-gray-200 dark:border-gray-700 p-4 space-y-3"
+          >
+            <p
+              className={`text-xs font-bold ${entry.published_at ? 'text-green-700 dark:text-green-300' : 'text-gray-500 dark:text-gray-400'}`}
+            >
+              {entry.published_at
+                ? 'Visible to customer'
+                : 'Private — staff only'}
+            </p>
+            <WorkEntryView entry={entry} />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => visibility(entry)}
+                className="rounded-lg border border-primary px-3 py-3 text-sm font-bold text-primary disabled:opacity-50"
+              >
+                {entry.published_at ? 'Keep private' : 'Share with customer'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (photoInput.current) photoInput.current.value = ''
+                  setEditing(entry)
+                  setBody(entry.body)
+                  setCategory(entry.category)
+                  setPhoto(null)
+                  photoPath.current = entry.photoPath
+                  requestId.current = ''
+                  setTab('log')
+                }}
+                className="px-3 py-3 text-sm font-semibold text-gray-700 dark:text-gray-200"
+              >
+                Edit privately
+              </button>
+            </div>
+          </div>
+        ))}
+        <details className="border-t border-gray-200 dark:border-gray-700 pt-3">
+          <summary className="cursor-pointer font-semibold text-sm text-gray-900 dark:text-white py-2">
+            Earlier notes (private)
+          </summary>
+          {job.diagnosis_notes && (
+            <p className="mt-3 whitespace-pre-wrap text-sm text-gray-700 dark:text-gray-200">
+              {job.diagnosis_notes}
+            </p>
+          )}
+          <div className="mt-3">
+            <CustomerNotesEditor job={job} onUpdate={onUpdate} />
+          </div>
+        </details>
+      </div>
+      <div hidden={tab !== 'reports'}>
+        <DiagnosticReportEditor
+          job={job}
+          onUpdate={onUpdate}
+          onSendMessage={onSendReport}
+        />
+      </div>
+      <div hidden={tab !== 'preview'} className="space-y-4">
+        <h3 className="font-bold text-gray-900 dark:text-white">
+          Shared workshop updates
+        </h3>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Only these entries appear on tracking. Published diagnostic reports
+          appear separately. This preview does not add a customer tracking
+          visit.
+        </p>
+        {entries
+          .filter((entry) => entry.published_at)
+          .map((entry) => (
+            <WorkEntryView key={entry.id} entry={entry} />
+          ))}
+        {!entries.some((entry) => entry.published_at) && (
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            No workshop entries have been shared yet.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}

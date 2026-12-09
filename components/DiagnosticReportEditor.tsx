@@ -24,7 +24,7 @@ export default function DiagnosticReportEditor({ job, onUpdate, onSendMessage }:
       .then(data => {
         if (!active) return
         setMigrationReady(data.migrationReady !== false)
-        setReport(data.draft || data.published || { title: 'Diagnostic Report', report_text: data.legacyDraft || job.diagnostic_report || '', conclusion: '', recommendations: '', outcome: '' })
+        setReport(data.draft || data.published || data.lastSaved || { title: 'Diagnostic Report', report_text: data.legacyDraft || job.diagnostic_report || '', conclusion: '', recommendations: '', outcome: '' })
         setVersions(data.versions)
         setPublished(data.published)
       }).catch(e => { if (active) { setError(e.message); setLoadFailed(true) } }).finally(() => { if (active) setLoading(false) })
@@ -59,6 +59,15 @@ export default function DiagnosticReportEditor({ job, onUpdate, onSendMessage }:
     <div className="flex flex-wrap gap-3">
       <button disabled={saving || loadFailed || !report.report_text.trim()} onClick={() => save('draft')} className="px-4 py-3 rounded-lg border font-semibold disabled:opacity-50">Save Draft</button>
       <button disabled={saving || loadFailed || !migrationReady || !report.report_text.trim()} onClick={() => save('publish')} className="px-4 py-3 rounded-lg bg-primary text-white font-bold disabled:opacity-50">{saving ? 'Saving…' : 'Publish to Customer'}</button>
+      {published && <button disabled={saving || loadFailed} onClick={async () => {
+        setSaving(true); setError(''); setMessage('')
+        try {
+          const response = await fetch('/api/jobs/diagnostic-reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId: job.id, action: 'revoke' }) })
+          const data = await response.json()
+          if (!response.ok) throw new Error(data.error || 'Reports could not be hidden.')
+          setPublished(null); setMessage('Reports hidden from customer tracking. Published versions are kept in the job record.'); onUpdate?.()
+        } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
+      }} className="px-4 py-3 rounded-lg border border-amber-500 font-semibold disabled:opacity-50">Hide reports from customer</button>}
       {published && onSendMessage && <button onClick={() => onSendMessage(published.report_text)} className="px-4 py-3 rounded-lg border font-semibold">Send Published Findings by SMS</button>}
       {job.diagnostic_report && onSendMessage && <button onClick={() => onSendMessage(job.diagnostic_report!)} className="px-4 py-3 rounded-lg border font-semibold">Compose SMS from Saved Findings</button>}
       {published && <button onClick={async () => { await navigator.clipboard.writeText(`${published.title}\n\n${published.report_text}\n\nTrack your repair: ${window.location.origin}/t/${job.tracking_token}`); setMessage('Published findings and tracking link copied.') }} className="px-4 py-3 rounded-lg border font-semibold">Copy Report + Tracking Link</button>}

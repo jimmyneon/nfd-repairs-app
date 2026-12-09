@@ -58,7 +58,7 @@ export default function CustomerNotesEditor({ job, onUpdate }: CustomerNotesEdit
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        These notes appear on the customer tracking page without changing the job status.
+        These earlier notes are private to staff. Use Share with customer on a workshop entry to put selected information on tracking.
       </p>
 
       <textarea
@@ -67,7 +67,7 @@ export default function CustomerNotesEditor({ job, onUpdate }: CustomerNotesEdit
         rows={6}
         autoFocus
         className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white resize-none"
-        placeholder="Enter notes that will be visible to the customer on their tracking page..."
+        placeholder="Private notes for this repair…"
       />
 
       <div className="flex gap-2">

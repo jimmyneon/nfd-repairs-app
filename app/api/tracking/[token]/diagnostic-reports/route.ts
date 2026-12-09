@@ -23,7 +23,7 @@ export async function GET(request: NextRequest, { params }: { params: { token: s
     // Normal tracking expiry, status and drafts never participate in this query.
     const reportId = request.nextUrl.searchParams.get('report')
     let query = db.from('job_diagnostic_reports').select(REPORT_FIELDS)
-      .eq('job_id', job.id)
+      .eq('job_id', job.id).is('withdrawn_at', null)
     if (reportId) query = query.eq('id', reportId)
     const { data, error } = await query
       .order('published_at', { ascending: false }).order('id', { ascending: false })

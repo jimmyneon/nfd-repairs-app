@@ -83,13 +83,14 @@ export default function EnhancedJobTile({ job }: EnhancedJobTileProps) {
 
   const handleQuickStatusChange = async (status: JobStatus) => {
     setShowQuickActions(false)
+    if (status === 'READY_TO_COLLECT' || status === 'COLLECTED') {
+      router.push(`/app/jobs/${job.id}?complete=${status}`)
+      return
+    }
 
     const updateData: any = { status, status_changed_at: new Date().toISOString() }
     if (status === 'RECEIVED') {
       updateData.device_in_shop = true
-    } else if (status === 'COLLECTED') {
-      updateData.device_in_shop = false
-      updateData.customer_arrived_at = null
     }
 
     const { error: updateError } = await supabase.from('jobs').update(updateData).eq('id', job.id)

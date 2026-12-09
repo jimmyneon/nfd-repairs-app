@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nfd-repairs-v3'
+const CACHE_NAME = 'nfd-repairs-v4'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -13,6 +13,14 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request
+  const url = new URL(request.url)
+
+  // Private records and photos must be checked against the server on every
+  // request, including images and downloads opened in their own tab.
+  if ((url.origin === self.location.origin && url.pathname.startsWith('/api/')) || request.cache === 'no-store') {
+    event.respondWith(fetch(request))
+    return
+  }
 
   // Network-first for navigation requests (HTML pages) - always get fresh content
   if (request.mode === 'navigate') {

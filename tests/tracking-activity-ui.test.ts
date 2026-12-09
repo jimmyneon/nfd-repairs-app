@@ -83,6 +83,16 @@ describe('customer tracking visit counting', () => {
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/tracking/long-tracking-token')).toHaveLength(5)
   })
+  it('allows retrying Refresh after a failed read without recording another visit', async () => {
+    await mountCustomer()
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503 })
+    const refresh = () => root.root.findByProps({ 'aria-label': 'Refresh repair status' })
+    await act(async () => refresh().props.onClick())
+    expect(refresh().props.disabled).toBe(true)
+    await act(async () => { vi.advanceTimersByTime(801) })
+    expect(refresh().props.disabled).toBe(false)
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+  })
   it('records a visit for a different tracking token when navigating', async () => {
     await mountCustomer()
     await act(async () => root.update(React.createElement(TrackingPageClient, { resolvedToken: 'another-long-token', shortToken: 'other' })))
