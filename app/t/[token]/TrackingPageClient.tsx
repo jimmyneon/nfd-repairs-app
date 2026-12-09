@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { JOB_STATUS_LABELS, JOB_STATUS_COLORS, SHOP_INFO } from '@/lib/constants'
 import { Package, Clock, CheckCircle, MapPin, MessageSquare, ChevronDown, ChevronUp, Smartphone, Laptop, Tablet, Monitor, Gamepad2, Watch, AlertCircle, QrCode } from 'lucide-react'
 import CustomerInvoice from '@/components/CustomerInvoice'
@@ -38,6 +38,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
   const [jobEvents, setJobEvents] = useState<{ created_at: string; status: string | null }[]>([])
   const [statusTimestamps, setStatusTimestamps] = useState<Record<string, string>>({})
   const [expandedStep, setExpandedStep] = useState<number | null>(null)
+  const visitRequest = useRef<{ token: string; promise: Promise<unknown> } | null>(null)
 
   const getDeviceIcon = (deviceMake: string, deviceModel: string) => {
     const combined = `${deviceMake} ${deviceModel}`.toLowerCase()
@@ -70,7 +71,23 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
     if (showSpinner) setIsRefreshing(true)
 
     try {
-      const res = await fetch(`/api/tracking/${resolvedToken}`)
+      // Share the initial request even if React runs this effect twice.
+      // Automatic polling and the Refresh button only read the tracking data.
+      if (visitRequest.current?.token !== resolvedToken) {
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 5000)
+        visitRequest.current = {
+          token: resolvedToken,
+          promise: fetch('/api/tracking/view', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trackingToken: resolvedToken }),
+            signal: controller.signal,
+          }).catch(() => null).finally(() => clearTimeout(timeout)),
+        }
+      }
+      await visitRequest.current.promise
+      const res = await fetch(`/api/tracking/${resolvedToken}`, { cache: 'no-store' })
       if (res.status === 410) {
         setIsExpired(true)
         setLoading(false)
@@ -123,11 +140,9 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
         setPreviousStatus(null)
       }
 
-      if (views.length > 0) {
-        setPageViews(views)
-        const freq = calculateVisitFrequency(views)
-        setVisitFrequency(freq)
-      }
+      setPageViews(views)
+      const freq = calculateVisitFrequency(views)
+      setVisitFrequency({ ...freq, ...(data.visitCounts || {}) })
 
       if (data.shopCoordinates) {
         setShopCoordinates(data.shopCoordinates)
