@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { Invoice, invoiceTotal, money } from '@/lib/invoices'
+import { Download } from 'lucide-react'
+import { Invoice } from '@/lib/invoices'
 export default function CustomerInvoice({ token }: { token: string }) {
   const [invoice, setInvoice] = useState<Invoice | null>(null),
     [error, setError] = useState(''),
@@ -56,36 +57,26 @@ export default function CustomerInvoice({ token }: { token: string }) {
   }
   if (!invoice && !error) return null
   return (
-    <section
-      className="rounded-2xl bg-white dark:bg-gray-800 border border-primary/30 p-5 space-y-3"
-      aria-label="Your invoice"
-    >
-      <h2 className="text-xl font-bold text-primary">Your invoice</h2>
+    <section className="bg-white dark:bg-gray-800" aria-label="Your invoice">
       {error && (
-        <p role="alert" className="text-red-700 dark:text-red-300">
+        <p
+          role="alert"
+          className="px-5 py-3 text-sm text-red-700 dark:text-red-300"
+        >
           {error}
         </p>
       )}
       {invoice && (
         <>
-          <p>
-            {invoice.number} · {money(invoiceTotal(invoice.payload))} ·{' '}
-            {invoice.status === 'void'
-              ? 'Voided'
-              : invoiceTotal(invoice.payload) <= invoice.paid_pence
-                ? 'Paid in full'
-                : `${money(invoiceTotal(invoice.payload) - invoice.paid_pence)} due`}
-          </p>
           <button
             onClick={download}
             disabled={busy}
-            className="rounded-xl bg-primary text-white font-bold px-5 py-3 disabled:opacity-50"
+            type="button"
+            className="w-full min-h-[56px] flex items-center justify-between gap-3 px-5 py-4 text-left text-sm font-semibold text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-gray-700/50 disabled:opacity-50"
           >
-            {busy ? 'Preparing PDF…' : 'Download PDF invoice'}
+            <span>{busy ? 'Preparing PDF…' : 'Download invoice'}</span>
+            <Download aria-hidden="true" className="h-4 w-4 text-gray-400" />
           </button>
-          <p className="text-sm text-gray-600 dark:text-gray-300">
-            Your invoice remains available here after collection.
-          </p>
         </>
       )}
     </section>

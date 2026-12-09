@@ -89,10 +89,11 @@ describe('mandatory repair completion checks', () => {
     expect(root!.root.findByProps({ type: 'number' }).props.value).toBe('80')
     expect(
       root!.root
-        .findAllByProps({ type: 'radio' })
-        .every((input) => !input.props.checked),
+        .findByProps({ 'aria-label': 'Payment received' })
+        .findAllByType('button')
+        .every((button) => !button.props['aria-pressed']),
     ).toBe(true)
-    act(() => root!.root.findAllByProps({ type: 'radio' })[0].props.onChange())
+    act(() => root!.root.findByProps({ 'aria-label': 'Payment received' }).findAllByType('button')[0].props.onClick())
     expect(value.payment).toBe('paid')
     act(() => root!.unmount())
   })
