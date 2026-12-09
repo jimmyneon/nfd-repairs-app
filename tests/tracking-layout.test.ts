@@ -71,7 +71,7 @@ describe('tracking page information hierarchy and preserved tools', () => {
       content.indexOf('Your invoice'),
     )
     expect(content.indexOf('What happens next')).toBeLessThan(
-      content.indexOf('Who should we keep in the loop?'),
+      content.indexOf('Contact details and updates'),
     )
     expect(
       root.root
@@ -80,6 +80,29 @@ describe('tracking page information hierarchy and preserved tools', () => {
     ).toBe(true)
     expect(content).toContain('Diagnostic Report')
     expect(content).toContain('Collection QR Code')
+  })
+  it('keeps secondary tools in one closed options list', async () => {
+    await mount()
+    const options = root.root.findByProps({ 'aria-controls': 'tracking-options' })
+    expect(options.props['aria-expanded']).toBe(false)
+    expect(root.root.findByProps({ id: 'tracking-options' }).props.hidden).toBe(true)
+    act(() => options.props.onClick())
+    expect(root.root.findByProps({ id: 'tracking-options' }).props.hidden).toBe(false)
+    expect(text()).toContain('Your invoice')
+    expect(text()).toContain('Collection QR Code')
+  })
+  it('opens aftercare from the primary action and keeps unfinished text when options close', async () => {
+    job.status = 'COLLECTED'
+    await mount()
+    const primary = root.root.findAllByType('button').find(button => button.children.includes('Get help with my repair'))!
+    await act(async () => primary.props.onClick())
+    expect(root.root.findByProps({ id: 'tracking-options' }).props.hidden).toBe(false)
+    expect(root.root.findAllByType('form')).toHaveLength(1)
+    act(() => root.root.findAllByType('textarea')[0].props.onChange({ target: { value: 'Please keep this warranty message' } }))
+    const options = () => root.root.findByProps({ 'aria-controls': 'tracking-options' })
+    act(() => options().props.onClick()); act(() => options().props.onClick())
+    expect(root.root.findAllByType('textarea')[0].props.value).toContain('Please keep')
+    expect(fetcher.mock.calls.filter(([, options]: any) => options?.method === 'POST')).toHaveLength(1)
   })
   it('keeps all journey stages and dates behind one accessible disclosure', async () => {
     await mount()

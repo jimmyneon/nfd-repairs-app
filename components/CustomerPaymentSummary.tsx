@@ -16,8 +16,12 @@ const pounds = (value: number) =>
 export default function CustomerPaymentSummary({
   token,
   onPayment,
+  embedded = false,
+  onAvailableChange,
 }: {
   token: string
+  embedded?: boolean
+  onAvailableChange?: (available: boolean) => void
   onPayment?: (payment: TrackingPayment) => void
 }) {
   const [payment, setPayment] = useState<TrackingPayment | null>(null),
@@ -49,6 +53,9 @@ export default function CustomerPaymentSummary({
       clearInterval(timer)
     }
   }, [token, onPayment])
+  useEffect(() => {
+    onAvailableChange?.(!!error || !!(payment && payment.total_pence > 0))
+  }, [error, payment, onAvailableChange])
   if (error)
     return (
       <p
@@ -62,7 +69,11 @@ export default function CustomerPaymentSummary({
   if (!payment || !(payment.total_pence > 0)) return null
   return (
     <div
-      className="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4 text-sm"
+      className={
+        embedded
+          ? 'text-sm'
+          : 'mt-4 border-t border-gray-200 dark:border-gray-700 pt-4 text-sm'
+      }
       aria-label="Repair payment"
     >
       <div className="flex justify-between gap-3 text-gray-900 dark:text-white">

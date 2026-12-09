@@ -40,7 +40,7 @@ describe('customer aftercare screen', () => {
       return { ok: true, json: async () => ({ job: { status, device_make: 'Apple', device_model: 'iPhone 13', issue: 'Screen', created_at: '2026-12-09T09:00:00Z', terms_accepted: true }, events: [], views: [] }) }
     })
     await act(async () => { root = TestRenderer.create(React.createElement(TrackingPageClient, { resolvedToken: 'long-token', shortToken: 'short' })) })
-    expect(text()).toContain('Need help with your repair?'); expect(text()).not.toContain('Collection QR Code'); expect(text()).not.toContain('Your repair is in safe hands')
+    expect(text()).toContain('Get help with my repair'); expect(text()).not.toContain('Collection QR Code'); expect(text()).not.toContain('Your repair is in safe hands')
   })
 })
 describe('verified contact screens', () => {

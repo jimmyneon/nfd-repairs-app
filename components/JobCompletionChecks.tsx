@@ -1,4 +1,5 @@
 'use client'
+import { CheckCircle, Circle, Wallet, Clock } from 'lucide-react'
 import type { CompletionDraft } from '@/lib/job-completion-checks'
 export default function JobCompletionChecks({
   status,
@@ -39,17 +40,21 @@ export default function JobCompletionChecks({
           </span>
         </label>
       )}
-      <label className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white">
-        <input
-          type="checkbox"
-          checked={value.noCharge}
-          onChange={(e) =>
-            onChange({ ...value, noCharge: e.target.checked, payment: '' })
-          }
-          className="h-5 w-5"
-        />{' '}
+      <button
+        type="button"
+        aria-pressed={value.noCharge}
+        onClick={() =>
+          onChange({ ...value, noCharge: !value.noCharge, payment: '' })
+        }
+        className={`w-full h-14 flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold transition-all ${value.noCharge ? 'bg-primary text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
+      >
+        {value.noCharge ? (
+          <CheckCircle className="h-5 w-5 shrink-0" />
+        ) : (
+          <Circle className="h-5 w-5 shrink-0" />
+        )}{' '}
         No charge for this repair
-      </label>
+      </button>
       {value.noCharge && (
         <label className="block text-sm font-semibold text-gray-900 dark:text-white">
           Reason for no charge
@@ -75,26 +80,34 @@ export default function JobCompletionChecks({
               checked.
             </p>
           )}
-          <label className="flex gap-2 items-center text-sm text-gray-900 dark:text-white">
-            <input
-              type="radio"
-              name="collection-payment"
-              checked={value.payment === 'paid'}
-              onChange={() => onChange({ ...value, payment: 'paid' })}
-            />
-            {alreadyPaid ? 'Yes — payment checked' : 'Yes — mark paid in full'}
-          </label>
-          {!alreadyPaid && (
-            <label className="flex gap-2 items-center text-sm text-gray-900 dark:text-white">
-              <input
-                type="radio"
-                name="collection-payment"
-                checked={value.payment === 'unpaid'}
-                onChange={() => onChange({ ...value, payment: 'unpaid' })}
-              />
-              Not yet — collect with payment still outstanding
-            </label>
-          )}
+          <div
+            role="group"
+            aria-label="Payment received"
+            className="flex gap-2"
+          >
+            <button
+              type="button"
+              aria-pressed={value.payment === 'paid'}
+              onClick={() => onChange({ ...value, payment: 'paid' })}
+              className={`h-14 flex flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 transition-all ${value.payment === 'paid' ? 'bg-primary text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
+            >
+              <Wallet className="h-5 w-5" />
+              <span className="text-xs font-bold">
+                {alreadyPaid ? 'Payment checked' : 'Paid in full'}
+              </span>
+            </button>
+            {!alreadyPaid && (
+              <button
+                type="button"
+                aria-pressed={value.payment === 'unpaid'}
+                onClick={() => onChange({ ...value, payment: 'unpaid' })}
+                className={`h-14 flex flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 transition-all ${value.payment === 'unpaid' ? 'bg-primary text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
+              >
+                <Clock className="h-5 w-5" />
+                <span className="text-xs font-bold">Still unpaid</span>
+              </button>
+            )}
+          </div>
           {value.payment === 'unpaid' && (
             <p className="text-xs text-amber-900 dark:text-amber-200">
               The device will be marked collected, and the balance will stay
