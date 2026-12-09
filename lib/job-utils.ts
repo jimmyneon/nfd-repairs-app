@@ -263,7 +263,10 @@ export function getPriorityEmoji(priorityScore: number | null | undefined): stri
 /**
  * Check if tracking link is expired
  */
-export function isTrackingLinkExpired(expiresAt: string | null | undefined): boolean {
+export function isTrackingLinkExpired(expiresAt: string | null | undefined, status?: string): boolean {
+  // Reopened and ongoing repairs keep their existing link, even when an old
+  // closure timestamp was left behind. Completed records still expire normally.
+  if (status && !['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(status)) return false
   if (!expiresAt) return false
   const now = new Date()
   const expires = new Date(expiresAt)

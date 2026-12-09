@@ -107,6 +107,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
       const events = data.events || []
       const views = data.views || []
 
+      setIsExpired(false)
       setJob(jobData)
       setLastUpdated(new Date())
 
@@ -289,9 +290,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </div>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Repair Documents</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Live tracking has ended. You can still report a problem and access your repair documents below.
+              Live tracking for this visit has ended. If your device is back with us for another check, please wait for a new ready-to-collect message before making a trip. An expired link is not a collection confirmation.
             </p>
           </div>
+          <a href={`sms:${SHOP_INFO.phone}?body=${encodeURIComponent('Hi, my repair link has expired and my device is back with you. Could you check the current repair status for me?')}`} className="block rounded-xl bg-primary px-5 py-4 text-center font-bold text-white mt-4 mb-4">Message us about my repair link</a>
           <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
           <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} onBookingChanged={setBookingChanged} />
           <CustomerInvoice token={resolvedToken} />
@@ -439,6 +441,12 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
           </div>
         </div>
 
+        {job.source !== 'hdmi_repair_uk' && !['READY_TO_COLLECT','IN_STORAGE','COLLECTED','COMPLETED','CANCELLED'].includes(job.status) && (job.device_in_shop || ['DROPPED_OFF','RECEIVED','DIAGNOSTIC','AWAITING_WORKSHOP','IN_REPAIR','DELAYED'].includes(job.status)) && (
+          <div role="status" className="rounded-2xl border-2 border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-5">
+            <p className="font-bold text-amber-900 dark:text-amber-200">Not ready to collect yet</p>
+            <p className="text-sm text-amber-800 dark:text-amber-300 mt-1">We&apos;ll let you know when your device is ready. Please wait for our ready-to-collect message before making a trip.</p>
+          </div>
+        )}
         {['COLLECTED', 'COMPLETED'].includes(job.status) && <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />}
         {job.status !== 'CANCELLED' && <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={!['COLLECTED', 'COMPLETED'].includes(job.status)} onBookingChanged={setBookingChanged} />}
         <CustomerInvoice token={resolvedToken} />

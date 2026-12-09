@@ -99,4 +99,21 @@ describe('customer tracking visit counting', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/tracking/long-tracking-token', { cache: 'no-store' })
     expect(rendered()).toContain('Job Not Found')
   })
+  it('recovers an already-open expired page when staff reactivate its repair', async () => {
+    let expired = true
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') return { ok: true }
+      if (url.endsWith('/aftercare')) return { ok: true, json: async () => ({ available: false, reviewLinks: [] }) }
+      if (expired) return { ok: false, status: 410 }
+      return { ok: true, json: async () => ({ job: { status: 'IN_REPAIR', device_make: 'Apple', device_model: 'iPad 9', issue: 'Screen', created_at: '2026-12-09T09:00:00Z', device_in_shop: true }, events: [], views: [] }) }
+    })
+    await act(async () => { root = TestRenderer.create(React.createElement(TrackingPageClient, { resolvedToken: 'long-tracking-token', shortToken: 'short' })) })
+    expect(rendered()).toContain('expired link is not a collection confirmation')
+    expired = false
+    await act(async () => { vi.advanceTimersByTime(30000) })
+    expect(rendered()).toContain('iPad 9')
+    expect(rendered()).toContain('Not ready to collect yet')
+    expect(rendered()).not.toContain('expired link is not a collection confirmation')
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+  })
 })
