@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry } from '@/lib/resilience'
-import crypto from 'crypto'
 import { isTrackingLinkExpired } from '@/lib/job-utils'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { JOB_STATUS_LABELS } from '@/lib/constants'
@@ -111,21 +110,8 @@ export async function GET(
       return { created_at: e.created_at, status: label ? statusLabelToKey[label] ?? null : null }
     })
 
-    // Log page view (privacy-preserving — hashed IP only)
-    const userAgent = request.headers.get('user-agent') || ''
-    const forwarded = request.headers.get('x-forwarded-for') || ''
-    const ipHash = forwarded
-      ? crypto.createHash('sha256').update(forwarded.split(',')[0]).digest('hex').substring(0, 16)
-      : null
-
-    await supabaseRetry(() =>
-      supabase.from('tracking_page_views').insert({
-        job_id: job.id,
-        viewed_at: new Date().toISOString(),
-        user_agent: userAgent.substring(0, 200),
-        ip_hash: ipHash,
-      })
-    )
+    // Read only: the client records the initial visit through POST /tracking/view.
+    // Polling for updates must never create extra customer visits.
 
     // Fetch page view counts
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()

@@ -31,6 +31,7 @@ import PriceSetterModal from '@/components/PriceSetterModal'
 import QuickActionsModal from '@/components/QuickActionsModal'
 import ConversationThread from '@/components/ConversationThread'
 import HdmiPostalPanel from '@/components/HdmiPostalPanel'
+import TrackingActivity from '@/components/TrackingActivity'
 
 const isIncompleteIntakeValue = (value?: string | null) =>
   !value || ['unknown', 'to be added', 'to be assessed', 'repair needed'].includes(value.trim().toLowerCase())
@@ -2486,7 +2487,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         {/* Tracking Link Modal */}
         {showTrackingLinkModal && (
           <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-gray-800 rounded-lg max-w-md w-full p-6 shadow-xl">
+            <div role="dialog" aria-modal="true" aria-label="Customer tracking" className="bg-white dark:bg-gray-800 rounded-lg max-w-lg w-full p-6 shadow-xl max-h-[90dvh] overflow-y-auto">
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Customer Tracking Link</h3>
               
               <div className="bg-gray-50 dark:bg-gray-700 p-3 rounded text-xs break-all text-gray-900 dark:text-white mb-4 border border-gray-200 dark:border-gray-600">
@@ -2525,6 +2526,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                   Send Status Update to Customer
                 </button>
               </div>
+
+              <TrackingActivity jobId={params.id} />
 
               <button
                 onClick={() => {

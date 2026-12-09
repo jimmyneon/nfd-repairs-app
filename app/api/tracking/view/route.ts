@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry } from '@/lib/resilience'
 import crypto from 'crypto'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
+import { isTrackingLinkExpired } from '@/lib/job-utils'
 
 export async function POST(request: NextRequest) {
   try {
@@ -11,41 +12,40 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
     }
 
-    const body = await request.json()
-    const { jobId, trackingToken } = body
+    const body = await request.json().catch(() => null)
+    const trackingToken = body?.trackingToken
 
-    if (!jobId && !trackingToken) {
-      return NextResponse.json({ error: 'jobId or trackingToken required' }, { status: 400 })
+    // A job ID alone is not authority to write activity or read visit counts.
+    if (typeof trackingToken !== 'string' || trackingToken.length < 10 || trackingToken.length > 64) {
+      return NextResponse.json({ error: 'Invalid token' }, { status: 400 })
     }
 
     const supabase = createServiceClient()
 
-    let resolvedJobId = jobId
-
-    // If only token provided, look up job ID
-    if (!resolvedJobId && trackingToken) {
-      const { data }: any = await supabaseRetry(() =>
-        supabase
-          .from('jobs')
-          .select('id')
-          .eq('tracking_token', trackingToken)
-          .maybeSingle()
-      )
-      if (!data) {
-        return NextResponse.json({ error: 'Job not found' }, { status: 404 })
-      }
-      resolvedJobId = data.id
+    const { data: job, error: jobError }: any = await supabaseRetry(() =>
+      supabase
+        .from('jobs')
+        .select('id, tracking_link_expires_at')
+        .eq('tracking_token', trackingToken)
+        .maybeSingle()
+    )
+    if (jobError) throw jobError
+    if (!job) {
+      return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
+    if (isTrackingLinkExpired(job.tracking_link_expires_at)) {
+      return NextResponse.json({ error: 'Tracking link expired' }, { status: 410 })
+    }
+    const resolvedJobId = job.id
 
-    // Get user agent and hash an IP for deduplication (privacy-preserving)
+    // Preserve the existing user agent and hashed IP fields; never store raw IP.
     const userAgent = request.headers.get('user-agent') || ''
-    const forwarded = request.headers.get('x-forwarded-for') || ''
-    const ipHash = forwarded
-      ? crypto.createHash('sha256').update(forwarded.split(',')[0]).digest('hex').substring(0, 16)
+    const ipHash = ip !== 'unknown'
+      ? crypto.createHash('sha256').update(ip).digest('hex').substring(0, 16)
       : null
 
     // Insert page view
-    await supabaseRetry(() =>
+    const { error: insertError }: any = await supabaseRetry(() =>
       supabase.from('tracking_page_views').insert({
         job_id: resolvedJobId,
         viewed_at: new Date().toISOString(),
@@ -53,6 +53,7 @@ export async function POST(request: NextRequest) {
         ip_hash: ipHash,
       })
     )
+    if (insertError) throw insertError
 
     // Get visit counts for response
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
