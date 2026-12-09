@@ -121,6 +121,7 @@ export interface Job {
   
   // Action-oriented enhancements
   status_changed_at?: string | null
+  tracking_visit_started_at?: string | null
   tracking_link_expires_at?: string | null
   parts_ordered_at?: string | null
   parts_expected_at?: string | null

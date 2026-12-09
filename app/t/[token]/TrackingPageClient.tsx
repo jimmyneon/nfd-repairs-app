@@ -30,6 +30,11 @@ import CustomerPaymentSummary, {
 import CustomerWorkUpdates from '@/components/CustomerWorkUpdates'
 import TrackingShopContact from '@/components/TrackingShopContact'
 import { trackingStageTools } from '@/lib/tracking-presentation'
+import {
+  currentVisitEvents,
+  approvalInCurrentVisit,
+} from '@/lib/tracking-visit'
+import { customerStatusMessage } from '@/lib/status-messages'
 import type { DiagnosticReport } from '@/lib/diagnostic-reports'
 import TrackingOptions, { TrackingOption } from '@/components/TrackingOptions'
 import CustomerInvoice from '@/components/CustomerInvoice'
@@ -205,7 +210,10 @@ export default function TrackingPageClient({
         }
         const data = await res.json()
         const jobData = data.job
-        const events = data.events || []
+        const events = currentVisitEvents(
+          data.events || [],
+          jobData.tracking_visit_started_at,
+        )
         const views = data.views || []
 
         setIsExpired(false)
@@ -213,7 +221,9 @@ export default function TrackingPageClient({
         setLastUpdated(new Date())
 
         if (events.length > 0) {
-          setStatusChangedAt(new Date(events[0].created_at))
+          setStatusChangedAt(
+            new Date(jobData.status_changed_at || events[0].created_at),
+          )
           setJobEvents(events)
 
           // Build a map of status -> timestamp from events. The API now
@@ -226,7 +236,8 @@ export default function TrackingPageClient({
             }
           }
           if (!timestamps['QUOTE_APPROVED'] && !timestamps['RECEIVED']) {
-            timestamps['RECEIVED'] = jobData.created_at
+            timestamps['RECEIVED'] =
+              jobData.tracking_visit_started_at || jobData.created_at
           }
           setStatusTimestamps(timestamps)
 
@@ -252,6 +263,10 @@ export default function TrackingPageClient({
             setPreviousStatus(null)
           }
         } else {
+          setStatusTimestamps({
+            RECEIVED: jobData.tracking_visit_started_at || jobData.created_at,
+          })
+          setJobEvents([])
           setStatusChangedAt(
             new Date(jobData.status_changed_at || jobData.created_at),
           )
@@ -310,6 +325,7 @@ export default function TrackingPageClient({
           onAvailableChange={setHasReports}
           onPublishedChange={setPublishedReport}
           refreshKey={refreshKey}
+          visitStartedAt={job?.tracking_visit_started_at}
           endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`}
         />
       </TrackingOption>
@@ -414,8 +430,7 @@ export default function TrackingPageClient({
       AWAITING_WORKSHOP:
         'Your device is safely checked in and awaiting dedicated workshop time. Some repairs require uninterrupted technician time to complete safely. We will update this page when the repair progresses; no additional update request is needed.',
       IN_REPAIR: 'Your device is being repaired by our technician.',
-      READY_TO_COLLECT:
-        'Your device is fully repaired and ready for collection.',
+      READY_TO_COLLECT: 'Your device is ready for collection.',
       COLLECTED: 'You collected your device. Thank you for choosing us!',
     }
     return descriptions[step] || ''
@@ -477,7 +492,10 @@ export default function TrackingPageClient({
           >
             Message us about my repair link
           </a>
-          <CustomerWorkUpdates token={resolvedToken} />
+          <CustomerWorkUpdates
+            token={resolvedToken}
+            visitStartedAt={job?.tracking_visit_started_at}
+          />
           <div className="space-y-4 mt-4">
             <CustomerAftercare
               key={`aftercare-${resolvedToken}`}
@@ -540,8 +558,15 @@ export default function TrackingPageClient({
 
   // Calculate all the dynamic values
   const deviceType = getDeviceType(job.device_make, job.device_model)
-  const repairAgreed = !!job.repair_agreed_at
-  const hasPublishedReport = !!publishedReport
+  const repairAgreed = approvalInCurrentVisit(
+    job.repair_agreed_at,
+    job.tracking_visit_started_at,
+  )
+  const hasPublishedReport =
+    !!publishedReport &&
+    (!job.tracking_visit_started_at ||
+      new Date(publishedReport.published_at || '').getTime() >=
+        new Date(job.tracking_visit_started_at).getTime())
   // A retained report from an earlier visit must not complete a new diagnostic stage.
   const reportForCurrentCheck =
     !!publishedReport?.published_at &&
@@ -551,6 +576,7 @@ export default function TrackingPageClient({
     job.status === 'DIAGNOSTIC' && (repairAgreed || reportForCurrentCheck)
   const stage = trackingStageTools(job.status)
   const localCollection = stage.collection && job.source !== 'hdmi_repair_uk'
+  const returnedForCheck = !!job.tracking_visit_started_at || !!job.is_warranty
   // When repair is agreed, diagnostics are complete — treat as if we're moving to repair
   const effectiveStatus =
     job.status === 'DIAGNOSTIC' && repairAgreed ? 'IN_REPAIR' : job.status
@@ -602,6 +628,14 @@ export default function TrackingPageClient({
   if (job.status === 'IN_STORAGE')
     reassuranceMessage =
       'Your device is still with us and ready to collect. Please check the opening hours below, or send us a message if you need to arrange collection.'
+  if (
+    job.repair_outcome === 'unrepaired' &&
+    ['READY_TO_COLLECT', 'IN_STORAGE', 'COLLECTED', 'COMPLETED'].includes(
+      job.status,
+    )
+  ) {
+    reassuranceMessage = customerStatusMessage(job)
+  }
   const deviceDesc = getDeviceDescription(job.device_make, job.device_model)
 
   // Build status steps
@@ -613,7 +647,7 @@ export default function TrackingPageClient({
         ? previousStatus
         : job.status
 
-    if (job.source !== 'staff_manual') {
+    if (job.source !== 'staff_manual' && !returnedForCheck) {
       // Use the last real journey status while a job is temporarily paused.
       steps.push(
         journeyBaseStatus === 'QUOTE_REQUESTED'
@@ -793,7 +827,11 @@ export default function TrackingPageClient({
           <div className="p-5 md:p-6">
             <div className="flex items-center justify-between gap-3 mb-3">
               <h2 className="text-sm font-semibold text-gray-600 dark:text-gray-300">
-                Current repair status
+                {stage.aftercare
+                  ? 'Previous repair visit'
+                  : returnedForCheck
+                    ? 'Current return visit'
+                    : 'Current repair status'}
               </h2>
               <button
                 type="button"
@@ -809,6 +847,25 @@ export default function TrackingPageClient({
                 {isRefreshing ? 'Checking…' : 'Refresh'}
               </button>
             </div>
+            {returnedForCheck && !stage.aftercare && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl bg-blue-50 dark:bg-blue-900/20 p-4 text-sm text-blue-900 dark:text-blue-200"
+              >
+                <p className="font-bold">
+                  {job.is_warranty
+                    ? 'Warranty check'
+                    : job.device_in_shop
+                      ? 'Your device is back with us'
+                      : 'New repair visit'}
+                </p>
+                <p className="mt-1">
+                  {stage.collection
+                    ? 'This return visit is now ready for collection.'
+                    : 'This is the current visit. Please wait for a new ready-to-collect message before coming to collect.'}
+                </p>
+              </div>
+            )}
             {/* Status badge */}
             <div className="mb-3">
               <div
@@ -826,9 +883,11 @@ export default function TrackingPageClient({
                     ? 'Diagnostic report ready'
                     : job.status === 'AWAITING_CUSTOMER'
                       ? 'Waiting for your reply'
-                      : JOB_STATUS_LABELS[
-                          job.status as keyof typeof JOB_STATUS_LABELS
-                        ]}
+                      : job.repair_outcome === 'unrepaired' && stage.collection
+                        ? 'Ready to collect — not repaired'
+                        : JOB_STATUS_LABELS[
+                            job.status as keyof typeof JOB_STATUS_LABELS
+                          ]}
               </div>
             </div>
 
@@ -842,6 +901,13 @@ export default function TrackingPageClient({
               </p>
             </div>
 
+            {stage.aftercare && (
+              <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">
+                This visit has ended. If your device comes back to us for
+                another check, please use the latest repair link and wait for a
+                new ready-to-collect message.
+              </p>
+            )}
             {showPrimaryPayment && (
               <CustomerPaymentSummary
                 token={resolvedToken}
@@ -1001,7 +1067,10 @@ export default function TrackingPageClient({
           </div>
         )}
         {reportPanel}
-        <CustomerWorkUpdates token={resolvedToken} />
+        <CustomerWorkUpdates
+          token={resolvedToken}
+          visitStartedAt={job?.tracking_visit_started_at}
+        />
 
         {localCollection && collectionQR}
         {/* Repair Journey — simple vertical timeline */}

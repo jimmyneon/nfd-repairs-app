@@ -1,3 +1,4 @@
+import { unrepairedCollectionSms } from '@/lib/status-messages'
 import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink } from '@/lib/utils'
@@ -217,6 +218,10 @@ export async function POST(request: NextRequest) {
       delay_reason: status === 'DELAYED' ? (job.delay_reason || '') : '',
       delay_notes: status === 'DELAYED' ? (job.delay_notes || '') : '',
     })
+
+    if (job.repair_outcome === 'unrepaired' && status === 'READY_TO_COLLECT') {
+      smsBody = unrepairedCollectionSms(job, { trackingUrl, mapsUrl: googleMapsLink, price: includePrice ? priceValue : undefined })
+    }
 
     // Clean up price-related lines when price was intentionally omitted
     if (!includePrice) {

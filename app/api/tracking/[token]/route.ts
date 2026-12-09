@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry } from '@/lib/resilience'
 import { isTrackingLinkExpired } from '@/lib/job-utils'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
+import { currentVisitEvents } from '@/lib/tracking-visit'
 import { JOB_STATUS_LABELS } from '@/lib/constants'
 
 /**
@@ -63,7 +64,8 @@ export async function GET(
           tracking_link_expires_at,
           closed_at, show_tracking_to_customer,
           parts_tracking_status,
-          repair_agreed_at,
+          repair_agreed_at, repair_outcome,
+          tracking_visit_started_at, is_warranty,
           device_in_shop,
           terms_accepted
         `)
@@ -143,7 +145,7 @@ export async function GET(
 
     return NextResponse.json({
       job,
-      events: events || [],
+      events: currentVisitEvents(events || [], job.tracking_visit_started_at),
       views: views || [],
       visitCounts: {
         totalVisits: totalVisits || 0,

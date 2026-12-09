@@ -12,6 +12,7 @@ const ready: CompletionDraft = {
   noCharge: false,
   noChargeReason: '',
   payment: '',
+  outcome: 'repaired',
 }
 describe('mandatory repair completion checks', () => {
   it.each(['READY_TO_COLLECT', 'COLLECTED'])(
@@ -63,7 +64,11 @@ describe('mandatory repair completion checks', () => {
         noCharge: true,
         noChargeReason: 'Approved warranty work',
       }).patch,
-    ).toEqual({ price_total: 0, payment_received: true })
+    ).toEqual({
+      price_total: 0,
+      payment_received: true,
+      repair_outcome: 'repaired',
+    })
   })
   it('does not interfere with other statuses or auto-fill missing prices', () => {
     expect(emptyCompletionDraft({ price_total: 0 }).price).toBe('')
@@ -93,8 +98,52 @@ describe('mandatory repair completion checks', () => {
         .findAllByType('button')
         .every((button) => !button.props['aria-pressed']),
     ).toBe(true)
-    act(() => root!.root.findByProps({ 'aria-label': 'Payment received' }).findAllByType('button')[0].props.onClick())
+    act(() =>
+      root!.root
+        .findByProps({ 'aria-label': 'Payment received' })
+        .findAllByType('button')[0]
+        .props.onClick(),
+    )
     expect(value.payment).toBe('paid')
     act(() => root!.unmount())
   })
+})
+
+it('keeps Not Fixed selected from ready to collection and disables review requests', () => {
+  const value = { ...ready, outcome: 'unrepaired' as const }
+  expect(completionChanges({}, 'READY_TO_COLLECT', value).patch).toMatchObject({
+    repair_outcome: 'unrepaired',
+    skip_review_request: true,
+  })
+  expect(emptyCompletionDraft({ repair_outcome: 'unrepaired' }).outcome).toBe(
+    'unrepaired',
+  )
+  expect(
+    completionChanges({}, 'COLLECTED', { ...value, payment: 'paid' }).patch,
+  ).toMatchObject({ repair_outcome: 'unrepaired' })
+})
+it('offers the same outcome controls before ready and collected, preserving the selection', () => {
+  for (const status of ['READY_TO_COLLECT', 'COLLECTED']) {
+    let value = emptyCompletionDraft({ price_total: 80 })
+    let root: TestRenderer.ReactTestRenderer
+    const render = () =>
+      React.createElement(JobCompletionChecks, {
+        status,
+        value,
+        onChange: (next: CompletionDraft) => {
+          value = next
+          root.update(render())
+        },
+      })
+    act(() => {
+      root = TestRenderer.create(render())
+    })
+    const buttons = root!.root
+      .findByProps({ 'aria-label': 'Repair outcome' })
+      .findAllByType('button')
+    act(() => buttons[1].props.onClick())
+    expect(value.outcome).toBe('unrepaired')
+    expect(buttons[1].props['aria-pressed']).toBe(true)
+    act(() => root!.unmount())
+  }
 })

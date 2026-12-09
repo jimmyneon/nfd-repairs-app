@@ -28,7 +28,6 @@ import SlideUpPanel from '@/components/SlideUpPanel'
 import DiagnosticReportEditor from '@/components/DiagnosticReportEditor'
 import HistoryTabs from '@/components/HistoryTabs'
 import CustomSmsComposer from '@/components/CustomSmsComposer'
-import RepairOutcomeSelector from '@/components/RepairOutcomeSelector'
 import PriceSetterModal from '@/components/PriceSetterModal'
 import QuickActionsModal from '@/components/QuickActionsModal'
 import ConversationThread from '@/components/ConversationThread'
@@ -108,7 +107,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [showStatusModal, setShowStatusModal] = useState(false)
   const [showStatusSelector, setShowStatusSelector] = useState(false)
   const [showSimpleConfirm, setShowSimpleConfirm] = useState(false)
-  const [completionDraft, setCompletionDraft] = useState<CompletionDraft>({ price: '', noCharge: false, noChargeReason: '', payment: '' })
+  const [completionDraft, setCompletionDraft] = useState<CompletionDraft>(emptyCompletionDraft({}))
   const [completionError, setCompletionError] = useState('')
   const [showDelayModal, setShowDelayModal] = useState(false)
   const [showDelayConfirm, setShowDelayConfirm] = useState(false)
@@ -150,7 +149,6 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [reviewToggling, setReviewToggling] = useState(false)
   const [showReviewReason, setShowReviewReason] = useState(false)
   const [showReviewPlatforms, setShowReviewPlatforms] = useState(false)
-  const [repairOutcome, setRepairOutcome] = useState<'repaired' | 'unrepaired'>('repaired')
   const [partsCarrier, setPartsCarrier] = useState<'auto' | 'royalmail' | 'dpd' | 'evri'>('auto')
   const [partsTrackingNumber, setPartsTrackingNumber] = useState('')
   const [showPartsTrackingForm, setShowPartsTrackingForm] = useState(false)
@@ -548,11 +546,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     } else if (pendingWorkflowStatus === 'COLLECTED') {
       updateData.device_in_shop = false  // Device no longer in shop
       updateData.customer_arrived_at = null  // Clear arrival indicator
-      // Save repair outcome and auto-skip review if not fixed
-      updateData.repair_outcome = repairOutcome
-      if (repairOutcome === 'unrepaired') {
-        updateData.skip_review_request = true
-      }
+
     }
 
     let { error: updateError } = await supabase
@@ -596,7 +590,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jobId: job!.id,
-          outcome: pendingWorkflowStatus === 'COLLECTED' ? repairOutcome : null,
+          outcome: completionDraft.outcome,
         }),
       }).catch(() => { /* stock is reconciled by the daily check */ })
     }
@@ -2219,9 +2213,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 </div>
               )}
 
-              {pendingWorkflowStatus === 'COLLECTED' && (
-                <RepairOutcomeSelector value={repairOutcome} onChange={setRepairOutcome} />
-              )}
+
 
               <div className="flex gap-3">
                 <button
