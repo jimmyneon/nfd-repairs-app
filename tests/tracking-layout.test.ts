@@ -318,6 +318,19 @@ describe('customer tools across every saved stage', () => {
         .filter((button) => button.children.includes("I'm here")),
     ).toHaveLength(0)
   })
+  it('keeps an earlier report visible without completing diagnostics on a return visit', async () => {
+    job.status = 'DIAGNOSTIC'
+    job.status_changed_at = '2026-12-09T12:00:00Z'
+    reports = [publishedReport]
+    await mount()
+    expect(text()).not.toContain('Diagnostic report ready')
+    expect(text()).toContain("We're checking your device")
+    expect(
+      visible(
+        root.root.findByProps({ 'aria-label': 'Published diagnostic report' }),
+      ),
+    ).toBe(true)
+  })
   it('does not claim diagnostics are done when there is no published report', async () => {
     job.status = 'DIAGNOSTIC'
     await mount()

@@ -30,6 +30,7 @@ import CustomerPaymentSummary, {
 import CustomerWorkUpdates from '@/components/CustomerWorkUpdates'
 import TrackingShopContact from '@/components/TrackingShopContact'
 import { trackingStageTools } from '@/lib/tracking-presentation'
+import type { DiagnosticReport } from '@/lib/diagnostic-reports'
 import TrackingOptions, { TrackingOption } from '@/components/TrackingOptions'
 import CustomerInvoice from '@/components/CustomerInvoice'
 import CustomerDiagnosticReports from '@/components/CustomerDiagnosticReports'
@@ -66,7 +67,8 @@ export default function TrackingPageClient({
   const [loading, setLoading] = useState(true)
   const [showOptions, setShowOptions] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [hasPublishedReport, setHasPublishedReport] = useState(false)
+  const [publishedReport, setPublishedReport] =
+    useState<DiagnosticReport | null>(null)
   const [hasReports, setHasReports] = useState(false)
   const [hasPaymentDetails, setHasPaymentDetails] = useState(false)
   const [showQRCode, setShowQRCode] = useState(false)
@@ -306,7 +308,7 @@ export default function TrackingPageClient({
         <CustomerDiagnosticReports
           embedded
           onAvailableChange={setHasReports}
-          onPublishedChange={setHasPublishedReport}
+          onPublishedChange={setPublishedReport}
           refreshKey={refreshKey}
           endpoint={`/api/tracking/${resolvedToken}/diagnostic-reports`}
         />
@@ -539,8 +541,14 @@ export default function TrackingPageClient({
   // Calculate all the dynamic values
   const deviceType = getDeviceType(job.device_make, job.device_model)
   const repairAgreed = !!job.repair_agreed_at
+  const hasPublishedReport = !!publishedReport
+  // A retained report from an earlier visit must not complete a new diagnostic stage.
+  const reportForCurrentCheck =
+    !!publishedReport?.published_at &&
+    new Date(publishedReport.published_at).getTime() >=
+      new Date(job.status_changed_at || job.created_at).getTime()
   const diagnosticFinished =
-    job.status === 'DIAGNOSTIC' && (repairAgreed || hasPublishedReport)
+    job.status === 'DIAGNOSTIC' && (repairAgreed || reportForCurrentCheck)
   const stage = trackingStageTools(job.status)
   const localCollection = stage.collection && job.source !== 'hdmi_repair_uk'
   // When repair is agreed, diagnostics are complete — treat as if we're moving to repair
@@ -587,7 +595,7 @@ export default function TrackingPageClient({
   if (job.status === 'PARTS_ARRIVED' && job.device_in_shop) {
     reassuranceMessage = `Good news — your parts have arrived and we're getting started. ${estimate.display} from this point.`
   }
-  if (job.status === 'DIAGNOSTIC' && hasPublishedReport && !repairAgreed) {
+  if (job.status === 'DIAGNOSTIC' && reportForCurrentCheck && !repairAgreed) {
     reassuranceMessage =
       'Your diagnostic report is ready below. It explains what we found and any recommended next steps. Your device is not ready to collect unless we confirm it here.'
   }
