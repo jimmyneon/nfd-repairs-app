@@ -290,10 +290,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </div>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Repair Documents</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Live tracking for this visit has ended. If your device is back with us for another check, please wait for a new ready-to-collect message before making a trip. An expired link is not a collection confirmation.
+              Live tracking for your previous visit has ended. If your device is back with us for another check, please wait for a new ready-to-collect message before travelling. Need an update or a hand with the link? Send us a message below and we can check it for you.
             </p>
           </div>
-          <a href={`sms:${SHOP_INFO.phone}?body=${encodeURIComponent('Hi, my repair link has expired and my device is back with you. Could you check the current repair status for me?')}`} className="block rounded-xl bg-primary px-5 py-4 text-center font-bold text-white mt-4 mb-4">Message us about my repair link</a>
+          <a href={`sms:${SHOP_INFO.phone}?body=${encodeURIComponent('Hi, my repair link is no longer showing live updates. Could you check the current repair status for me?')}`} className="block rounded-xl bg-primary px-5 py-4 text-center font-bold text-white mt-4 mb-4">Message us about my repair link</a>
           <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
           <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} onBookingChanged={setBookingChanged} />
           <CustomerInvoice token={resolvedToken} />
