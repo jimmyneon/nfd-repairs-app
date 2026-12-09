@@ -60,6 +60,10 @@ describe('service aftercare independent of reviews', () => {
     expect(canBackfillCollectionMessage({ skip_review_request: true, collected_at: '2026-12-10' })).toBe(true)
     expect(canBackfillCollectionMessage({ repair_outcome: 'unrepaired', collected_at: '2026-12-10' })).toBe(false)
   })
+  it('honours edited service guidance but rejects a saved review template', () => {
+    expect(serviceAftercareMessage(m.job, 'Hi {first_name}, please message us first.')).toBe('Hi Pat, please message us first.')
+    expect(serviceAftercareMessage(m.job, 'Please leave a review: {review_link}')).not.toMatch(/review/i)
+  })
   it('keeps review requests separate from help in email', () => {
     const email = generatePostCollectionEmail({ job: m.job, googleReviewLink: 'https://example.test/review' })
     for (const body of [email.text, email.html]) {

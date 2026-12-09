@@ -6,7 +6,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { shortTrackingLink, shortReviewLink, getAppUrl } from '@/lib/utils'
 import { createServiceClient, supabaseRetry, sendSms, sendViaMacroDroid, isWithinUKSendingHours } from '@/lib/resilience'
 import { CUSTOMER_MESSAGE_TEMPLATES } from '@/lib/customer-message-templates'
-import { reviewRequestsAllowed, serviceAftercareMessage } from '@/lib/repair-aftercare-message'
+import { canBackfillCollectionMessage, reviewRequestsAllowed, serviceAftercareMessage } from '@/lib/repair-aftercare-message'
 import { normaliseUkPhoneForLookup } from '@/lib/phone-lookup'
 
 // Allow up to 5 minutes for the cron handler (it has 30s delays between sends)
@@ -117,14 +117,14 @@ export async function POST(request: NextRequest) {
       const { data: reviewTemplate } = await supabase
         .from('sms_templates')
         .select('*')
-        .eq('key', 'POST_COLLECTION_REVIEW')
+        .eq('key', includeReview ? 'POST_COLLECTION_REVIEW' : 'POST_COLLECTION_AFTERCARE')
         .eq('is_active', true)
         .single()
 
       // Build SMS message from template, or fall back to hardcoded default
       let smsBody: string
       if (!includeReview) {
-        smsBody = serviceAftercareMessage(job)
+        smsBody = serviceAftercareMessage(job, reviewTemplate?.body)
       } else if (reviewTemplate && reviewTemplate.body) {
         smsBody = renderSmsTemplate(reviewTemplate.body, {
           first_name: firstName,
@@ -292,15 +292,17 @@ export async function GET(request: NextRequest) {
 
     // Also get jobs with scheduled aftercare SMS that haven't been sent yet
     // Service guidance is independent of review settings.
-    const { data: aftercareJobs, error: aftercareError } = await supabase
+    const { data: aftercareCandidates, error: aftercareError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_phone, customer_name, device_make, device_model, short_token, tracking_token, aftercare_sms_delivery_status')
+      .select('id, job_ref, customer_phone, customer_name, device_make, device_model, short_token, tracking_token, skip_review_request, customer_flag, repair_outcome, collected_at, closed_at, aftercare_sms_delivery_status')
       .not('aftercare_sms_scheduled_at', 'is', null)
       .is('aftercare_sms_sent_at', null)
       .lte('aftercare_sms_scheduled_at', new Date().toISOString())
       .in('status', ['COLLECTED', 'COMPLETED'])
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
       .order('aftercare_sms_scheduled_at', { ascending: true })
+
+    const aftercareJobs = (aftercareCandidates || []).filter(canBackfillCollectionMessage)
 
     // Also get jobs with scheduled review reminder SMS that haven't been sent yet
     // (exclude flagged/skipped customers and unrepaired devices)
@@ -400,6 +402,7 @@ export async function GET(request: NextRequest) {
     // Send service-only aftercare; review preferences never block repair help.
     const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
     if (aftercareJobs && aftercareJobs.length > 0 && webhookUrl) {
+      const { data: aftercareTemplate } = await supabase.from('sms_templates').select('body').eq('key', 'AFTERCARE_CHECKIN').eq('is_active', true).single()
       console.log(`Processing ${aftercareJobs.length} aftercare SMS`)
 
       for (let i = 0; i < aftercareJobs.length; i++) {
@@ -433,7 +436,7 @@ export async function GET(request: NextRequest) {
             continue
           }
 
-          const aftercareBody = serviceAftercareMessage(job)
+          const aftercareBody = serviceAftercareMessage(job, aftercareTemplate?.body)
 
           // Guard: don't send empty SMS to MacroDroid
           if (!aftercareBody || !aftercareBody.trim()) {

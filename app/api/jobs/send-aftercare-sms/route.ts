@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { serviceAftercareMessage } from '@/lib/repair-aftercare-message'
 import { createServiceClient, supabaseRetry, sendSms } from '@/lib/resilience'
 import { sendEmail } from '@/lib/email'
+import { escapeHtml } from '@/lib/invoice-template'
 import { requireStaffOrCron } from '@/lib/api-auth'
 
 export const maxDuration = 300;
@@ -62,7 +63,9 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    const aftercareBody = serviceAftercareMessage(job)
+    const { data: template } = await supabase.from('sms_templates').select('body').eq('key', 'AFTERCARE_CHECKIN').eq('is_active', true).single()
+    const aftercareBody = serviceAftercareMessage(job, template?.body)
+    const aftercareHtml = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;"><p style="white-space:pre-line;">${escapeHtml(aftercareBody)}</p></div>`
 
     // Guard: don't send empty SMS
     if (!aftercareBody || !aftercareBody.trim()) {
@@ -95,7 +98,7 @@ export async function POST(request: NextRequest) {
       const emailResult = await sendEmail(
         job.customer_email,
         `How is your repair going? - ${job.job_ref}`,
-        `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;"><p style="white-space:pre-line;">${aftercareBody}</p></div>`,
+        aftercareHtml,
         aftercareBody
       )
       deliveryStatus = emailResult.success ? 'SENT' : 'FAILED'
@@ -106,7 +109,7 @@ export async function POST(request: NextRequest) {
         recipient_email: job.customer_email,
         subject: `How is your repair going? - ${job.job_ref}`,
         body_text: aftercareBody,
-        body_html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;"><p style="white-space:pre-line;">${aftercareBody}</p></div>`,
+        body_html: aftercareHtml,
         status: deliveryStatus,
         sent_at: deliveryStatus === 'SENT' ? now : null,
       })

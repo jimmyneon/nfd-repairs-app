@@ -9,8 +9,12 @@ export function reviewRequestsAllowed(job: { skip_review_request?: boolean | nul
 export function serviceAftercareMessage(job: {
   customer_name?: string | null; device_make?: string | null; device_model?: string | null
   short_token?: string | null; tracking_token?: string | null; job_ref?: string
-}) {
-  return renderSmsTemplate(CUSTOMER_MESSAGE_TEMPLATES.POST_COLLECTION_AFTERCARE, {
+}, template?: string | null) {
+  // Older saved aftercare templates included a review request. Keep those out
+  // of service-only messages while still allowing staff to customise guidance.
+  const serviceTemplate = template && !/review|trustpilot|facebook|5.star/i.test(template)
+    ? template : CUSTOMER_MESSAGE_TEMPLATES.POST_COLLECTION_AFTERCARE
+  return renderSmsTemplate(serviceTemplate, {
     first_name: getFirstName(job.customer_name),
     device_summary: safeDeviceLabel(job.device_make, job.device_model),
     tracking_link: job.short_token || job.tracking_token ? shortTrackingLink((job.short_token || job.tracking_token)!) : '',

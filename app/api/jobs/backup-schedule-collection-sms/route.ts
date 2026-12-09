@@ -138,7 +138,7 @@ async function runBackupSchedule() {
       .is('review_reminder_sms_scheduled_at', null)
       .is('review_reminder_sms_sent_at', null)
       .not('post_collection_sms_sent_at', 'is', null)
-        .not('last_review_platform_requested', 'is', null)
+      .not('last_review_platform_requested', 'is', null)
       .is('skip_review_request', false)
       .or('customer_flag.is.null,customer_flag.not.in.(sensitive,awkward)')
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')
