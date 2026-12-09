@@ -183,7 +183,7 @@ export default function ReviewPlatformControls({ job, isOpen, onClose, onUpdate 
 
         {job.skip_review_request && (
           <p className="text-xs text-red-500 text-center">
-            Review requests are disabled for this customer
+            Review requests are off. Repair help and warranty guidance stay on.
           </p>
         )}
 

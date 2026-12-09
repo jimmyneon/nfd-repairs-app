@@ -224,7 +224,7 @@ export default function CustomerFlagControls({ job, onUpdate }: CustomerFlagCont
                   <div>
                     <div className="font-bold text-gray-900 dark:text-white">Disable Review Request</div>
                     <div className="text-xs text-gray-600 dark:text-gray-400">
-                      Don't send post-collection review SMS to this customer
+                      Turn off review requests. Repair help and warranty guidance still go out.
                     </div>
                   </div>
                 </label>

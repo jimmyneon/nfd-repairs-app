@@ -103,9 +103,9 @@ export function generateJobCreatedEmail(
                   <td>
                     <h3 style="color: #856404; margin: 0 0 10px 0;">Deposit Required</h3>
                     <p style="color: #856404; margin: 0 0 15px 0;">
-                      We need a £${depositAmount?.toFixed(2) || '20.00'} deposit to order the parts for your repair.
+                      To get your parts order started, could you please arrange a £${depositAmount?.toFixed(2) || '20.00'} deposit? It comes off your repair total.
                     </p>
-                    <a href="${depositUrl}" style="display: inline-block; background-color: #009B4D; color: #ffffff; padding: 12px 30px; text-decoration: none; border-radius: 4px; font-weight: bold;">Pay Deposit Now</a>
+                    <a href="${depositUrl}" style="display: inline-block; background-color: #009B4D; color: #ffffff; padding: 12px 30px; text-decoration: none; border-radius: 4px; font-weight: bold;">Arrange Your Deposit</a>
                   </td>
                 </tr>
               </table>
@@ -157,8 +157,8 @@ Total Price: £${priceTotal.toFixed(2)}
 
 ${depositRequired ? `
 DEPOSIT REQUIRED
-We need a £${depositAmount?.toFixed(2) || '20.00'} deposit to order the parts for your repair.
-Pay here: ${depositUrl}
+To get your parts order started, could you please arrange a £${depositAmount?.toFixed(2) || '20.00'} deposit? It comes off your repair total.
+Your deposit link: ${depositUrl}
 ` : ''}
 
 Track your repair: ${trackingUrl}

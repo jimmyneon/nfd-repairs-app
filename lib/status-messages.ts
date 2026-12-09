@@ -12,15 +12,15 @@ const STATUS_MESSAGES: Record<string, string> = {
   RECEIVED: 'Your device is now booked in with us. We will keep you updated throughout the repair.',
   DIAGNOSTIC: 'Your device is being diagnosed — we will update you with the findings shortly.',
   AWAITING_CUSTOMER: 'We are waiting to hear back from you — reply to this message or check your tracking page.',
-  AWAITING_DEPOSIT: 'We need a deposit to order the parts for your repair. Please use the payment link below.',
+  AWAITING_DEPOSIT: 'To get your parts order started, could you please arrange the deposit using the link below? It comes off your repair total.',
   PARTS_ORDERED: 'Parts have been ordered. We will let you know as soon as they arrive — usually 2-3 working days.',
   PARTS_ARRIVED: 'Great news! The parts for your repair have arrived. Please bring your device in whenever suits you.',
   IN_REPAIR: 'Your device is now being repaired. We will update you as soon as it is ready to collect.',
   DELAYED: 'There is a slight delay with your repair. We will contact you with more information shortly.',
   READY_TO_COLLECT: 'Your repair is complete! Your device is ready to collect.',
   IN_STORAGE: 'Your device is repaired and being kept safely in storage until you collect it.',
-  COLLECTED: 'Thank you for collecting your device!',
-  COMPLETED: 'Your repair is all done. If you notice any issues, just let us know.',
+  COLLECTED: 'Thanks for collecting your device. If something does not seem right, please message us with what is happening before making a trip so we can advise you and arrange the next step.',
+  COMPLETED: 'Thanks for choosing us. If something does not seem right, please message us with what is happening before returning your device so we can advise you and arrange the next step.',
   CANCELLED: 'This repair has been cancelled. If you have any questions, please contact us.',
 }
 
@@ -38,12 +38,13 @@ const POSTAL_STATUS_MESSAGES: Partial<Record<string, string>> = {
 const GENERIC_MESSAGE = 'Your repair is in progress — the live status is on your tracking page below.'
 
 type StatusJob = Pick<Job, 'status'> &
-  Partial<Pick<Job, 'source' | 'deposit_received' | 'payment_received'>>
+  Partial<Pick<Job, 'source' | 'deposit_received' | 'payment_received' | 'device_in_shop'>>
 
 export function customerStatusMessage(job: StatusJob): string {
   if (job.status === 'AWAITING_DEPOSIT' && (job.deposit_received || job.payment_received)) {
     return 'Payment received. We are arranging your parts order and will text you when the parts arrive.'
   }
+  if (job.status === 'PARTS_ARRIVED' && job.device_in_shop && job.source !== 'hdmi_repair_uk') return 'The parts have arrived and your device is safely with us. We will let you know when the repair is ready; please wait for that message before making a trip.'
   if (job.source === 'hdmi_repair_uk') {
     return POSTAL_STATUS_MESSAGES[job.status] ?? STATUS_MESSAGES[job.status] ?? GENERIC_MESSAGE
   }

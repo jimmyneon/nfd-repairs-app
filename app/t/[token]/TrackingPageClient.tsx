@@ -290,10 +290,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
             </div>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Repair Documents</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Live tracking for this visit has ended. If your device is back with us for another check, please wait for a new ready-to-collect message before making a trip. An expired link is not a collection confirmation.
+              Live tracking for your previous visit has ended. If your device is back with us for another check, please wait for a new ready-to-collect message before travelling. Need an update or a hand with the link? Send us a message below and we can check it for you.
             </p>
           </div>
-          <a href={`sms:${SHOP_INFO.phone}?body=${encodeURIComponent('Hi, my repair link has expired and my device is back with you. Could you check the current repair status for me?')}`} className="block rounded-xl bg-primary px-5 py-4 text-center font-bold text-white mt-4 mb-4">Message us about my repair link</a>
+          <a href={`sms:${SHOP_INFO.phone}?body=${encodeURIComponent('Hi, my repair link is no longer showing live updates. Could you check the current repair status for me?')}`} className="block rounded-xl bg-primary px-5 py-4 text-center font-bold text-white mt-4 mb-4">Message us about my repair link</a>
           <CustomerAftercare key={`aftercare-${resolvedToken}`} token={resolvedToken} />
           <CustomerRepairContact key={`contact-${resolvedToken}`} token={resolvedToken} allowAdd={false} onBookingChanged={setBookingChanged} />
           <CustomerInvoice token={resolvedToken} />
@@ -350,7 +350,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
   }
   // Override PARTS_ARRIVED message if device is already in shop
   if (job.status === 'AWAITING_WORKSHOP') {
-    reassuranceMessage = 'Your device is safely checked in and awaiting dedicated workshop time. We will update this page when meaningful progress is made. There is no need to request additional updates.'
+    reassuranceMessage = "Your device is safely checked in and waiting for workshop time. We'll update this page when there's progress and let you know when it's ready. If you need a hand or the link isn't working, please send us a message."
   }
   if (job.status === 'PARTS_ARRIVED' && job.device_in_shop) {
     reassuranceMessage = `Good news — your parts have arrived and we're getting started. ${estimate.display} from this point.`
@@ -714,10 +714,10 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
               Your repair is in safe hands
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-400 text-center mb-2">
-              This page is always updated first — the moment anything changes, it shows here.
+              You can check the latest repair status here. If the link stops working or anything is unclear, please text us before making a trip.
             </p>
             <p className="text-sm text-gray-600 dark:text-gray-400 text-center mb-4">
-              We&apos;ll text you when your device is ready to collect.
+              We&apos;ll text you when your device is ready to collect. Please wait for that message before travelling to collect.
             </p>
             <div className="flex flex-col gap-2">
               <a href={SHOP_INFO.google_maps_link} target="_blank" rel="noopener noreferrer"
@@ -733,7 +733,7 @@ export default function TrackingPageClient({ resolvedToken, shortToken }: { reso
                 <MessageSquare className="h-5 w-5 text-primary flex-shrink-0" />
                 <div>
                   <p className="font-bold text-gray-900 dark:text-white text-sm">Have a question? Text us</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">We&apos;ll check your repair and get back to you</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">Link not working, or need help? Tell us here</p>
                 </div>
               </a>
             </div>

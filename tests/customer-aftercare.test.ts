@@ -51,6 +51,11 @@ describe('warranty and reviews', () => {
     expect(data.available).toBe(true); expect(data.reviewLinks).toHaveLength(2); expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     expect(JSON.stringify(data)).not.toMatch(/Private customer|private@example|07700900|TEST-REPAIR/)
   })
+  it.each([{ skip_review_request: true }, { customer_flag: 'awkward' }, { customer_flag: 'sensitive' }, { repair_outcome: 'unrepaired' }])('keeps help available without asking for reviews: %j', async exclusion => {
+    Object.assign(m.tables.jobs[0], exclusion)
+    expect(await (await aftercare(req(), params)).json()).toMatchObject({ available: true, reviewLinks: [] })
+    expect((await report(req(problem), params)).status).toBe(201)
+  })
   it('saves a ticket against the token job, ignoring browser-supplied identities', async () => {
     const response = await report(req({ ...problem, customer_name: 'Forged', jobId: 'other' }), params)
     expect(response.status).toBe(201); expect(m.tables.warranty_tickets[0]).toMatchObject({ matched_job_id: jobId, customer_name: 'Private customer', customer_phone: '07700900111', status: 'NEW' })

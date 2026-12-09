@@ -11,5 +11,5 @@ export function partsPaymentMessage(job: {
   const link = job.tracking_token || job.short_token
     ? `\n${repairPaymentLink({ tracking_token: job.tracking_token || job.short_token!, short_token: job.short_token })}`
     : ''
-  return `We need to order your parts. Pay a £${amount} deposit (deducted from your total), or pay in full by card or Klarna where eligible. Choose on our website:${link}`
+  return `To get your parts order started, could you please arrange a £${amount} deposit? It comes off your total. You can also pay in full by card or Klarna where eligible. You can choose here:${link}`
 }

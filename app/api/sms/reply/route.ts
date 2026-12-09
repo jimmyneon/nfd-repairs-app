@@ -358,7 +358,7 @@ export async function POST(request: NextRequest) {
           // Send confirmation SMS
           const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
           if (isSmsConfigured()) {
-            const smsBody = `Hi ${getFirstName(jobData.data.customer_name)}! 👋\n\nGot your deposit — thanks! Parts are being ordered now 💳\n\nUsually next-day delivery during working days. We will text you when they arrive.\n\nNFD Repairs`
+            const smsBody = `Hi ${getFirstName(jobData.data.customer_name)}! 👋\n\nThanks — we have your deposit. We will arrange the parts order.\n\nWe will text you when the parts arrive, and send a separate message when the repair is ready to collect.\n\nNFD Repairs`
             const result = await sendSms(phone, smsBody)
             await logSms(supabase, 'DEPOSIT_CONFIRMED', smsBody, result.ok, job.id, phone)
           }
@@ -605,7 +605,7 @@ export async function POST(request: NextRequest) {
       // These are clearly about an existing repair — send the "cannot find your
       // number" reply so the customer knows to text the booking number.
       if (isSmsConfigured()) {
-        const orphanBody = `Hi,\n\nWe cannot find a repair job linked to this phone number. If you booked your repair under a different number, please text us the number it is booked in under and we will find it straight away.\n\nNFD Repairs`
+        const orphanBody = `Hi,\n\nWe could not find a repair linked to this number. If you booked your repair under a different number, please text us the number it is booked in under and we can look it up for you.\n\nNFD Repairs`
         const result = await sendSms(phone, orphanBody)
         await logSms(supabase, 'ORPHAN_STATUS_REPLY', orphanBody, result.ok, undefined, phone)
         orphanSmsSent = result.ok
@@ -1620,12 +1620,12 @@ const STATUS_SMS_VARIANTS: Record<string, string[]> = {
   QUOTE_APPROVED: [
     "We're ready for your device — bring it in whenever suits you during opening hours. No appointment needed!",
     "All sorted on our end — just pop in with your device whenever you're ready.",
-    "We're ready to start! Drop in during opening hours and we'll get going straight away.",
+    "We're ready to start! Drop in during opening hours and we'll book it in for repair.",
   ],
   AWAITING_DEVICE: [
     "Great news — we have the parts in stock for your repair! Just bring your device in whenever suits you during opening hours. No appointment needed!",
     "We've got everything ready for your repair — just bring your device in whenever you're ready. No appointment needed!",
-    "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll start straight away.",
+    "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll book it in for repair.",
   ],
   RECEIVED: [
     "Your device is with us and in the queue. We'll text you the moment work starts — no need to chase us!",
@@ -1736,7 +1736,7 @@ function buildCollectionReply(job: any, smsCount: number): string {
       return `Hi ${firstName} 👋\n\n${variants[smsCount % variants.length]}\n\nOur hours: ${hoursLink}\nNFD Repairs`
     } else {
       // Device still with customer
-      return `Hi ${firstName} 👋\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll get started straight away.\n\nOur hours: ${hoursLink}\nNFD Repairs`
+      return `Hi ${firstName} 👋\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll book it in for repair.\n\nOur hours: ${hoursLink}\nNFD Repairs`
     }
   }
 

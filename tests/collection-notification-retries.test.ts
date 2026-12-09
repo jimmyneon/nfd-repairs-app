@@ -8,9 +8,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/email', () => ({ sendEmail: mocks.sendEmail }))
-vi.mock('@/lib/email-post-collection', () => ({
-  generatePostCollectionEmail: () => ({ subject: 'Review request', html: '<p>Review</p>', text: 'Review' }),
-}))
+vi.mock('@/lib/invoice-email', () => ({ repairInvoiceEmail: async (_db: any, _job: any, template: any) => ({ template, attachments: [] }) }))
 vi.mock('@/lib/resilience', () => ({
   createServiceClient: mocks.createClient,
   supabaseRetry: (operation: () => unknown) => operation(),
@@ -35,7 +33,7 @@ describe('post-collection notification retries', () => {
     vi.clearAllMocks()
     vi.stubEnv('MACRODROID_WEBHOOK_URL', 'https://example.test/sms')
     job = {
-      id: 'test-job', job_ref: 'TEST-001', customer_name: 'Test Customer',
+      status: 'COLLECTED', id: 'test-job', job_ref: 'TEST-001', customer_name: 'Test Customer',
       customer_phone: '07123456789', customer_email: 'customer@example.test',
       device_model: 'Test phone', tracking_token: 'test-token',
       post_collection_sms_sent_at: null, post_collection_email_sent_at: null,
@@ -141,10 +139,28 @@ describe('post-collection notification retries', () => {
 
   it.each([
     { skip_review_request: true },
-    { repair_outcome: 'unrepaired' },
     { customer_flag: 'sensitive' },
     { customer_flag: 'awkward' },
-  ])('honours review exclusions: %j', async (exclusion) => {
+    { review_platforms_completed: ['google', 'trustpilot'] },
+  ])('keeps service aftercare without a review request: %j', async (exclusion) => {
+    Object.assign(job, exclusion)
+    expect((await (await send()).json()).success).toBe(true)
+    const sms = mocks.sendSms.mock.calls[0][2]
+    expect(sms).toContain('before making a trip')
+    expect(sms).toContain('warranty check')
+    expect(sms).not.toMatch(/review|5-star|trustpilot/i)
+    const email = mocks.sendEmail.mock.calls[0]
+    for (const part of [email[2], email[3]]) {
+      expect(part).toContain('before making a trip')
+      expect(part).not.toMatch(/review|cross-sell|another device/i)
+    }
+    expect(job.last_review_platform_requested).toBeUndefined()
+    await send()
+    expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([{ repair_outcome: 'unrepaired' }, { status: 'IN_REPAIR' }])('does not send post-collection messages for %j', async (exclusion) => {
     Object.assign(job, exclusion)
     expect((await (await send()).json()).skipped).toBe(true)
     expect(mocks.sendSms).not.toHaveBeenCalled()
@@ -179,7 +195,7 @@ describe('scheduled collection retries', () => {
       from: () => {
         const index = jobQueryCount++
         const query: any = {
-          select: () => query, not: () => query, is: () => query, lte: () => query,
+          select: () => query, not: () => query, is: () => query, lte: () => query, in: () => query,
           or: (filter: string) => { if (index === 0) filters.push(filter); return query },
           order: async () => ({ data: index === 0 ? queued : [], error: null }),
         }

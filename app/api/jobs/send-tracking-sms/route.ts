@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, fetchWithTimeout, isSmsConfigured } from '@/lib/resilience'
-import { getFirstName } from '@/lib/sms-template'
+import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { shortTrackingLink } from '@/lib/utils'
 import { requireStaffUser } from '@/lib/api-auth'
 import { sendEmail } from '@/lib/email'
@@ -46,13 +46,15 @@ export async function POST(request: NextRequest) {
     const trackingUrl = shortTrackingLink(job.short_token || job.tracking_token)
 
     // Replace variables in template
-    const smsBody = template.body
-      .replace('{customer_name}', job.customer_name)
-      .replace('{first_name}', getFirstName(job.customer_name))
-      .replace('{tracking_link}', trackingUrl)
-      .replace('{device_make}', job.device_make)
-      .replace('{device_model}', job.device_model)
-      .replace('{job_ref}', job.job_ref)
+    const smsBody = renderSmsTemplate(template.body, {
+      customer_name: job.customer_name,
+      first_name: getFirstName(job.customer_name),
+      tracking_link: trackingUrl,
+      device_make: job.device_make,
+      device_model: safeDeviceLabel(job.device_make, job.device_model),
+      device_summary: safeDeviceLabel(job.device_make, job.device_model),
+      job_ref: job.job_ref,
+    })
 
     const hasPhone = !!String(job.customer_phone || '').trim()
     const hasEmail = !!String(job.customer_email || '').trim()

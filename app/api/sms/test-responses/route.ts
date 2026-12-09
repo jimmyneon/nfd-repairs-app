@@ -148,12 +148,12 @@ const STATUS_SMS_VARIANTS: Record<string, string[]> = {
   QUOTE_APPROVED: [
     "We're ready for your device — bring it in whenever suits you during opening hours. No appointment needed!",
     "All sorted on our end — just pop in with your device whenever you're ready.",
-    "We're ready to start! Drop in during opening hours and we'll get going straight away.",
+    "We're ready to start! Drop in during opening hours and we'll book it in for repair.",
   ],
   AWAITING_DEVICE: [
     "Great news — we have the parts in stock for your repair! Just bring your device in whenever suits you during opening hours. No appointment needed!",
     "We've got everything ready for your repair — just bring your device in whenever you're ready. No appointment needed!",
-    "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll start straight away.",
+    "Parts are in stock and we're ready to go! Drop in with your device during opening hours and we'll book it in for repair.",
   ],
   RECEIVED: [
     "Your device is with us and in the queue. We'll text you the moment work starts — no need to chase us!",
@@ -178,7 +178,7 @@ const STATUS_SMS_VARIANTS: Record<string, string[]> = {
   ],
   AWAITING_DEPOSIT: [
     "We need a £20 deposit to order parts for your repair. You can pay it here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nOnce it's paid we'll get parts ordered straight away.",
-    "To get parts ordered, we just need a £20 deposit. Pay online here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nWe'll text you as soon as the parts arrive.",
+    "To get parts ordered, we just need a £20 deposit. You can arrange payment here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nWe'll text you as soon as the parts arrive.",
     "We're ready to order parts — just need a £20 deposit to get started. Pay here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nGive us a text if you have any questions.",
   ],
   READY_TO_COLLECT: [
@@ -262,7 +262,7 @@ function buildResponseForIntent(intent: string, job: any, smsCount: number): str
         ]
         return `Hi ${firstName},\n\n${variants[smsCount % variants.length]}\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
       } else {
-        return `Hi ${firstName},\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll get started straight away.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
+        return `Hi ${firstName},\n\nNot yet — the parts have arrived but we need your device first! Bring it in during opening hours and we'll book it in for repair.\n\nOur hours: ${hoursLink}\nNew Forest Device Repairs`
       }
     }
     if (status === 'AWAITING_DEVICE' || (status === 'QUOTE_APPROVED' && !job.device_in_shop)) {
@@ -333,7 +333,7 @@ function buildResponseForIntent(intent: string, job: any, smsCount: number): str
       return `Hi ${firstName},\n\n${variants[smsCount % variants.length]}\n\nNew Forest Device Repairs`
     }
     if (status === 'AWAITING_DEPOSIT') {
-      return `Hi ${firstName},\n\nWe need a £20 deposit to order parts first. Once that's paid, parts take 2-3 days to arrive and then the repair is about ${eta}.\n\nPay the deposit here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nGive us a text if you have any questions.\n\nNew Forest Device Repairs`
+      return `Hi ${firstName},\n\nWe need a £20 deposit to order parts first. Once that's paid, parts take 2-3 days to arrive and then the repair is about ${eta}.\n\nYou can arrange the deposit here:\nhttps://pay.sumup.com/b2c/Q9OZOAJT\n\nGive us a text if you have any questions.\n\nNew Forest Device Repairs`
     }
     if (status === 'DIAGNOSTIC') {
       return `Hi ${firstName},\n\nWe're still checking your device over. Once we know what's needed, we'll text you a quote and an ETA. Shouldn't be too long.\n\nNew Forest Device Repairs`

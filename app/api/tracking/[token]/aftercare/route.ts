@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { createServiceClient } from '@/lib/resilience'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
+import { reviewRequestsAllowed } from '@/lib/repair-aftercare-message'
 import { AFTERCARE_STATUSES, boundedText, publicReviewLinks } from '@/lib/customer-aftercare'
 
 export const dynamic = 'force-dynamic'
@@ -15,10 +16,11 @@ export async function GET(request: NextRequest, { params }: { params: { token: s
   if (!(await checkRateLimit(getClientIP(request), 'tracking:aftercare', 30)).allowed) return reply({ error: 'Please try again shortly.' }, 429)
   try {
     const db = createServiceClient()
-    const { data: job, error } = await db.from('jobs').select('status').eq('tracking_token', params.token).maybeSingle()
+    const { data: job, error } = await db.from('jobs').select('status, skip_review_request, customer_flag, repair_outcome').eq('tracking_token', params.token).maybeSingle()
     if (error) throw error
     if (!job) return reply({ error: 'Tracking link not found' }, 404)
     if (!AFTERCARE_STATUSES.includes(job.status)) return reply({ available: false, reviewLinks: [] })
+    if (!reviewRequestsAllowed(job)) return reply({ available: true, reviewLinks: [] })
     const { data: settings } = await db.from('admin_settings').select('key, value').in('key', ['google_review_link', 'trustpilot_review_link'])
     return reply({ available: true, reviewLinks: publicReviewLinks(settings || []) })
   } catch { return reply({ error: 'Aftercare is temporarily unavailable. Please text us instead.' }, 503) }
