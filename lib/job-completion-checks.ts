@@ -7,9 +7,15 @@ export type CompletionDraft = {
 }
 export const emptyCompletionDraft = (job: {
   price_total?: number | null
+  quoted_price?: number | null
   repair_outcome?: 'repaired' | 'unrepaired' | null
 }): CompletionDraft => ({
-  price: Number(job.price_total) > 0 ? String(job.price_total) : '',
+  price:
+    Number(job.price_total) > 0
+      ? String(job.price_total)
+      : Number(job.quoted_price) > 0
+        ? String(job.quoted_price)
+        : '',
   noCharge: false,
   noChargeReason: '',
   payment: '',

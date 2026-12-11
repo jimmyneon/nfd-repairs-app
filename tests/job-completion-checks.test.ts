@@ -70,6 +70,30 @@ describe('mandatory repair completion checks', () => {
       repair_outcome: 'repaired',
     })
   })
+  it('does not ask for the price again when it is already set', () => {
+    expect(emptyCompletionDraft({ price_total: 80 }).price).toBe('80')
+    expect(
+      emptyCompletionDraft({ price_total: 0, quoted_price: 45 }).price,
+    ).toBe('45')
+    let root: TestRenderer.ReactTestRenderer
+    act(() => {
+      root = TestRenderer.create(
+        React.createElement(JobCompletionChecks, {
+          status: 'COLLECTED',
+          value: emptyCompletionDraft({ price_total: 80 }),
+          onChange: () => {},
+          priceSet: true,
+        }),
+      )
+    })
+    // Price already entered → confirmed line, not another input to fill in
+    expect(root!.root.findAllByProps({ type: 'number' })).toHaveLength(0)
+    const texts = root!.root
+      .findAllByType('p')
+      .map((p) => p.children.join(''))
+    expect(texts.some((t) => t.includes('Repair total: £80.00'))).toBe(true)
+    act(() => root!.unmount())
+  })
   it('does not interfere with other statuses or auto-fill missing prices', () => {
     expect(emptyCompletionDraft({ price_total: 0 }).price).toBe('')
     expect(

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { PoundSterling, RefreshCw, CheckCircle, XCircle } from 'lucide-react'
+import { PoundSterling, RefreshCw, CheckCircle, XCircle, Send } from 'lucide-react'
 import SlideUpPanel from './SlideUpPanel'
 import { createClient } from '@/lib/supabase-browser'
 
@@ -12,6 +12,8 @@ interface PriceSetterModalProps {
   depositRequired?: boolean
   depositReceived?: boolean
   depositAmount?: number | null
+  paidSoFar?: number
+  balanceDue?: number
   onClose: () => void
   onSaved: () => void
 }
@@ -19,6 +21,7 @@ interface PriceSetterModalProps {
 export default function PriceSetterModal({
   jobId, currentPrice, paymentReceived = false,
   depositRequired = false, depositReceived = false, depositAmount = null,
+  paidSoFar = 0, balanceDue = 0,
   onClose, onSaved,
 }: PriceSetterModalProps) {
   const [price, setPrice] = useState(currentPrice > 0 ? currentPrice.toString() : '')
@@ -27,6 +30,13 @@ export default function PriceSetterModal({
   const supabase = createClient() as any
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [partAmount, setPartAmount] = useState(
+    balanceDue > 0 ? balanceDue.toFixed(2) : ''
+  )
+  const [partLoading, setPartLoading] = useState(false)
+  const [partError, setPartError] = useState('')
+  const [linkLoading, setLinkLoading] = useState(false)
+  const [linkMsg, setLinkMsg] = useState('')
 
   const handleSave = async () => {
     const numPrice = parseFloat(price)
@@ -79,8 +89,58 @@ export default function PriceSetterModal({
     }
   }
 
+  const handleRecordPartPayment = async () => {
+    const num = parseFloat(partAmount)
+    if (isNaN(num) || num <= 0) {
+      setPartError('Enter a valid amount')
+      return
+    }
+    setPartLoading(true)
+    setPartError('')
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/record-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: num }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to record payment')
+      }
+      if (data.fully_paid) setIsPaid(true)
+      onSaved()
+    } catch (err: any) {
+      setPartError(err.message || 'Failed to record payment')
+    } finally {
+      setPartLoading(false)
+    }
+  }
+
+  const handleSendPaymentLink = async () => {
+    setLinkLoading(true)
+    setLinkMsg('')
+    try {
+      const response = await fetch('/api/jobs/send-payment-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to send payment link')
+      }
+      setLinkMsg('Payment link texted to the customer.')
+      onSaved()
+    } catch (err: any) {
+      setLinkMsg(err.message || 'Failed to send payment link')
+    } finally {
+      setLinkLoading(false)
+    }
+  }
+
   const canMarkPaid = currentPrice > 0 && (!depositRequired || depositReceived)
   const balance = depositReceived ? currentPrice - (depositAmount || 0) : currentPrice
+  const outstanding = balanceDue > 0 ? balanceDue : balance
 
   return (
     <SlideUpPanel
@@ -130,9 +190,14 @@ export default function PriceSetterModal({
                 </span>
               </div>
               <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                {isPaid ? '£' + currentPrice.toFixed(2) : '£' + balance.toFixed(2) + ' due'}
+                {isPaid ? '£' + currentPrice.toFixed(2) : '£' + outstanding.toFixed(2) + ' due'}
               </span>
             </div>
+            {!isPaid && paidSoFar > 0 && (
+              <p className="mt-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                £{paidSoFar.toFixed(2)} already paid — £{outstanding.toFixed(2)} remaining
+              </p>
+            )}
             <button
               onClick={handleTogglePaid}
               disabled={payLoading}
@@ -149,6 +214,69 @@ export default function PriceSetterModal({
               )}
               {isPaid ? 'Mark as Unpaid' : 'Mark as Paid'}
             </button>
+          </div>
+        )}
+
+        {/* Record a part payment taken in the shop (cash/card machine) */}
+        {canMarkPaid && !isPaid && outstanding > 0 && (
+          <div className="rounded-xl p-4 border-2 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20">
+            <label className="block text-sm font-semibold text-gray-900 dark:text-white">
+              Record a part payment (£)
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0.01"
+                max={outstanding}
+                value={partAmount}
+                onChange={(e) => setPartAmount(e.target.value)}
+                placeholder={outstanding.toFixed(2)}
+                className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-3 text-xl"
+              />
+            </label>
+            {partError && (
+              <p className="mt-2 text-sm text-red-600 dark:text-red-400 font-medium">{partError}</p>
+            )}
+            <button
+              onClick={handleRecordPartPayment}
+              disabled={partLoading}
+              className="w-full mt-3 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-lg text-sm disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+            >
+              {partLoading ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <PoundSterling className="h-4 w-4" />
+              )}
+              Record Payment
+            </button>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              For cash or card-machine payments taken in the shop. It comes off
+              the balance, so any payment link only ever asks for what&apos;s
+              left.
+            </p>
+          </div>
+        )}
+
+        {/* Text the customer their online payment link at any point */}
+        {!isPaid && outstanding > 0 && (
+          <div>
+            <button
+              onClick={handleSendPaymentLink}
+              disabled={linkLoading}
+              className="w-full border-2 border-primary text-primary hover:bg-primary/5 font-bold py-2.5 px-4 rounded-lg text-sm disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+            >
+              {linkLoading ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              Text Payment Link — £{outstanding.toFixed(2)} due
+            </button>
+            {linkMsg && (
+              <p className="mt-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                {linkMsg}
+              </p>
+            )}
           </div>
         )}
 

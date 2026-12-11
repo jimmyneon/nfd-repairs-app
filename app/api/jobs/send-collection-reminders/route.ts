@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
-import { shortTrackingLink, shortHoursLink } from '@/lib/utils'
+import { shortTrackingLink, shortHoursLink, repairPaymentLink } from '@/lib/utils'
+import { jobPaymentState } from '@/lib/job-payment-state'
 import { createServiceClient, supabaseRetry, sendSms, isSmsConfigured, isWithinUKSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
 import { sendEmail } from '@/lib/email'
@@ -187,6 +188,35 @@ export async function GET(request: NextRequest) {
 
       const trackingUrl = shortTrackingLink(job.short_token || job.tracking_token)
 
+      // What has already been paid (Stripe + in-shop) so reminder templates
+      // can say what's left to pay on collection via {payment_line}/{payment_link}.
+      const { data: srcEnquiry } = await supabase
+        .from('enquiries')
+        .select('enquiry_ref')
+        .eq('converted_job_id', job.id)
+        .maybeSingle()
+      const { data: paidRows } = await supabase
+        .from('payments')
+        .select('amount_pence, kind')
+        .or(
+          srcEnquiry
+            ? `job_id.eq.${job.id},enquiry_ref.eq.${srcEnquiry.enquiry_ref}`
+            : `job_id.eq.${job.id}`
+        )
+        .eq('status', 'paid')
+      const payState = jobPaymentState(job, paidRows || [])
+      const paidSoFarStr = payState.paid > 0 ? (payState.paid / 100).toFixed(2) : ''
+      const paymentLine = !(payState.total > 0)
+        ? ''
+        : job.payment_received || payState.balance === 0
+          ? 'Paid in full — thank you.'
+          : payState.paid > 0
+            ? `£${paidSoFarStr} already paid — £${(payState.balance / 100).toFixed(2)} left to pay on collection.`
+            : ''
+      const paymentLink = payState.canPay && payState.balance > 0
+        ? repairPaymentLink(job)
+        : ''
+
       let smsBody = renderSmsTemplate(template.body || '', {
         first_name: getFirstName(job.customer_name),
         customer_name: job.customer_name,
@@ -196,6 +226,11 @@ export async function GET(request: NextRequest) {
         job_ref: job.job_ref,
         hours_link: hoursLink,
         tracking_link: trackingUrl,
+        price_total: payState.total > 0 ? (payState.total / 100).toFixed(2) : '',
+        balance_remaining: payState.balance > 0 ? (payState.balance / 100).toFixed(2) : '',
+        paid_so_far: paidSoFarStr,
+        payment_line: paymentLine,
+        payment_link: paymentLink,
       })
 
       // Add footer to all collection reminders

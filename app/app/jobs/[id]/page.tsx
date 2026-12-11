@@ -22,6 +22,7 @@ import ReviewPlatformControls from '@/components/ReviewPlatformControls'
 import CustomerArrivedPrompt from '@/components/CustomerArrivedPrompt'
 import JobCompletionChecks from '@/components/JobCompletionChecks'
 import { completionChanges, emptyCompletionDraft, type CompletionDraft } from '@/lib/job-completion-checks'
+import { jobPaymentState } from '@/lib/job-payment-state'
 import TechnicianWorkspace from '@/components/TechnicianWorkspace'
 import EditCustomerDetails from '@/components/EditCustomerDetails'
 import SlideUpPanel from '@/components/SlideUpPanel'
@@ -124,6 +125,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [overrideSMS, setOverrideSMS] = useState(false)
   const [overrideEmail, setOverrideEmail] = useState(false)
   const [sendPriceInSms, setSendPriceInSms] = useState(true)
+  const [sendPaymentLinkInSms, setSendPaymentLinkInSms] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [showBigPassword, setShowBigPassword] = useState(false)
   const [decryptedPassword, setDecryptedPassword] = useState<string | null>(null)
@@ -525,7 +527,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setOverrideSMS(false)
     setOverrideEmail(false)
     setSendPriceInSms(true)
-    
+    setSendPaymentLinkInSms(true)
+
     setShowSimpleConfirm(true)
   }
 
@@ -618,6 +621,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             jobId: job!.id,
             status: pendingWorkflowStatus,
             sendPriceInSms,
+            sendPaymentLinkInSms,
           }),
         })
         if (!response.ok) {
@@ -920,6 +924,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             jobId: job!.id,
             status: newStatus,
             sendPriceInSms,
+            sendPaymentLinkInSms,
           }),
         })
         if (!response.ok) {
@@ -1142,9 +1147,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
   const handleCustomerArrivedConfirm = () => {
     setShowCustomerArrivedPrompt(false)
-    setPendingWorkflowStatus('COLLECTED')
-    setShowStatusModal(true)
+    handleWorkflowStatusChange('COLLECTED')
   }
+
+  // Amount actually received so far (Stripe rows + a staff-marked deposit)
+  // and what's still owed — drives the part-payment displays.
+  const payState = jobPaymentState(job, payments.filter(p => p.status === 'paid'))
+  const paidSoFar = payState.paid / 100
+  const balanceDue = payState.balance / 100
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 to-white dark:from-gray-900 dark:to-gray-800">
@@ -1198,18 +1208,18 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 className="text-right flex-shrink-0 active:scale-95 transition-transform"
               >
                 <p className="text-2xl font-black text-primary">£{job!.price_total.toFixed(2)}</p>
-                {job.payment_received && (
+                {(job.payment_received || (paidSoFar > 0 && balanceDue === 0)) && (
                   <p className="text-xs text-green-600 font-bold">Paid in full</p>
                 )}
-                {!job.payment_received && job!.deposit_required && !job!.deposit_received && (
-                  <p className="text-xs text-yellow-600 font-bold">Deposit needed</p>
-                )}
-                {job!.deposit_required && job!.deposit_received && !job.payment_received && (
+                {!job.payment_received && paidSoFar > 0 && balanceDue > 0 && (
                   <p className="text-xs text-green-600 font-bold">
-                    Deposit paid · £{(job!.price_total - (job!.deposit_amount || 0)).toFixed(2)} due
+                    £{paidSoFar.toFixed(2)} paid · £{balanceDue.toFixed(2)} due
                   </p>
                 )}
-                {!job.payment_received && !job!.deposit_required && job!.price_total > 0 && (
+                {!job.payment_received && paidSoFar === 0 && job!.deposit_required && !job!.deposit_received && (
+                  <p className="text-xs text-yellow-600 font-bold">Deposit needed</p>
+                )}
+                {!job.payment_received && paidSoFar === 0 && job!.price_total > 0 && (
                   <p className="text-xs text-orange-600 font-bold">Payment due</p>
                 )}
               </button>
@@ -1637,22 +1647,22 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
 
-        {(job.payment_received || (job!.deposit_required && job!.deposit_received)) && !job.is_warranty && (
+        {(job.payment_received || paidSoFar > 0) && !job.is_warranty && (
           <div className="card bg-green-50 border-2 border-green-300">
             <div className="flex items-start space-x-3">
               <CheckCircle className="h-6 w-6 text-green-600 flex-shrink-0 mt-1" />
               <div className="flex-1">
                 <p className="font-bold text-green-900 text-lg mb-1">
-                  {job.payment_received ? 'Paid in full' : 'Deposit paid'}
+                  {job.payment_received || balanceDue === 0 ? 'Paid in full' : 'Part paid'}
                 </p>
                 <p className="text-green-800 text-sm">
-                  {job.payment_received
+                  {job.payment_received || balanceDue === 0
                     ? `Repair total paid: £${job.price_total.toFixed(2)}`
-                    : `£${job.deposit_amount?.toFixed(2) || '20.00'} deposit received`}
+                    : `£${paidSoFar.toFixed(2)} paid so far`}
                 </p>
                 {job!.price_total > 0 && (
                   <p className="text-green-700 text-sm font-semibold mt-1">
-                    Balance remaining: £{(job.payment_received ? 0 : Math.max(job!.price_total - (job!.deposit_amount ?? 20), 0)).toFixed(2)}
+                    Balance remaining: £{balanceDue.toFixed(2)}
                   </p>
                 )}
               </div>
@@ -2156,7 +2166,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 Change status to <span className="font-bold text-primary">{JOB_STATUS_LABELS[pendingWorkflowStatus]}</span>?
               </p>
               
-              <JobCompletionChecks status={pendingWorkflowStatus} value={completionDraft} onChange={value => { setCompletionDraft(value); setCompletionError('') }} alreadyPaid={job.payment_received} error={completionError} />
+              <JobCompletionChecks status={pendingWorkflowStatus} value={completionDraft} onChange={value => { setCompletionDraft(value); setCompletionError('') }} alreadyPaid={job.payment_received} priceSet={Number(job.price_total) > 0 || Number(job.quoted_price) > 0} paidSoFar={paidSoFar} balanceDue={balanceDue} error={completionError} />
 
               {/* Notification Warning */}
               {(willSendSMS || willSendEmail) && (
@@ -2205,6 +2215,19 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                           />
                           <span className="text-xs text-blue-900 dark:text-blue-200">
                             <span className="font-semibold">Include price (£{job!.price_total.toFixed(2)})</span> in SMS
+                          </span>
+                        </label>
+                      )}
+                      {willSendSMS && !overrideSMS && pendingWorkflowStatus === 'READY_TO_COLLECT' && balanceDue > 0 && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sendPaymentLinkInSms}
+                            onChange={(e) => setSendPaymentLinkInSms(e.target.checked)}
+                            className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                          />
+                          <span className="text-xs text-blue-900 dark:text-blue-200">
+                            <span className="font-semibold">Include payment link</span> in SMS (£{balanceDue.toFixed(2)} due)
                           </span>
                         </label>
                       )}
@@ -3146,6 +3169,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           depositRequired={job!.deposit_required}
           depositReceived={job!.deposit_received}
           depositAmount={job!.deposit_amount}
+          paidSoFar={paidSoFar}
+          balanceDue={balanceDue}
           onClose={() => setShowPriceModal(false)}
           onSaved={loadJobData}
         />

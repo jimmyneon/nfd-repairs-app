@@ -1,4 +1,5 @@
 import { unrepairedCollectionSms } from '@/lib/status-messages'
+import { jobPaymentState } from '@/lib/job-payment-state'
 import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink } from '@/lib/utils'
@@ -14,7 +15,7 @@ export async function POST(request: NextRequest) {
   if (authResponse) return authResponse
 
   try {
-    const { jobId, status, sendPriceInSms } = await request.json()
+    const { jobId, status, sendPriceInSms, sendPaymentLinkInSms } = await request.json()
 
     if (!jobId || !status) {
       return NextResponse.json(
@@ -186,12 +187,48 @@ export async function POST(request: NextRequest) {
     const includePrice = hasValidPrice && sendPriceInSms !== false && !job.payment_received
     const priceValue = includePrice ? job.price_total!.toString() : ''
 
-    // Calculate balance remaining after deposit (empty if 0 or already fully paid)
+    // Work out what's already been paid (Stripe checkouts + a staff-marked
+    // deposit + in-shop part payments) so the balance in the message is real.
+    const { data: srcEnquiry, error: enquiryReadError } = await supabase
+      .from('enquiries')
+      .select('enquiry_ref')
+      .eq('converted_job_id', job.id)
+      .maybeSingle()
+    if (enquiryReadError) throw enquiryReadError
+    const { data: paidRows, error: paidErr } = await supabase
+      .from('payments')
+      .select('amount_pence, kind')
+      .or(
+        srcEnquiry
+          ? `job_id.eq.${job.id},enquiry_ref.eq.${srcEnquiry.enquiry_ref}`
+          : `job_id.eq.${job.id}`
+      )
+      .eq('status', 'paid')
+    if (paidErr) throw paidErr
+    const payState = jobPaymentState(job, paidRows || [])
+
+    // Calculate balance remaining after every payment (empty if 0 or fully paid)
     const depositAmount = job.deposit_received ? parseFloat((job.deposit_amount || 0).toString()) : 0
-    const totalPrice = parseFloat((job.price_total || 0).toString())
-    const balanceNum = totalPrice > 0 ? totalPrice - depositAmount : 0
+    const balanceNum = payState.balance / 100
+    const paidSoFarNum = payState.paid / 100
     const balanceRemaining = balanceNum > 0 ? balanceNum.toFixed(2) : ''
+    const paidSoFarStr = paidSoFarNum > 0 ? paidSoFarNum.toFixed(2) : ''
     const depositPaidStr = job.deposit_received && depositAmount > 0 ? depositAmount.toFixed(2) : ''
+
+    // One-line payment status for templates — only ever a full sentence or
+    // empty, so it can sit on its own line and disappear cleanly.
+    const paymentLine = !hasValidPrice || sendPriceInSms === false
+      ? ''
+      : job.payment_received || (payState.total > 0 && payState.balance === 0)
+        ? 'Paid in full — thank you.'
+        : paidSoFarNum > 0
+          ? `£${paidSoFarStr} already paid — £${balanceRemaining} left to pay on collection.`
+          : ''
+    // The pay link only goes out when there's actually money left to take
+    // and the caller hasn't opted out of asking for it.
+    const paymentLink = payState.canPay && balanceNum > 0 && sendPriceInSms !== false && sendPaymentLinkInSms !== false
+      ? depositUrl
+      : ''
 
     // Sanitise device labels so customers never see "your To be added is now booked in"
     const safeDevice = safeDeviceLabel(job.device_make, job.device_model)
@@ -205,7 +242,10 @@ export async function POST(request: NextRequest) {
       repair_summary: job.issue || '',
       price_total: priceValue,
       balance_remaining: balanceRemaining,
+      paid_so_far: paidSoFarStr,
       deposit_paid: depositPaidStr,
+      payment_line: paymentLine,
+      payment_link: paymentLink,
       tracking_link: trackingUrl,
       job_ref: job.job_ref,
       google_maps_link: mapsLink,

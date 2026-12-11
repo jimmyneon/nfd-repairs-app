@@ -1,4 +1,5 @@
 'use client'
+import { useState } from 'react'
 import { CheckCircle, Circle, Wallet, Clock } from 'lucide-react'
 import RepairOutcomeSelector from './RepairOutcomeSelector'
 import type { CompletionDraft } from '@/lib/job-completion-checks'
@@ -7,15 +8,23 @@ export default function JobCompletionChecks({
   value,
   onChange,
   alreadyPaid,
+  priceSet = false,
+  paidSoFar = 0,
+  balanceDue = 0,
   error,
 }: {
   status: string
   value: CompletionDraft
   onChange: (value: CompletionDraft) => void
   alreadyPaid?: boolean
+  priceSet?: boolean
+  paidSoFar?: number
+  balanceDue?: number
   error?: string
 }) {
+  const [editingPrice, setEditingPrice] = useState(false)
   if (!['READY_TO_COLLECT', 'COLLECTED'].includes(status)) return null
+  const showPriceInput = !value.noCharge && (!priceSet || editingPrice)
   return (
     <fieldset className="mb-4 rounded-xl border-2 border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4 space-y-3">
       <legend className="px-1 font-bold text-gray-900 dark:text-white">
@@ -27,7 +36,21 @@ export default function JobCompletionChecks({
         value={value.outcome}
         onChange={(outcome) => onChange({ ...value, outcome })}
       />
-      {!value.noCharge && (
+      {!value.noCharge && priceSet && !editingPrice && (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm font-semibold text-gray-900 dark:text-white">
+            Repair total: £{Number(value.price || 0).toFixed(2)}
+          </p>
+          <button
+            type="button"
+            onClick={() => setEditingPrice(true)}
+            className="text-xs font-bold text-primary hover:underline"
+          >
+            Change
+          </button>
+        </div>
+      )}
+      {showPriceInput && (
         <label className="block text-sm font-semibold text-gray-900 dark:text-white">
           Repair total (£)
           <input
@@ -85,6 +108,12 @@ export default function JobCompletionChecks({
               checked.
             </p>
           )}
+          {!alreadyPaid && paidSoFar > 0 && balanceDue > 0 && (
+            <p className="text-sm text-amber-900 dark:text-amber-200">
+              £{paidSoFar.toFixed(2)} already paid — £{balanceDue.toFixed(2)}{' '}
+              left to collect.
+            </p>
+          )}
           <div
             role="group"
             aria-label="Payment received"
@@ -98,7 +127,11 @@ export default function JobCompletionChecks({
             >
               <Wallet className="h-5 w-5" />
               <span className="text-xs font-bold">
-                {alreadyPaid ? 'Payment checked' : 'Paid in full'}
+                {alreadyPaid
+                  ? 'Payment checked'
+                  : balanceDue > 0 && paidSoFar > 0
+                    ? 'Balance paid'
+                    : 'Paid in full'}
               </span>
             </button>
             {!alreadyPaid && (
