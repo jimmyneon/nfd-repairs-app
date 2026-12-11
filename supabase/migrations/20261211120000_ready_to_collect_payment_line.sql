@@ -17,7 +17,7 @@ Good news — your {device_summary} is ready to collect.
 
 Repair total: £{price_total}.
 {payment_line}
-Pay online now: {payment_link}
+If you prefer to pay online: {payment_link}
 
 Directions and opening hours:
 {google_maps_link}
