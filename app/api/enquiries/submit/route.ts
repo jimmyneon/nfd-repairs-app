@@ -10,22 +10,25 @@ import { enquiryCategory, enquirySubmissionSource, enquiryChannel } from '@/lib/
 import { verifyOffer, offerVariant, REPAIR_OFFER } from '@/lib/repair-offer'
 
 // Server-side price verification: fetch catalogue and look up the real price by quote_key
-async function verifyQuotePrice(quoteKey: string, clientPrice: number | null): Promise<{ verifiedPrice: number | null; displayPrice: string | null; partOption: string | null }> {
+async function verifyQuotePrice(quoteKey: string, clientPrice: number | null): Promise<{ verifiedPrice: number | null; displayPrice: string | null; partOption: string | null; noPartRequired: boolean }> {
   try {
     const res = await fetch('https://newforestdevicerepairs.co.uk/data/quote-catalogue.json', {
       headers: { 'Cache-Control': 'no-store' },
     })
-    if (!res.ok) return { verifiedPrice: null, displayPrice: null, partOption: null }
+    if (!res.ok) return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
     const catalogue = await res.json()
     const match = (catalogue.quotes || []).find((q: any) => q.quoteKey === quoteKey)
-    if (!match) return { verifiedPrice: null, displayPrice: null, partOption: null }
+    if (!match) return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
     return {
       verifiedPrice: match.customerPriceGbp ?? null,
       displayPrice: match.displayPrice ?? null,
       partOption: match.partOption ?? null,
+      // Service jobs (servicing, diagnostics, software work, labour) have
+      // nothing to stock-check — the customer can simply bring the device in.
+      noPartRequired: match.noPartRequired === true,
     }
   } catch {
-    return { verifiedPrice: null, displayPrice: null, partOption: null }
+    return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
   }
 }
 
@@ -319,6 +322,7 @@ export async function POST(request: NextRequest) {
     let verifiedPartOption = part_option
     let priceTampered = false
     let cataloguePriceVerified = false
+    let catalogueNoPartRequired = false
     if (enquiry_type === 'repair_quote' && quote_key) {
       const verification = await verifyQuotePrice(quote_key, quoted_price)
       if (verification.verifiedPrice !== null) {
@@ -331,6 +335,7 @@ export async function POST(request: NextRequest) {
         verifiedDisplayPrice = verification.displayPrice
         verifiedPartOption = verification.partOption
       }
+      catalogueNoPartRequired = verification.noPartRequired
     }
 
     // A code alone never changes a price. Only a signed allocation for this
@@ -360,6 +365,7 @@ export async function POST(request: NextRequest) {
 
     // Insert enquiry into database
     let enquiryRef: string = ''
+    let enquiryId: string | null = null
     try {
       const { data: enquiry, error: enquiryError } = await supabase
         .from('enquiries')
@@ -485,8 +491,10 @@ export async function POST(request: NextRequest) {
           )
         }
         enquiryRef = enquiry2.enquiry_ref
+        enquiryId = enquiry2.id
       } else {
         enquiryRef = enquiry.enquiry_ref
+        enquiryId = enquiry.id
         if (quoteActionToken) {
           quoteUrl = shortQuoteApprovalLink(enquiryRef, quoteActionToken)
         }
@@ -607,11 +615,61 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // A proceed enquiry for a service repair (servicing, diagnostics, software,
+    // labour — flagged noPartRequired in the catalogue) needs no stock check
+    // and no quote approval: convert it straight into an AWAITING_DEVICE job,
+    // which texts the customer "just pop in anytime" with their tracking link.
+    // Only when the whole request is part-free — mixed repairs still go
+    // through the normal staff stock check.
+    let convertedJob: { jobRef?: string; trackingUrl?: string; smsSent?: boolean; emailSent?: boolean } | null = null
+    const hasAdditionalRepairs = Array.isArray(additional_repairs) && additional_repairs.length > 0
+    if (isProceed && catalogueNoPartRequired && cataloguePriceVerified && verifiedQuotedPrice != null && !hasAdditionalRepairs && enquiryId) {
+      try {
+        const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin).replace(/\/+$/, '')
+        const convRes = await fetch(`${appUrl}/api/enquiries/convert-to-job`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${process.env.CRON_SECRET}`,
+          },
+          body: JSON.stringify({
+            enquiry_id: enquiryId,
+            stock_status: 'no_parts',
+            staff_notes: 'Auto-booked on accept — service repair, no part to order.',
+          }),
+          signal: AbortSignal.timeout(20_000),
+        })
+        const convData = await convRes.json().catch(() => ({})) as any
+        if (convRes.ok && (convData?.job_ref || convData?.already_converted)) {
+          convertedJob = {
+            jobRef: convData.job_ref,
+            trackingUrl: convData.tracking_url,
+            smsSent: convData.sms_sent,
+            emailSent: convData.email_sent,
+          }
+        } else {
+          console.error('[submit] service auto-conversion failed:', convRes.status, convData)
+          try {
+            await supabase.from('enquiries').update({
+              staff_notes: `[auto] Service repair should have converted with no_parts but conversion failed (${convData?.error || convRes.status}) — convert manually.`,
+              updated_at: new Date().toISOString(),
+            }).eq('id', enquiryId)
+          } catch (e) { console.error('[submit] failed to note auto-conversion failure:', e) }
+        }
+      } catch (e) {
+        console.error('[submit] service auto-conversion threw:', e)
+      }
+    }
+
     // The normal fixed-price "Get This Repair Started" path is a real customer
     // commitment, so acknowledge it immediately after the enquiry is safely saved.
     // This is a service message about their request, not a marketing follow-up.
     const acknowledgement = { sms: false, email: false }
-    if (isProceed) {
+    if (isProceed && convertedJob) {
+      // Convert-to-job already sent the customer message.
+      acknowledgement.sms = convertedJob.smsSent === true
+      acknowledgement.email = convertedJob.emailSent === true
+    } else if (isProceed) {
       const deviceLabel = [device_make, device_model].filter(Boolean).join(' ').trim() || 'device'
       const repairLabel = humaniseRepair(repair_type)
       const priceLabel = verifiedDisplayPrice || (verifiedQuotedPrice ? `£${verifiedQuotedPrice}` : '')
@@ -675,7 +733,15 @@ export async function POST(request: NextRequest) {
       acknowledgement,
       repair_offer_applied: Boolean(offerClaims),
       quoted_price: verifiedQuotedPrice,
-      message: isProceed
+      // Service repairs convert immediately — callers can tell the customer
+      // to simply pop in rather than wait for a parts check.
+      service_job: Boolean(convertedJob),
+      converted_to_job: Boolean(convertedJob),
+      job_ref: convertedJob?.jobRef || null,
+      tracking_url: convertedJob?.trackingUrl || null,
+      message: convertedJob
+        ? 'Your repair is booked in — just bring the device in during opening hours.'
+        : isProceed
         ? 'Your repair request has been saved. We are taking a look at it now.'
         : 'Your enquiry has been submitted successfully. We will contact you within 24 hours.',
     }, {
