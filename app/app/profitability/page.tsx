@@ -41,6 +41,12 @@ type ApiData = {
     revenue: number
     job_count: number
     job_refs: string[]
+    jobs?: Array<{
+      job_ref: string
+      device: string | null
+      repair: string | null
+      price: number
+    }>
   }
   overhead: {
     monthly: number
@@ -93,6 +99,27 @@ function prettyDate(value: string) {
 
 function toInput(value: number | undefined) {
   return value === undefined ? '' : String(value)
+}
+
+// Till-friendly money entry: accepts "12.50" but also "80+40+25" or
+// "80, 40, 25" and returns the summed total — no calculator needed.
+// Returns null when any piece isn't a valid non-negative number.
+function parseMoneyInput(raw: string): number | null {
+  const pieces = String(raw).split(/[+,]/).map(piece => piece.trim()).filter(Boolean)
+  if (pieces.length === 0) return 0
+  let total = 0
+  for (const piece of pieces) {
+    const value = Number(piece)
+    if (!Number.isFinite(value) || value < 0) return null
+    total += value
+  }
+  return Math.round(total * 100) / 100
+}
+
+function collapseMoneyInput(raw: string, setter: (value: string) => void) {
+  if (!/[+,]/.test(raw)) return
+  const total = parseMoneyInput(raw)
+  if (total !== null) setter(String(total))
 }
 
 function pctChange(current: number, previous: number) {
@@ -172,6 +199,9 @@ export default function ProfitabilityPage() {
 
   const [entryDate, setEntryDate] = useState('')
   const [suggestion, setSuggestion] = useState<ApiData['suggestion'] | null>(null)
+  const [showCollectedDetail, setShowCollectedDetail] = useState(false)
+  const [excludedJobs, setExcludedJobs] = useState<Set<string>>(new Set())
+  const [extraAmounts, setExtraAmounts] = useState<string[]>([])
   const [revenue, setRevenue] = useState('')
   const [partsCost, setPartsCost] = useState('')
   const [pettyCashCost, setPettyCashCost] = useState('')
@@ -220,6 +250,9 @@ export default function ProfitabilityPage() {
     setJobCount(existing ? toInput(existing.job_count) : '')
     setSumupTakings(existing ? toInput(existing.sumup_takings) : '')
     setMessage(null)
+    setShowCollectedDetail(false)
+    setExcludedJobs(new Set())
+    setExtraAmounts([])
 
     if (existing) {
       setSuggestion(null)
@@ -372,6 +405,15 @@ export default function ProfitabilityPage() {
       return
     }
 
+    const parsedRevenue = parseMoneyInput(revenue)
+    const parsedPartsCost = parseMoneyInput(partsCost)
+    const parsedPettyCashCost = parseMoneyInput(pettyCashCost)
+    const parsedSumupTakings = parseMoneyInput(sumupTakings || '0')
+    if (parsedRevenue === null || parsedPartsCost === null || parsedPettyCashCost === null || parsedSumupTakings === null) {
+      setMessage('One of the money fields has an invalid amount — use numbers like 80 or 80+40.')
+      return
+    }
+
     const wasEditing = Boolean(existingEntry)
     setSaving(true)
     try {
@@ -380,11 +422,11 @@ export default function ProfitabilityPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           entry_date: entryDate,
-          revenue: Number(revenue),
-          parts_cost: Number(partsCost),
-          petty_cash_cost: Number(pettyCashCost),
+          revenue: parsedRevenue,
+          parts_cost: parsedPartsCost,
+          petty_cash_cost: parsedPettyCashCost,
           job_count: Number(jobCount),
-          sumup_takings: Number(sumupTakings || 0),
+          sumup_takings: parsedSumupTakings,
         }),
       })
       const json = await response.json()
@@ -426,6 +468,25 @@ export default function ProfitabilityPage() {
       setSavingCosts(false)
     }
   }
+
+  const consolidation = useMemo(() => {
+    const jobs = (suggestion?.jobs || []).filter(job => !excludedJobs.has(job.job_ref))
+    const jobsTotal = jobs.reduce((sum, job) => sum + job.price, 0)
+    let extrasTotal = 0
+    let extrasValid = true
+    for (const amount of extraAmounts) {
+      const parsed = parseMoneyInput(amount)
+      if (parsed === null) { extrasValid = false; continue }
+      extrasTotal += parsed
+    }
+    return {
+      jobs,
+      jobsTotal: Math.round(jobsTotal * 100) / 100,
+      extrasTotal: Math.round(extrasTotal * 100) / 100,
+      extrasValid,
+      total: Math.round((jobsTotal + extrasTotal) * 100) / 100,
+    }
+  }, [suggestion, excludedJobs, extraAmounts])
 
   const formPreview = useMemo(() => {
     if (!data) return { gross: 0, overhead: 0, sumupFee: 0, cashAdvance: 0, net: 0, cashAfterAdvance: 0, averageJob: 0 }
@@ -689,21 +750,132 @@ export default function ProfitabilityPage() {
               )}
 
               {suggestion && suggestion.date === entryDate && suggestion.job_count > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRevenue(String(suggestion.revenue))
-                    setJobCount(String(suggestion.job_count))
-                  }}
-                  className="mb-4 flex w-full items-center justify-between gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-left transition-colors hover:bg-green-100 dark:border-green-800 dark:bg-green-900/20 dark:hover:bg-green-900/30"
-                >
-                  <span className="text-sm font-semibold text-green-800 dark:text-green-300">
-                    {suggestion.job_count} job{suggestion.job_count === 1 ? '' : 's'} collected · {money(suggestion.revenue, 2)} — tap to fill
-                  </span>
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-green-600 dark:text-green-400">
-                    {suggestion.job_refs.join(', ')}
-                  </span>
-                </button>
+                <div className="mb-4 rounded-xl border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20">
+                  <div className="flex items-center gap-2 px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRevenue(String(suggestion.revenue))
+                        setJobCount(String(suggestion.job_count))
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <span className="block text-sm font-semibold text-green-800 dark:text-green-300">
+                        {suggestion.job_count} job{suggestion.job_count === 1 ? '' : 's'} collected · {money(suggestion.revenue, 2)} — tap to fill
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCollectedDetail(value => !value)}
+                      className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-bold text-green-700 hover:bg-green-100 dark:text-green-300 dark:hover:bg-green-900/40"
+                    >
+                      Details
+                      <ChevronRight className={`h-3.5 w-3.5 transition-transform ${showCollectedDetail ? 'rotate-90' : ''}`} />
+                    </button>
+                  </div>
+
+                  {showCollectedDetail && (
+                    <div className="border-t border-green-200 px-4 pb-3 pt-2 dark:border-green-800">
+                      {(suggestion.jobs || []).length > 0 ? (
+                        <div className="space-y-1">
+                          {(suggestion.jobs || []).map(job => {
+                            const excluded = excludedJobs.has(job.job_ref)
+                            return (
+                              <button
+                                type="button"
+                                key={job.job_ref}
+                                onClick={() => setExcludedJobs(previous => {
+                                  const next = new Set(previous)
+                                  if (next.has(job.job_ref)) next.delete(job.job_ref)
+                                  else next.add(job.job_ref)
+                                  return next
+                                })}
+                                className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition ${excluded ? 'opacity-40' : 'bg-white/60 dark:bg-gray-800/40'}`}
+                              >
+                                <span className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border text-[11px] font-black ${excluded ? 'border-gray-300 text-transparent dark:border-gray-600' : 'border-green-600 bg-green-600 text-white'}`}>
+                                  ✓
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-xs font-bold text-gray-800 dark:text-gray-100">
+                                    {job.job_ref}{job.device ? ` · ${job.device}` : ''}
+                                  </span>
+                                  {job.repair && (
+                                    <span className="block truncate text-[11px] text-gray-500 dark:text-gray-400">{job.repair}</span>
+                                  )}
+                                </span>
+                                <span className="flex-shrink-0 text-sm font-black tabular-nums text-gray-900 dark:text-white">
+                                  {money(job.price, 2)}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="py-1 text-[11px] text-gray-500 dark:text-gray-400">{suggestion.job_refs.join(', ')}</p>
+                      )}
+
+                      <div className="mt-3">
+                        <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-green-700 dark:text-green-400">Add extra amounts</p>
+                        {extraAmounts.map((amount, index) => (
+                          <div key={index} className="mb-1.5 flex items-center gap-2">
+                            <div className="relative flex-1">
+                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
+                              <input
+                                inputMode="decimal"
+                                type="text"
+                                value={amount}
+                                placeholder="e.g. 25 + 12.50"
+                                onChange={event => setExtraAmounts(previous => previous.map((a, i) => i === index ? event.target.value : a))}
+                                onBlur={() => setExtraAmounts(previous => previous.map((a, i) => {
+                                  if (i !== index) return a
+                                  const total = parseMoneyInput(a)
+                                  return /[+,]/.test(a) && total !== null ? String(total) : a
+                                }))}
+                                className={`h-10 w-full rounded-lg border bg-white pl-7 pr-3 text-sm font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:bg-gray-800 dark:text-white ${parseMoneyInput(amount) === null ? 'border-red-300 dark:border-red-700' : 'border-gray-300 dark:border-gray-600'}`}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setExtraAmounts(previous => previous.filter((_, i) => i !== index))}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-gray-400 hover:bg-green-100 hover:text-gray-600 dark:hover:bg-green-900/40"
+                              title="Remove amount"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setExtraAmounts(previous => [...previous, ''])}
+                          className="mt-1 rounded-lg px-2 py-1 text-xs font-bold text-green-700 hover:bg-green-100 dark:text-green-300 dark:hover:bg-green-900/40"
+                        >
+                          + Add another amount
+                        </button>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-3 border-t border-green-200 pt-3 dark:border-green-800">
+                        <div className="text-xs text-green-800 dark:text-green-300">
+                          <p className="font-semibold">
+                            {consolidation.jobs.length} job{consolidation.jobs.length === 1 ? '' : 's'} {money(consolidation.jobsTotal, 2)}
+                            {consolidation.extrasTotal > 0 && ` + extras ${money(consolidation.extrasTotal, 2)}`}
+                          </p>
+                          <p className="text-[10px] text-green-600 dark:text-green-400">Untick a job to leave it out; extras are added on top.</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!consolidation.extrasValid}
+                          onClick={() => {
+                            setRevenue(String(consolidation.total))
+                            setJobCount(String(consolidation.jobs.length))
+                          }}
+                          className="flex h-11 items-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-black text-white transition hover:bg-green-700 disabled:opacity-50"
+                        >
+                          Use {money(consolidation.total, 2)}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="grid grid-cols-2 gap-3">
@@ -714,11 +886,11 @@ export default function ProfitabilityPage() {
                     <input
                       autoFocus
                       inputMode="decimal"
-                      type="number"
-                      min="0"
-                      step="0.01"
+                      type="text"
+                      placeholder="0 or e.g. 80+40"
                       value={revenue}
                       onChange={event => setRevenue(event.target.value)}
+                      onBlur={() => collapseMoneyInput(revenue, setRevenue)}
                       className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     />
                   </div>
@@ -729,11 +901,11 @@ export default function ProfitabilityPage() {
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
                     <input
                       inputMode="decimal"
-                      type="number"
-                      min="0"
-                      step="0.01"
+                      type="text"
+                      placeholder="0 or e.g. 12+5.50"
                       value={partsCost}
                       onChange={event => setPartsCost(event.target.value)}
+                      onBlur={() => collapseMoneyInput(partsCost, setPartsCost)}
                       className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     />
                   </div>
@@ -744,11 +916,10 @@ export default function ProfitabilityPage() {
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
                     <input
                       inputMode="decimal"
-                      type="number"
-                      min="0"
-                      step="0.01"
+                      type="text"
                       value={pettyCashCost}
                       onChange={event => setPettyCashCost(event.target.value)}
+                      onBlur={() => collapseMoneyInput(pettyCashCost, setPettyCashCost)}
                       className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     />
                   </div>
@@ -776,11 +947,10 @@ export default function ProfitabilityPage() {
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
                   <input
                     inputMode="decimal"
-                    type="number"
-                    min="0"
-                    step="0.01"
+                    type="text"
                     value={sumupTakings}
                     onChange={event => setSumupTakings(event.target.value)}
+                    onBlur={() => collapseMoneyInput(sumupTakings, setSumupTakings)}
                     placeholder="0.00"
                     className="h-12 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-base font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                   />

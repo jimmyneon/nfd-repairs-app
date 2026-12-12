@@ -81,7 +81,7 @@ async function suggestFromJobs(supabase: any, dateKey: string) {
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('job_ref,status,type,price_total,collected_at,closed_at,status_changed_at,updated_at')
+      .select('job_ref,status,type,price_total,device_make,device_model,issue,collected_at,closed_at,status_changed_at,updated_at')
       .in('status', ['COLLECTED', 'COMPLETED'])
       .gte('updated_at', scanFrom.toISOString())
       .order('created_at', { ascending: true })
@@ -103,6 +103,12 @@ async function suggestFromJobs(supabase: any, dateKey: string) {
     revenue: roundMoney(matched.reduce((sum, job) => sum + toMoneyNumber(job.price_total), 0)),
     job_count: matched.length,
     job_refs: matched.map(job => String(job.job_ref)),
+    jobs: matched.map(job => ({
+      job_ref: String(job.job_ref),
+      device: [job.device_make, job.device_model].filter(Boolean).join(' ').trim() || null,
+      repair: job.issue || null,
+      price: roundMoney(toMoneyNumber(job.price_total)),
+    })),
   }
 }
 
