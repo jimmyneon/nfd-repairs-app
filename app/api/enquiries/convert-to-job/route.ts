@@ -327,7 +327,7 @@ export async function POST(request: NextRequest) {
     await supabase.from('notifications').insert({
       type: 'NEW_JOB',
       title: 'New job from enquiry',
-      body: `${enquiry.device_make || ''} ${enquiry.device_model || ''} - ${enquiry.repair_type || ''}`,
+      body: `${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} - ${enquiry.repair_type || ''}`,
       job_id: job.id,
       is_read: false,
     })
@@ -369,7 +369,7 @@ export async function POST(request: NextRequest) {
         : `Hi ${getFirstName(enquiry.customer_name)}! 👋\n\nYour ${deviceSummary} is now booked in with us 🔧\n\n🔗 Track your repair here:\n${trackingUrl}\n\nWe will text you with updates as it progresses.${getInfoBlock()}\n\nNFD Repairs`
     } else if (depositAlreadyPaid) {
       // Parts needed + deposit paid
-      smsBody = `Hi ${getFirstName(enquiry.customer_name)}!\n\nThanks for your deposit!\n\nWe have ordered the part for your ${enquiry.device_make || ''} ${enquiry.device_model || ''} — it is usually next-day delivery, but can occasionally take a little longer.\n\nWe will text you as soon as it arrives.\n\nTrack your repair: ${shortTrackingLink(trackingToken)}${getInfoBlock()}\n\nNFD Repairs`
+      smsBody = `Hi ${getFirstName(enquiry.customer_name)}!\n\nThanks for your deposit!\n\nWe have ordered the part for your ${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} — it is usually next-day delivery, but can occasionally take a little longer.\n\nWe will text you as soon as it arrives.\n\nTrack your repair: ${shortTrackingLink(trackingToken)}${getInfoBlock()}\n\nNFD Repairs`
     } else if (requiresParts) {
       // Parts needed — request the deposit before ordering
       const depositUrl = repairPaymentLink(job)
@@ -404,7 +404,7 @@ export async function POST(request: NextRequest) {
 
       const hoursLink = hoursSetting?.value || shortHoursLink()
 
-      smsBody = `Hi ${getFirstName(enquiry.customer_name)}! ✅\n\nGood news — your ${enquiry.device_make || ''} ${enquiry.device_model || ''} repair is ready to come in. There's no part to order for this one, so just pop in anytime during opening hours and we'll get it done.\n\n${fastDropoffUrl ? `⚡ Want a quicker drop-off? Complete the 1-minute repair agreement before you come, then simply hand us the device and go:\n${fastDropoffUrl}\n\nOr ignore this and we’ll do it with you when you arrive.\n\n` : ''}📍 Directions & hours: ${hoursLink}\n🔗 Track your repair: ${shortTrackingLink(job.short_token || trackingToken)}${totalPrice > 0 && autoPayLinks ? `\n\nPrefer to pay online? Card or eligible Klarna:\n${repairPaymentLink(job)}` : ''}${getInfoBlock()}\n\nNFD Repairs`
+      smsBody = `Hi ${getFirstName(enquiry.customer_name)}! ✅\n\nGood news — your ${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} repair is ready to come in. There's no part to order for this one, so just pop in anytime during opening hours and we'll get it done.\n\n${fastDropoffUrl ? `⚡ Want a quicker drop-off? Complete the 1-minute repair agreement before you come, then simply hand us the device and go:\n${fastDropoffUrl}\n\nOr ignore this and we’ll do it with you when you arrive.\n\n` : ''}📍 Directions & hours: ${hoursLink}\n🔗 Track your repair: ${shortTrackingLink(job.short_token || trackingToken)}${totalPrice > 0 && autoPayLinks ? `\n\nPrefer to pay online? Card or eligible Klarna:\n${repairPaymentLink(job)}` : ''}${getInfoBlock()}\n\nNFD Repairs`
     } else {
       // In stock — parts ready, customer needs to bring device in
       const { data: hoursSetting } = await supabase
@@ -415,7 +415,7 @@ export async function POST(request: NextRequest) {
 
       const hoursLink = hoursSetting?.value || shortHoursLink()
 
-      smsBody = `Hi ${getFirstName(enquiry.customer_name)}! 📦\n\nGreat news — we have the parts in stock for your ${enquiry.device_make || ''} ${enquiry.device_model || ''} repair!\n\nJust pop your device in anytime during opening hours — no appointment needed.\n\n${fastDropoffUrl ? `⚡ Want a quicker drop-off? Complete the 1-minute repair agreement before you come, then simply hand us the device and go:\n${fastDropoffUrl}\n\nOr ignore this and we’ll do it with you when you arrive.\n\n` : ''}📍 Directions & hours: ${hoursLink}\n🔗 Track your repair: ${shortTrackingLink(job.short_token || trackingToken)}${totalPrice > 0 && autoPayLinks ? `\n\nPrefer to pay online? Card or eligible Klarna:\n${repairPaymentLink(job)}` : ''}${getInfoBlock()}\n\nNFD Repairs`
+      smsBody = `Hi ${getFirstName(enquiry.customer_name)}! 📦\n\nGreat news — we have the parts in stock for your ${safeDeviceLabel(enquiry.device_make, enquiry.device_model)} repair!\n\nJust pop your device in anytime during opening hours — no appointment needed.\n\n${fastDropoffUrl ? `⚡ Want a quicker drop-off? Complete the 1-minute repair agreement before you come, then simply hand us the device and go:\n${fastDropoffUrl}\n\nOr ignore this and we’ll do it with you when you arrive.\n\n` : ''}📍 Directions & hours: ${hoursLink}\n🔗 Track your repair: ${shortTrackingLink(job.short_token || trackingToken)}${totalPrice > 0 && autoPayLinks ? `\n\nPrefer to pay online? Card or eligible Klarna:\n${repairPaymentLink(job)}` : ''}${getInfoBlock()}\n\nNFD Repairs`
     }
 
     let smsSent = false

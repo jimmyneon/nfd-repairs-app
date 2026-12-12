@@ -7,18 +7,72 @@ import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { generateQuoteActionToken, quoteActionTokenExpiry } from '@/lib/job-utils'
 import { shortQuoteApprovalLink } from '@/lib/utils'
 import { enquiryCategory, enquirySubmissionSource, enquiryChannel } from '@/lib/enquiry-inbox'
+import { partsForJob, matchJobPart, jobScreenGrade } from '@/lib/stock-jobs'
 import { verifyOffer, offerVariant, REPAIR_OFFER } from '@/lib/repair-offer'
 
-// Server-side price verification: fetch catalogue and look up the real price by quote_key
-async function verifyQuotePrice(quoteKey: string, clientPrice: number | null): Promise<{ verifiedPrice: number | null; displayPrice: string | null; partOption: string | null; noPartRequired: boolean }> {
+// Normalise device + repair names for catalogue matching. "PS4 Pro" and
+// "PlayStation 4 Pro" must land on the same row.
+function normCatalogueName(value: unknown): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\bps(\d)\b/g, 'playstation$1')
+    .replace(/[^a-z0-9]/g, '')
+}
+
+// Server-side catalogue verification: look up the real row by quote_key, or
+// when a caller (e.g. AI Desk) only sends repair + model names, recover the
+// row by exact normalised match on both. Returns null when ambiguous so a
+// client-sent price is never trusted and a wrong row is never picked.
+async function lookupCatalogueQuote(input: {
+  quoteKey?: string | null
+  repairType?: string | null
+  deviceModel?: string | null
+  partOption?: string | null
+}): Promise<{
+  verifiedPrice: number | null
+  displayPrice: string | null
+  partOption: string | null
+  noPartRequired: boolean
+  deviceMake: string | null
+  deviceModel: string | null
+  estimatedTime: string | null
+  warranty: string | null
+  quoteKey: string | null
+} | null> {
+  const empty = { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false, deviceMake: null, deviceModel: null, estimatedTime: null, warranty: null, quoteKey: null }
   try {
     const res = await fetch('https://newforestdevicerepairs.co.uk/data/quote-catalogue.json', {
       headers: { 'Cache-Control': 'no-store' },
     })
-    if (!res.ok) return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
+    if (!res.ok) return empty
     const catalogue = await res.json()
-    const match = (catalogue.quotes || []).find((q: any) => q.quoteKey === quoteKey)
-    if (!match) return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
+    const quotes: any[] = catalogue.quotes || []
+    let match = input.quoteKey
+      ? quotes.find((q: any) => q.quoteKey === input.quoteKey)
+      : null
+
+    if (!match && input.repairType && input.deviceModel) {
+      const repairKey = normCatalogueName(input.repairType)
+      const modelKey = normCatalogueName(input.deviceModel)
+      const candidates = quotes.filter((q: any) =>
+        q.enabled !== false &&
+        normCatalogueName(q.repair) === repairKey &&
+        normCatalogueName(q.model) === modelKey
+      )
+      // Several part options for the same repair+model is normal — pick the
+      // one the caller chose. Several different prices with no option given
+      // is ambiguous: don't guess.
+      if (candidates.length) {
+        match = (input.partOption && candidates.find((q: any) =>
+          normCatalogueName(q.partOption) === normCatalogueName(input.partOption)))
+          || candidates.find((q: any) => q.customerPriceGbp != null)
+          || candidates[0]
+        const priced = candidates.filter((q: any) => q.customerPriceGbp != null)
+        const distinctPrices = new Set(priced.map((q: any) => q.customerPriceGbp))
+        if (distinctPrices.size > 1 && !input.partOption) return empty
+      }
+    }
+    if (!match) return empty
     return {
       verifiedPrice: match.customerPriceGbp ?? null,
       displayPrice: match.displayPrice ?? null,
@@ -26,9 +80,14 @@ async function verifyQuotePrice(quoteKey: string, clientPrice: number | null): P
       // Service jobs (servicing, diagnostics, software work, labour) have
       // nothing to stock-check — the customer can simply bring the device in.
       noPartRequired: match.noPartRequired === true,
+      deviceMake: match.brand ?? null,
+      deviceModel: match.model ?? null,
+      estimatedTime: match.estimatedTime ?? null,
+      warranty: match.warranty ?? null,
+      quoteKey: match.quoteKey ?? null,
     }
   } catch {
-    return { verifiedPrice: null, displayPrice: null, partOption: null, noPartRequired: false }
+    return empty
   }
 }
 
@@ -323,20 +382,34 @@ export async function POST(request: NextRequest) {
     let priceTampered = false
     let cataloguePriceVerified = false
     let catalogueNoPartRequired = false
-    if (enquiry_type === 'repair_quote' && quote_key) {
-      const verification = await verifyQuotePrice(quote_key, quoted_price)
-      if (verification.verifiedPrice !== null) {
-        if (quoted_price != null && quoted_price !== verification.verifiedPrice) {
-          console.warn(`[PRICE VERIFICATION] Tampered price detected for quote_key=${quote_key}: client sent ${quoted_price}, catalogue says ${verification.verifiedPrice}`)
+    let catalogueMatch: Awaited<ReturnType<typeof lookupCatalogueQuote>> | null = null
+    if (enquiry_type === 'repair_quote' && (quote_key || (repair_type && device_model))) {
+      catalogueMatch = await lookupCatalogueQuote({
+        quoteKey: quote_key,
+        repairType: repair_type,
+        deviceModel: device_model,
+        partOption: part_option || screen_option,
+      })
+      if (catalogueMatch?.verifiedPrice != null) {
+        if (quoted_price != null && quoted_price !== catalogueMatch.verifiedPrice) {
+          console.warn(`[PRICE VERIFICATION] Tampered price detected for quote_key=${quote_key || catalogueMatch.quoteKey}: client sent ${quoted_price}, catalogue says ${catalogueMatch.verifiedPrice}`)
           priceTampered = true
         }
         cataloguePriceVerified = true
-        verifiedQuotedPrice = verification.verifiedPrice
-        verifiedDisplayPrice = verification.displayPrice
-        verifiedPartOption = verification.partOption
+        verifiedQuotedPrice = catalogueMatch.verifiedPrice
+        verifiedDisplayPrice = catalogueMatch.displayPrice
+        verifiedPartOption = catalogueMatch.partOption
       }
-      catalogueNoPartRequired = verification.noPartRequired
+      catalogueNoPartRequired = catalogueMatch?.noPartRequired === true
     }
+
+    // Catalogue can fill gaps the caller didn't send (AI Desk often files
+    // "PS4 Pro" with no make or quote_key — the matched row carries both).
+    const resolvedDeviceMake = device_make || catalogueMatch?.deviceMake || null
+    const resolvedDeviceModel = device_model || catalogueMatch?.deviceModel || null
+    const resolvedQuoteKey = quote_key || catalogueMatch?.quoteKey || null
+    const resolvedEstimatedTime = estimated_time || catalogueMatch?.estimatedTime || null
+    const resolvedWarranty = warranty || catalogueMatch?.warranty || null
 
     // A code alone never changes a price. Only a signed allocation for this
     // exact catalogue option can apply the authorised campaign discount.
@@ -394,8 +467,8 @@ export async function POST(request: NextRequest) {
           description: description || null,
           // Repair Quote fields
           device_category: device_category || null,
-          device_make: device_make || null,
-          device_model: device_model || null,
+          device_make: resolvedDeviceMake,
+          device_model: resolvedDeviceModel,
           device_colour: device_colour || null,
           repair_type: repair_type || null,
           screen_option: screen_option || null,
@@ -410,9 +483,9 @@ export async function POST(request: NextRequest) {
           additional_repairs: additional_repairs || null,
           part_option: verifiedPartOption || null,
           display_price: verifiedDisplayPrice || null,
-          warranty: warranty || null,
-          estimated_time: estimated_time || null,
-          quote_key: quote_key || null,
+          warranty: resolvedWarranty,
+          estimated_time: resolvedEstimatedTime,
+          quote_key: resolvedQuoteKey,
           payday_date: payday_date || null,
           accessories: accessories || null,
           deposit_required: deposit_required === true,
@@ -463,8 +536,8 @@ export async function POST(request: NextRequest) {
             preferred_time: preferred_time || null,
             description: description || null,
             device_category: device_category || null,
-            device_make: device_make || null,
-            device_model: device_model || null,
+            device_make: resolvedDeviceMake,
+            device_model: resolvedDeviceModel,
             repair_type: repair_type || null,
             screen_option: screen_option || null,
             quoted_price: verifiedQuotedPrice || null,
@@ -615,15 +688,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // A proceed enquiry for a service repair (servicing, diagnostics, software,
-    // labour — flagged noPartRequired in the catalogue) needs no stock check
-    // and no quote approval: convert it straight into an AWAITING_DEVICE job,
-    // which texts the customer "just pop in anytime" with their tracking link.
-    // Only when the whole request is part-free — mixed repairs still go
-    // through the normal staff stock check.
-    let convertedJob: { jobRef?: string; trackingUrl?: string; smsSent?: boolean; emailSent?: boolean } | null = null
+    // A proceed enquiry that needs no manual stock check converts straight
+    // into a job through the same route staff use:
+    //   - no_parts   — service repairs (flagged noPartRequired in the
+    //                  catalogue): customer texted "just pop in anytime".
+    //   - in_stock   — iPhone/iPad screen/battery where the shelf shows the
+    //                  part: customer texted "parts in stock, pop in".
+    //   - parts_needed — shelf shows the part at zero: the standard deposit
+    //                  request text goes out automatically.
+    // Mixed requests (extra repairs) and unmatched stock stay on the manual
+    // "CHECK STOCK & CONVERT" path.
+    type AutoBooked = { kind: string; jobRef?: string; trackingUrl?: string; smsSent?: boolean; emailSent?: boolean }
+    let convertedJob: AutoBooked | null = null
     const hasAdditionalRepairs = Array.isArray(additional_repairs) && additional_repairs.length > 0
-    if (isProceed && catalogueNoPartRequired && cataloguePriceVerified && verifiedQuotedPrice != null && !hasAdditionalRepairs && enquiryId) {
+    const tryAutoConvert = async (stockStatus: 'no_parts' | 'in_stock' | 'parts_needed', note: string): Promise<AutoBooked | null> => {
       try {
         const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin).replace(/\/+$/, '')
         const convRes = await fetch(`${appUrl}/api/enquiries/convert-to-job`, {
@@ -632,32 +710,63 @@ export async function POST(request: NextRequest) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${process.env.CRON_SECRET}`,
           },
-          body: JSON.stringify({
-            enquiry_id: enquiryId,
-            stock_status: 'no_parts',
-            staff_notes: 'Auto-booked on accept — service repair, no part to order.',
-          }),
+          body: JSON.stringify({ enquiry_id: enquiryId, stock_status: stockStatus, staff_notes: note }),
           signal: AbortSignal.timeout(20_000),
         })
         const convData = await convRes.json().catch(() => ({})) as any
         if (convRes.ok && (convData?.job_ref || convData?.already_converted)) {
-          convertedJob = {
+          return {
+            kind: stockStatus,
             jobRef: convData.job_ref,
             trackingUrl: convData.tracking_url,
             smsSent: convData.sms_sent,
             emailSent: convData.email_sent,
           }
-        } else {
-          console.error('[submit] service auto-conversion failed:', convRes.status, convData)
-          try {
-            await supabase.from('enquiries').update({
-              staff_notes: `[auto] Service repair should have converted with no_parts but conversion failed (${convData?.error || convRes.status}) — convert manually.`,
-              updated_at: new Date().toISOString(),
-            }).eq('id', enquiryId)
-          } catch (e) { console.error('[submit] failed to note auto-conversion failure:', e) }
         }
+        console.error(`[submit] auto-conversion (${stockStatus}) failed:`, convRes.status, convData)
+        try {
+          await supabase.from('enquiries').update({
+            staff_notes: `[auto] Should have converted with ${stockStatus} but conversion failed (${convData?.error || convRes.status}) — convert manually.`,
+            updated_at: new Date().toISOString(),
+          }).eq('id', enquiryId)
+        } catch (e) { console.error('[submit] failed to note auto-conversion failure:', e) }
       } catch (e) {
-        console.error('[submit] service auto-conversion threw:', e)
+        console.error(`[submit] auto-conversion (${stockStatus}) threw:`, e)
+      }
+      return null
+    }
+
+    if (isProceed && !hasAdditionalRepairs && enquiryId) {
+      if (catalogueNoPartRequired && cataloguePriceVerified && verifiedQuotedPrice != null) {
+        convertedJob = await tryAutoConvert('no_parts', 'Auto-booked on accept — service repair, no part to order.')
+      } else {
+        // iPhone/iPad screens + batteries are the parts we actually keep on
+        // the shelf — check them instead of leaving a manual stock check.
+        try {
+          const parts = partsForJob({
+            device_make: resolvedDeviceMake,
+            device_model: resolvedDeviceModel,
+            issue: repair_type,
+          })
+          if (parts.length > 0) {
+            const { data: stockRows } = await supabase
+              .from('stock_items')
+              .select('id, name, category, device_make, device_model, quantity')
+            const grade = jobScreenGrade({ issue: repair_type }, verifiedPartOption || screen_option)
+            const matches = parts.map(p =>
+              matchJobPart((stockRows || []) as any[], p, p.category === 'screen' ? grade : null))
+            // Every implied part must map to a real stock item — otherwise
+            // we can't be sure what the shelf holds and staff keep the call.
+            if (matches.every(Boolean)) {
+              convertedJob = await tryAutoConvert(
+                matches.every(item => (item as any).quantity > 0) ? 'in_stock' : 'parts_needed',
+                'Auto-booked on accept — shelf stock checked automatically.'
+              )
+            }
+          }
+        } catch (e) {
+          console.error('[submit] stock auto-check threw:', e)
+        }
       }
     }
 
@@ -735,12 +844,15 @@ export async function POST(request: NextRequest) {
       quoted_price: verifiedQuotedPrice,
       // Service repairs convert immediately — callers can tell the customer
       // to simply pop in rather than wait for a parts check.
-      service_job: Boolean(convertedJob),
+      service_job: convertedJob?.kind === 'no_parts',
+      auto_booked: convertedJob?.kind || null,
       converted_to_job: Boolean(convertedJob),
       job_ref: convertedJob?.jobRef || null,
       tracking_url: convertedJob?.trackingUrl || null,
       message: convertedJob
-        ? 'Your repair is booked in — just bring the device in during opening hours.'
+        ? convertedJob.kind === 'parts_needed'
+          ? 'Your repair is booked in — we have texted a deposit link to order the parts.'
+          : 'Your repair is booked in — just bring the device in during opening hours.'
         : isProceed
         ? 'Your repair request has been saved. We are taking a look at it now.'
         : 'Your enquiry has been submitted successfully. We will contact you within 24 hours.',
