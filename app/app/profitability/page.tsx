@@ -122,6 +122,63 @@ function collapseMoneyInput(raw: string, setter: (value: string) => void) {
   if (total !== null) setter(String(total))
 }
 
+function appendPlus(raw: string) {
+  const trimmed = raw.trim().replace(/[+\s,]+$/, '')
+  return trimmed ? `${trimmed} + ` : raw
+}
+
+// Money entry field with a £ prefix and an in-field "+" button, since
+// mobile decimal keypads have no + or , key for multi-amount entry.
+// Enter also appends "+" instead of submitting the form.
+function MoneyInput({
+  value,
+  onChange,
+  onBlur,
+  autoFocus,
+  placeholder,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onBlur?: () => void
+  autoFocus?: boolean
+  placeholder?: string
+  className: string
+}) {
+  const addAmount = () => onChange(appendPlus(value))
+  return (
+    <div className="relative">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
+      <input
+        inputMode="decimal"
+        type="text"
+        autoFocus={autoFocus}
+        placeholder={placeholder}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        onBlur={onBlur}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            addAmount()
+          }
+        }}
+        className={`${className} pl-7 pr-11`}
+      />
+      <button
+        type="button"
+        aria-label="Add another amount"
+        title="Add another amount"
+        onPointerDown={event => event.preventDefault()}
+        onClick={addAmount}
+        className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-2xl font-black leading-none text-primary hover:bg-primary/10"
+      >
+        +
+      </button>
+    </div>
+  )
+}
+
 function pctChange(current: number, previous: number) {
   if (previous === 0) return current === 0 ? 0 : null
   return Math.round(((current - previous) / previous) * 100)
@@ -818,20 +875,17 @@ export default function ProfitabilityPage() {
                         <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-green-700 dark:text-green-400">Add extra amounts</p>
                         {extraAmounts.map((amount, index) => (
                           <div key={index} className="mb-1.5 flex items-center gap-2">
-                            <div className="relative flex-1">
-                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
-                              <input
-                                inputMode="decimal"
-                                type="text"
+                            <div className="flex-1">
+                              <MoneyInput
                                 value={amount}
                                 placeholder="e.g. 25 + 12.50"
-                                onChange={event => setExtraAmounts(previous => previous.map((a, i) => i === index ? event.target.value : a))}
+                                onChange={value => setExtraAmounts(previous => previous.map((a, i) => i === index ? value : a))}
                                 onBlur={() => setExtraAmounts(previous => previous.map((a, i) => {
                                   if (i !== index) return a
                                   const total = parseMoneyInput(a)
                                   return /[+,]/.test(a) && total !== null ? String(total) : a
                                 }))}
-                                className={`h-10 w-full rounded-lg border bg-white pl-7 pr-3 text-sm font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:bg-gray-800 dark:text-white ${parseMoneyInput(amount) === null ? 'border-red-300 dark:border-red-700' : 'border-gray-300 dark:border-gray-600'}`}
+                                className={`h-10 w-full rounded-lg border bg-white text-sm font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:bg-gray-800 dark:text-white ${parseMoneyInput(amount) === null ? 'border-red-300 dark:border-red-700' : 'border-gray-300 dark:border-gray-600'}`}
                               />
                             </div>
                             <button
@@ -881,48 +935,32 @@ export default function ProfitabilityPage() {
               <div className="grid grid-cols-2 gap-3">
                 <label>
                   <span className="mb-1 block text-xs font-semibold text-gray-600 dark:text-gray-300">Revenue</span>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
-                    <input
-                      autoFocus
-                      inputMode="decimal"
-                      type="text"
-                      placeholder="0 or e.g. 80+40"
-                      value={revenue}
-                      onChange={event => setRevenue(event.target.value)}
-                      onBlur={() => collapseMoneyInput(revenue, setRevenue)}
-                      className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    />
-                  </div>
+                  <MoneyInput
+                    autoFocus
+                    placeholder="0 or tap + to add amounts"
+                    value={revenue}
+                    onChange={setRevenue}
+                    onBlur={() => collapseMoneyInput(revenue, setRevenue)}
+                    className="h-14 w-full rounded-xl border border-gray-300 bg-white text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  />
                 </label>
                 <label>
                   <span className="mb-1 block text-xs font-semibold text-gray-600 dark:text-gray-300">Parts cost</span>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
-                    <input
-                      inputMode="decimal"
-                      type="text"
-                      placeholder="0 or e.g. 12+5.50"
-                      value={partsCost}
-                      onChange={event => setPartsCost(event.target.value)}
-                      onBlur={() => collapseMoneyInput(partsCost, setPartsCost)}
-                      className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    />
-                  </div>
+                  <MoneyInput
+                    value={partsCost}
+                    onChange={setPartsCost}
+                    onBlur={() => collapseMoneyInput(partsCost, setPartsCost)}
+                    className="h-14 w-full rounded-xl border border-gray-300 bg-white text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  />
                 </label>
                 <label>
                   <span className="mb-1 block text-xs font-semibold text-gray-600 dark:text-gray-300">Petty / other</span>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
-                    <input
-                      inputMode="decimal"
-                      type="text"
-                      value={pettyCashCost}
-                      onChange={event => setPettyCashCost(event.target.value)}
-                      onBlur={() => collapseMoneyInput(pettyCashCost, setPettyCashCost)}
-                      className="h-14 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    />
-                  </div>
+                  <MoneyInput
+                    value={pettyCashCost}
+                    onChange={setPettyCashCost}
+                    onBlur={() => collapseMoneyInput(pettyCashCost, setPettyCashCost)}
+                    className="h-14 w-full rounded-xl border border-gray-300 bg-white text-lg font-bold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  />
                 </label>
                 <label>
                   <span className="mb-1 block text-xs font-semibold text-gray-600 dark:text-gray-300">Jobs</span>
@@ -943,18 +981,13 @@ export default function ProfitabilityPage() {
                   <span>SumUp card takings</span>
                   <span className="font-normal text-gray-400">optional</span>
                 </span>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">£</span>
-                  <input
-                    inputMode="decimal"
-                    type="text"
-                    value={sumupTakings}
-                    onChange={event => setSumupTakings(event.target.value)}
-                    onBlur={() => collapseMoneyInput(sumupTakings, setSumupTakings)}
-                    placeholder="0.00"
-                    className="h-12 w-full rounded-xl border border-gray-300 bg-white pl-7 pr-3 text-base font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                  />
-                </div>
+                <MoneyInput
+                  value={sumupTakings}
+                  onChange={setSumupTakings}
+                  onBlur={() => collapseMoneyInput(sumupTakings, setSumupTakings)}
+                  placeholder="0.00"
+                  className="h-12 w-full rounded-xl border border-gray-300 bg-white text-base font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-primary dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                />
                 <p className="mt-1 text-[11px] text-gray-400">Enter the daily SumUp total; the fees are calculated automatically.</p>
               </label>
 
