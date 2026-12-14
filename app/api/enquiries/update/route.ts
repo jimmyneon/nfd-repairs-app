@@ -172,7 +172,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Staff-only actions require an authenticated staff session
-    const staffOnlyActions = ['send_personalised_quote', 'send_needs_inspection', 'confirm_dropoff', 'decline_dropoff']
+    const staffOnlyActions = ['send_personalised_quote', 'send_needs_inspection', 'confirm_dropoff', 'decline_dropoff', 'decline_enquiry']
     if (staffOnlyActions.includes(action)) {
       const { response: authResponse } = await requireStaffUser(request)
       if (authResponse) return authResponse
@@ -431,6 +431,39 @@ export async function POST(request: NextRequest) {
           inspectionMessage,
           isInspection: true,
         }
+        break
+      }
+
+      case 'decline_enquiry': {
+        // Staff can't take this job on (part unavailable, beyond our
+        // capability, etc). The customer gets a polite decline with the
+        // reason, and the enquiry is filed as dismissed.
+        const reason = String(data?.reason || '').trim().slice(0, 500)
+        if (!reason) {
+          return NextResponse.json({ error: 'A reason is required — the customer is told why.' }, { status: 400, headers })
+        }
+        const method = data?.method || 'sms'
+        const deviceName = `${enquiry.device_make || ''} ${enquiry.device_model || ''}`.trim() || 'your device'
+
+        const declineMessage = `Hi ${enquiry.customer_name}! 👋\n\nThanks for your enquiry about your ${deviceName}. We've looked into it but unfortunately we're not able to take this one on — ${reason}\n\nSorry we can't help this time. If anything changes, just let us know.\n\nNFD Repairs\nnfdr.uk/h`
+
+        updateFields.status = 'rejected'
+        updateFields.quote_sent_method = method
+        updateFields.staff_response = declineMessage
+        updateFields.responded_at = now
+        updateFields.staff_notes = [enquiry.staff_notes, `Declined — reason sent to customer: ${reason}`].filter(Boolean).join('\n')
+
+        notificationTitle = `Declined: ${enquiry.device_make || ''} ${enquiry.device_model || ''}`
+        notificationBody = `${enquiry.customer_name} told we can't take this on.`
+
+        pendingQuoteSend = {
+          method,
+          deviceName,
+          isInspection: true,
+          inspectionMessage: declineMessage,
+          templateKey: 'ENQUIRY_DECLINED',
+          emailSubject: `Your enquiry about your ${deviceName} — NFD Repairs`,
+        } as any
         break
       }
 

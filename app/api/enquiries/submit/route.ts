@@ -740,6 +740,20 @@ export async function POST(request: NextRequest) {
       if (catalogueNoPartRequired && cataloguePriceVerified && verifiedQuotedPrice != null) {
         convertedJob = await tryAutoConvert('no_parts', 'Auto-booked on accept — service repair, no part to order.')
       } else {
+        // Genuine/OEM part options aren't a shelf item — the stock list
+        // doesn't grade parts as genuine vs aftermarket, so an "in stock"
+        // match would mean the wrong battery/screen gets promised. Leave
+        // these for staff to source before converting.
+        const partOptionText = `${verifiedPartOption || screen_option || ''} ${resolvedQuoteKey?.split('__').pop() || ''}`
+        const wantsGenuinePart = /\b(genuine|original|oem)\b/i.test(partOptionText)
+        if (wantsGenuinePart) {
+          try {
+            await supabase.from('enquiries').update({
+              staff_notes: 'Customer chose a genuine/OEM part — source it before converting this to a job.',
+              updated_at: new Date().toISOString(),
+            }).eq('id', enquiryId)
+          } catch (e) { console.error('[submit] failed to note genuine-part enquiry:', e) }
+        }
         // iPhone/iPad screens + batteries are the parts we actually keep on
         // the shelf — check them instead of leaving a manual stock check.
         try {
@@ -748,7 +762,7 @@ export async function POST(request: NextRequest) {
             device_model: resolvedDeviceModel,
             issue: repair_type,
           })
-          if (parts.length > 0) {
+          if (parts.length > 0 && !wantsGenuinePart) {
             const { data: stockRows } = await supabase
               .from('stock_items')
               .select('id, name, category, device_make, device_model, quantity')

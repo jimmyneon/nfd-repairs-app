@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Search, Home, Plus, Wrench, Briefcase, Code, MessageSquare, Mail, CheckCircle, Clock, ChevronDown, Send, ArrowRight, Phone, X, Stethoscope, Eye, PoundSterling, Store, Monitor, Pencil, Trash2, CalendarCheck } from 'lucide-react'
+import { Search, Home, Plus, Wrench, Briefcase, Code, MessageSquare, Mail, CheckCircle, Clock, ChevronDown, Send, ArrowRight, Phone, X, Stethoscope, Eye, PoundSterling, Store, Monitor, Pencil, Trash2, CalendarCheck, Ban } from 'lucide-react'
 import Link from 'next/link'
 import { renderSmsTemplate, getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
@@ -171,6 +171,9 @@ function EnquiriesContent() {
   const [alexPrice, setAlexPrice] = useState('')
   const [sendingAlexMessage, setSendingAlexMessage] = useState(false)
   const [sendingInspection, setSendingInspection] = useState(false)
+  const [showDeclineForm, setShowDeclineForm] = useState(false)
+  const [declineReason, setDeclineReason] = useState('')
+  const [sendingDecline, setSendingDecline] = useState(false)
   const [sendingDropoff, setSendingDropoff] = useState(false)
   const [quoteResult, setQuoteResult] = useState<{ success: boolean; message: string } | null>(null)
   const [remoteSessionTime, setRemoteSessionTime] = useState('')
@@ -641,6 +644,38 @@ function EnquiriesContent() {
       setQuoteResult({ success: false, message: 'Failed to send. Please try again.' })
     }
     setSendingInspection(false)
+  }
+
+  const handleDeclineEnquiry = async () => {
+    if (!selectedEnquiry || !declineReason.trim()) return
+    setSendingDecline(true)
+    setQuoteResult(null)
+    try {
+      const res = await fetch('/api/enquiries/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enquiry_ref: selectedEnquiry.enquiry_ref,
+          action: 'decline_enquiry',
+          // Always text + email so the decline definitely reaches them.
+          data: { reason: declineReason.trim(), method: 'both' },
+        }),
+      })
+      const data = await res.json()
+      if (data.success) {
+        setQuoteResult({ success: true, message: `Decline message sent to ${selectedEnquiry.customer_name} — enquiry dismissed.` })
+        setShowDeclineForm(false)
+        setDeclineReason('')
+        setSelectedEnquiry({ ...selectedEnquiry, status: 'rejected' })
+        loadEnquiries()
+      } else {
+        setQuoteResult({ success: false, message: data.error || 'Failed to send.' })
+      }
+    } catch (e) {
+      console.error('Failed to send decline:', e)
+      setQuoteResult({ success: false, message: 'Failed to send. Please try again.' })
+    }
+    setSendingDecline(false)
   }
 
   const handleDropoffResponse = async (confirmed: boolean) => {
@@ -1426,6 +1461,33 @@ function EnquiriesContent() {
                         {sendingInspection ? 'Sending...' : 'Unable to Quote — Bring It In'}
                       </button>
                     </div>
+                    <button
+                      onClick={() => setShowDeclineForm(value => !value)}
+                      className="w-full flex items-center justify-center gap-2 py-3 bg-white dark:bg-gray-800 border-2 border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 font-bold rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors active:scale-95 text-sm"
+                    >
+                      <Ban className="h-4 w-4" />
+                      Can't Do This Repair
+                    </button>
+                    {showDeclineForm && (
+                      <div className="space-y-2 p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
+                        <p className="text-xs font-bold text-red-700 dark:text-red-400">Why can't we do it? — this reason is sent to the customer</p>
+                        <textarea
+                          value={declineReason}
+                          onChange={e => setDeclineReason(e.target.value)}
+                          placeholder="e.g. we can't get hold of a genuine Apple battery for this model"
+                          rows={3}
+                          className="w-full p-3 border border-red-200 dark:border-red-800 rounded-xl text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500"
+                        />
+                        <p className="text-[11px] text-red-600 dark:text-red-400">Sends a polite decline by text + email and moves the enquiry to history.</p>
+                        <button
+                          onClick={handleDeclineEnquiry}
+                          disabled={sendingDecline || !declineReason.trim()}
+                          className="w-full py-3 bg-red-600 text-white font-bold rounded-xl hover:bg-red-700 transition-colors active:scale-95 disabled:opacity-50 text-sm"
+                        >
+                          {sendingDecline ? 'Sending...' : 'Send Decline Message'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 

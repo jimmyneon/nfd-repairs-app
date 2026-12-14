@@ -70,6 +70,7 @@ export async function POST(request: NextRequest) {
         .insert({
           job_id: jobId,
           template_key: 'CUSTOM',
+          recipient_phone: job.customer_phone,
           body_rendered: smsBody,
           status: 'PENDING',
         })
@@ -96,6 +97,7 @@ export async function POST(request: NextRequest) {
             .update({
               status: smsDeliveryStatus,
               sent_at: smsDeliveryStatus === 'SENT' ? now : null,
+              error_message: smsResponse.ok ? null : (smsResponse.body || 'SMS send failed'),
             })
             .eq('id', smsLogId)
         } catch (err) {

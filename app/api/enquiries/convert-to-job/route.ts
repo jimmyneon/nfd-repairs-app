@@ -431,9 +431,11 @@ export async function POST(request: NextRequest) {
         await supabase.from('sms_logs').insert({
           job_id: job.id,
           template_key: depositAlreadyPaid ? 'DEPOSIT_RECEIVED' : requiresParts ? 'DEPOSIT_REQUIRED' : 'AWAITING_DEVICE',
+          recipient_phone: customerPhone,
           body_rendered: smsBody,
           status: deliveryStatus,
           sent_at: deliveryStatus === 'SENT' ? now : null,
+          error_message: smsResponse.ok ? null : (smsResponse.body || 'MacroDroid rejected the message'),
         })
 
         if (!smsResponse.ok) {
