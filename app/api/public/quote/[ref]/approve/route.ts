@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/resilience'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { isQuoteActionTokenValid } from '@/lib/job-utils'
 import { normalizePublicQuoteRef } from '@/lib/public-quote-options'
+import { lookupCatalogueQuote, autoBookEnquiry, type AutoBooked } from '@/lib/enquiry-autobook'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest, { params }: { params: { ref: st
     // Try enquiries table first
     const { data: enquiry, error: enquiryError } = await supabase
       .from('enquiries')
-      .select('enquiry_ref,device_make,device_model,quoted_price,additional_repairs,quote_action_token,quote_action_token_expires_at,quote_action_token_revoked_at')
+      .select('id,enquiry_ref,device_make,device_model,repair_type,quoted_price,additional_repairs,part_option,screen_option,part_status,quote_key,converted_to_job,converted_job_id,quote_action_token,quote_action_token_expires_at,quote_action_token_revoked_at')
       .eq('enquiry_ref', ref)
       .maybeSingle()
 
@@ -66,7 +67,48 @@ export async function POST(request: NextRequest, { params }: { params: { ref: st
 
       // The database queues one immediate/repeating staff alert for every approval path.
 
-      return NextResponse.json({ success: true })
+      // Approving is the same commitment as ticking "proceed" on the enquiry
+      // form — run the same auto-booking so a verifiable repair converts to a
+      // job and texts the customer the right next step, instead of sitting
+      // for staff to notice the alert. Anything it can't verify (extra
+      // repairs, genuine parts, unmatched stock) stays on the manual path.
+      let autoBooked: AutoBooked | null = null
+      if (!enquiry.converted_to_job && !enquiry.converted_job_id) {
+        try {
+          const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin).replace(/\/+$/, '')
+          const catalogueMatch = await lookupCatalogueQuote({
+            quoteKey: enquiry.quote_key,
+            repairType: enquiry.repair_type,
+            deviceModel: enquiry.device_model,
+            partOption: enquiry.part_option || enquiry.screen_option,
+          })
+          autoBooked = await autoBookEnquiry({
+            supabase,
+            appUrl,
+            enquiryId: enquiry.id,
+            additionalRepairs: allAddOns,
+            partStatus: enquiry.part_status,
+            catalogueMatch,
+            priceVerified: catalogueMatch.verifiedPrice != null,
+            quotedPrice: catalogueMatch.verifiedPrice ?? enquiry.quoted_price,
+            partOptionText: catalogueMatch.partOption || enquiry.part_option || enquiry.screen_option,
+            quoteKey: catalogueMatch.quoteKey || enquiry.quote_key,
+            deviceMake: enquiry.device_make || catalogueMatch.deviceMake,
+            deviceModel: enquiry.device_model || catalogueMatch.deviceModel,
+            repairType: enquiry.repair_type,
+            notePrefix: 'Auto-booked on quote approval',
+          })
+        } catch (e) {
+          console.error('[approve] auto-book threw:', e)
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        auto_booked: autoBooked
+          ? { kind: autoBooked.kind, job_ref: autoBooked.jobRef, tracking_url: autoBooked.trackingUrl }
+          : null,
+      })
     }
 
     // Fallback: jobs table by UUID

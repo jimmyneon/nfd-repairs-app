@@ -174,8 +174,13 @@ function QuoteApprovalContent() {
         body: JSON.stringify({}),
       })
       if (!response.ok) throw new Error('Failed to approve quote')
+      const data = await response.json().catch(() => ({}))
+      const booked = data?.auto_booked?.kind || ''
+      const track = data?.auto_booked?.tracking_url || ''
       const approvedUrl = `/quote/approved?jobId=${encodeURIComponent(jobId!)}` +
-        (quoteToken ? `&t=${encodeURIComponent(quoteToken)}` : '')
+        (quoteToken ? `&t=${encodeURIComponent(quoteToken)}` : '') +
+        (booked ? `&booked=${encodeURIComponent(booked)}` : '') +
+        (track ? `&track=${encodeURIComponent(track)}` : '')
       router.push(approvedUrl)
     } catch (err) {
       setError(alreadyAccepted ? 'Failed to save repair options' : 'Failed to approve quote')

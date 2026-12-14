@@ -753,6 +753,16 @@ function EnquiriesContent() {
     if (bulkUpdating) return
     const eligible = enquiriesToMark.filter(e => !isConverted(e) && e.status !== 'rejected')
     if (!eligible.length) return
+    // Accepted-but-unconverted enquiries are customers waiting to be booked
+    // in — filing them to history leaves nobody looking at them.
+    const awaiting = handled ? eligible.filter(e => isAccepted(e)) : []
+    if (awaiting.length) {
+      const names = awaiting.map(e => e.customer_name || 'a customer').join(', ')
+      if (!window.confirm(
+        `${names} ${awaiting.length === 1 ? 'has' : 'have'} accepted a quote and ${awaiting.length === 1 ? 'is' : 'are'} waiting to be booked in. ` +
+        `Marking dealt with files the enquiry to history with no job and no message to them. Continue anyway?`
+      )) return
+    }
     setBulkUpdating(true)
     const now = new Date().toISOString()
     const results = await Promise.allSettled(eligible.map(async enquiry => {
@@ -1832,6 +1842,16 @@ function EnquiriesContent() {
                 )}
 
                 {/* === MAIN ACTIONS === */}
+                {selectedEnquiry.enquiry_type === 'repair_quote' && isAccepted(selectedEnquiry) && !isConverted(selectedEnquiry) && (
+                  <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 dark:border-green-800 dark:bg-green-900/20">
+                    <p className="text-sm font-bold text-green-800 dark:text-green-300">
+                      ✓ Customer confirmed they want this repair{selectedEnquiry.customer_activity_at
+                        ? ` — ${new Date(selectedEnquiry.customer_activity_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                        : ''}
+                    </p>
+                    <p className="text-xs text-green-700 dark:text-green-400 mt-0.5">They're waiting to be told when to come in — convert below to book the job and text them.</p>
+                  </div>
+                )}
                 {selectedEnquiry.enquiry_type === 'repair_quote' && isAccepted(selectedEnquiry) && (
                   <div className="space-y-3 pt-2">
                     <p className="text-center text-sm font-bold text-gray-700 dark:text-gray-300">Convert to job — what's the situation?</p>

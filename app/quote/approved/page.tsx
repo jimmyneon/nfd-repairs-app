@@ -9,6 +9,13 @@ function ApprovedContent() {
   const searchParams = useSearchParams()
   const jobId = searchParams.get('jobId')
   const quoteToken = searchParams.get('t')
+  // When the enquiry auto-converted to a job on approval, the confirm page
+  // shows the real next step (pop in / deposit text) instead of "we'll be
+  // in touch" — same message the customer just got by text.
+  const booked = searchParams.get('booked') || ''
+  const trackingUrl = searchParams.get('track') || ''
+  const canPopIn = booked === 'no_parts' || booked === 'in_stock'
+  const needsDeposit = booked === 'parts_needed'
   const [hours, setHours] = useState<any>(null)
   const [paying, setPaying] = useState<'deposit' | 'full' | 'fund' | null>(null)
   const [payError, setPayError] = useState('')
@@ -86,8 +93,20 @@ function ApprovedContent() {
           </h1>
 
           <p className="text-lg text-gray-600 dark:text-gray-400 mb-8">
-            Thanks for approving your quote. We'll be in touch with the next steps during our opening hours.
+            {canPopIn
+              ? "You're booked in — just pop in anytime during opening hours. No appointment needed."
+              : needsDeposit
+                ? "Thanks for approving your quote. We've just texted you a deposit link — once that's paid we'll order the part and let you know when it arrives."
+                : "Thanks for approving your quote. We'll be in touch with the next steps during our opening hours."}
           </p>
+
+          {trackingUrl && (
+            <p className="mb-6">
+              <Link href={trackingUrl} className="text-green-700 dark:text-green-400 font-semibold underline">
+                Track your repair →
+              </Link>
+            </p>
+          )}
 
           {jobId && (
             <div className="bg-green-50 dark:bg-green-900/20 border-2 border-green-200 dark:border-green-800 rounded-xl p-6 mb-6">
@@ -95,18 +114,52 @@ function ApprovedContent() {
                 <strong>What happens next:</strong>
               </p>
               <ul className="space-y-2 text-sm text-green-900 dark:text-green-100 text-left mt-3">
-                <li className="flex items-start gap-2">
-                  <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
-                  <span>We'll get back to you during opening hours with what to do next</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
-                  <span>If we need to order any parts, we'll let you know the turnaround time and arrange a £20 deposit</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
-                  <span>No payment needed until we've confirmed everything with you</span>
-                </li>
+                {canPopIn ? (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>Bring your device to our Lymington shop at 5A New Street whenever suits — see opening hours below</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>We've just texted you the same instructions plus your tracking link</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>We'll keep you posted and let you know when it's ready to collect</span>
+                    </li>
+                  </>
+                ) : needsDeposit ? (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>Pay the £20 deposit using the link we've just texted you</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>We order the part and text you when it arrives — then just pop in</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>The deposit comes off your repair total</span>
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>We'll get back to you during opening hours with what to do next</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>If we need to order any parts, we'll let you know the turnaround time and arrange a £20 deposit</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-green-600 dark:text-green-400 mt-0.5">✓</span>
+                      <span>No payment needed until we've confirmed everything with you</span>
+                    </li>
+                  </>
+                )}
               </ul>
             </div>
           )}
