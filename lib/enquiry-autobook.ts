@@ -13,6 +13,7 @@ export type CatalogueMatch = {
   verifiedPrice: number | null
   displayPrice: string | null
   partOption: string | null
+  alwaysInStock?: boolean
   noPartRequired: boolean
   deviceMake: string | null
   deviceModel: string | null
@@ -77,6 +78,13 @@ export async function lookupCatalogueQuote(input: {
       // Service jobs (servicing, diagnostics, software work, labour) have
       // nothing to stock-check — the customer can simply bring the device in.
       noPartRequired: match.noPartRequired === true,
+      // Only standard console port replacements are kept permanently in stock.
+      // Check the request too, since a quote key takes precedence over names.
+      alwaysInStock: match.enabled !== false && match.priceType === 'fixed' &&
+        match.deviceType === 'Console' && match.partOption === 'Standard' &&
+        normCatalogueName(match.repair) === 'hdmiportreplacement' &&
+        normCatalogueName(input.repairType) === normCatalogueName(match.repair) &&
+        normCatalogueName(input.deviceModel) === normCatalogueName(match.model),
       deviceMake: match.brand ?? null,
       deviceModel: match.model ?? null,
       estimatedTime: match.estimatedTime ?? null,
@@ -102,7 +110,7 @@ export type AutoBooked = {
  *   - part_status set by staff on a personalised quote — honoured as-is.
  *   - no_parts   — service repairs (noPartRequired in the catalogue):
  *                  customer texted "just pop in anytime".
- *   - in_stock   — iPhone/iPad screen/battery where the shelf shows the
+ *   - in_stock   — standard console HDMI ports or a verified shelf
  *                  part: customer texted "parts in stock, pop in".
  *   - parts_needed — shelf shows the part at zero: the standard deposit
  *                  request text goes out automatically.
@@ -191,8 +199,11 @@ export async function autoBookEnquiry(opts: {
     return null
   }
 
-  // iPhone/iPad screens + batteries are the parts we actually keep on the
-  // shelf — check them instead of leaving a manual stock check.
+  if (opts.catalogueMatch?.alwaysInStock && opts.priceVerified && opts.quotedPrice != null) {
+    return tryAutoConvert('in_stock', `${notePrefix} — console HDMI ports always in stock.`)
+  }
+
+  // Check live shelf quantities for iPhone/iPad screens and batteries.
   try {
     const parts = partsForJob({
       device_make: opts.deviceMake,
