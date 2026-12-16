@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
       { auth: { autoRefreshToken: false, persistSession: false } }
     )
 
-    const { enquiry_id, stock_status, earliest_date, staff_notes, send_pay_link } = await request.json()
+    const { enquiry_id, stock_status, screen_id, earliest_date, staff_notes, send_pay_link } = await request.json()
 
     if (!enquiry_id || !stock_status) {
       return NextResponse.json(
@@ -255,6 +255,11 @@ export async function POST(request: NextRequest) {
       quote_request_id: enquiry.id,
     }
 
+    if (screen_id && stock_status === 'in_stock') {
+      jobData.held_screen_id = screen_id
+      turnaroundInfoBlock += '\nWe’ll hold your screen for 72 hours. If coming later, please check with us first.'
+    }
+
     // For parts ordered, set parts_ordered_at
     if (depositAlreadyPaid) {
       jobData.parts_ordered_at = now
@@ -267,6 +272,9 @@ export async function POST(request: NextRequest) {
       .select()
       .single()
 
+    if (screen_id && jobError?.code === 'P0001') {
+      return NextResponse.json({ error: 'Screen availability changed. Check stock manually.' }, { status: 409 })
+    }
     if (jobError || !job) {
       // device_colour column may not exist yet (migration pending) —
       // retry without it so conversion still works.
@@ -280,6 +288,9 @@ export async function POST(request: NextRequest) {
       jobError = retry.error
     }
 
+    if (screen_id && jobError?.code === 'P0001') {
+      return NextResponse.json({ error: 'Screen availability changed. Check stock manually.' }, { status: 409 })
+    }
     if (jobError || !job) {
       console.error('Failed to create job from enquiry:', jobError)
       return NextResponse.json(

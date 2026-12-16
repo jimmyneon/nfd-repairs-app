@@ -63,6 +63,9 @@ const CHECK_KEY = 'stock_check_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
 
 export default function StockPage() {
+  const [sameDay, setSameDay] = useState(false)
+  const [savingCapacity, setSavingCapacity] = useState(false)
+  const [held, setHeld] = useState<Record<string, number> | null>(null)
   const [items, setItems] = useState<StockItem[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -151,6 +154,8 @@ export default function StockPage() {
       if (seq !== loadSeq.current) return
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
+      setSameDay(data.sameDay === true)
+      setHeld(data.held ?? null)
       setLastCheckAt(data.last_check_at ?? null)
       if (Array.isArray(data.recent)) setRecent(data.recent)
       fetch('/api/stock/usage').then(r => r.ok ? r.json() : null).then(d => {
@@ -654,6 +659,20 @@ export default function StockPage() {
 
       {/* Item list */}
       <main className="p-4 space-y-3">
+        <button type="button" aria-pressed={sameDay} disabled={loading || savingCapacity}
+          className={'w-full rounded-xl p-3 text-sm font-semibold ' + (sameDay ? 'bg-green-700 text-white' : 'bg-gray-200 text-gray-800')}
+          onClick={async () => {
+            setSavingCapacity(true)
+            try {
+              const res = await fetch('/api/stock', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sameDay: !sameDay }) })
+              if (!res.ok) throw new Error()
+              setSameDay(!sameDay)
+              await loadItems()
+            } catch { flash('Could not update same-day availability', 'err') }
+            finally { setSavingCapacity(false) }
+          }}>
+          Same-day iPhone screens online · {sameDay ? 'On for today' : 'Off'} · Resets nightly
+        </button>
         {loadError && (
           <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl p-4 text-red-700 dark:text-red-300 text-sm font-medium">
             {loadError}
@@ -685,6 +704,7 @@ export default function StockPage() {
             <div className="flex items-start justify-between gap-3">
               <button className="flex-1 text-left" onClick={() => setEditItem(item)}>
                 <p className="font-bold text-gray-900 dark:text-white leading-tight">{item.name}</p>
+                {!!held?.[item.id] && <p className="text-sm font-medium text-amber-700 dark:text-amber-300">{held[item.id]} held · {Math.max(0, item.quantity - held[item.id])} available</p>}
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   {CATEGORY_LABELS[item.category] || item.category}
                   {item.device_model ? ` · ${[item.device_make, item.device_model].filter(Boolean).join(' ')}` : ''}

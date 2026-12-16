@@ -23,9 +23,9 @@ export function canonicalModel(text: string): string {
     .replace(/\bx\s*'?\s*s\b/g, ' xs ')
     .replace(/[^a-z0-9 ]/g, ' ')
   t = t
-    .replace(/\bse\s*(3|3rd(\s*gen)?|2022)\b/g, ' se2022 ')
-    .replace(/\bse\s*(2|2nd(\s*gen)?|2020)\b/g, ' se2020 ')
-    .replace(/\bse\s*(1|1st(\s*gen)?|2016)\b/g, ' se ')
+    .replace(/\bse\s*(3|3rd(\s*gen(?:eration)?)?|2022)\b/g, ' se2022 ')
+    .replace(/\bse\s*(2|2nd(\s*gen(?:eration)?)?|2020)\b/g, ' se2020 ')
+    .replace(/\bse\s*(1|1st(\s*gen(?:eration)?)?|2016)\b/g, ' se ')
   return t.replace(/\s+/g, '')
 }
 

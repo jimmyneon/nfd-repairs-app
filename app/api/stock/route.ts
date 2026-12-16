@@ -1,3 +1,4 @@
+import { screenHolds, londonDay } from '@/lib/screen-availability'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
@@ -38,7 +39,11 @@ export async function GET(request: NextRequest) {
       scanned: Boolean(s.barcode),
       item: s.stock_items?.name || null,
     }))
-    return NextResponse.json({ items, last_check_at: lastCheck?.created_at ?? null, recent })
+    const [held, setting] = await Promise.all([
+      screenHolds(supabase).catch(() => null),
+      supabase.from('admin_settings').select('value').eq('key', 'same_day_screens').maybeSingle(),
+    ])
+    return NextResponse.json({ items, held, sameDay: setting.data?.value === londonDay(), last_check_at: lastCheck?.created_at ?? null, recent })
   } catch (error: any) {
     console.error('[stock] list failed:', error)
     return NextResponse.json({ error: 'Could not load stock' }, { status: 500 })
@@ -154,4 +159,15 @@ export async function POST(request: NextRequest) {
     console.error('[stock] create failed:', error)
     return NextResponse.json({ error: 'Could not create item' }, { status: 500 })
   }
+}
+
+export async function PATCH(request: NextRequest) {
+  const { response } = await requireStaffUser(request)
+  if (response) return response
+  const body = await request.json().catch(() => null)
+  if (typeof body?.sameDay !== 'boolean') return NextResponse.json({}, { status: 400 })
+  const { error } = await createServiceClient().from('admin_settings').upsert({
+    key: 'same_day_screens', value: body.sameDay ? londonDay() : 'off', updated_at: new Date().toISOString(),
+  }, { onConflict: 'key' })
+  return NextResponse.json({ ok: !error }, { status: error ? 500 : 200 })
 }

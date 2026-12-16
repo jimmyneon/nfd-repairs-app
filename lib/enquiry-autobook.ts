@@ -1,3 +1,4 @@
+import { screenMatch, screenHolds, availability } from './screen-availability'
 import { partsForJob, matchJobPart, jobScreenGrade } from '@/lib/stock-jobs'
 
 // Normalise device + repair names for catalogue matching. "PS4 Pro" and
@@ -151,7 +152,7 @@ export async function autoBookEnquiry(opts: {
     } catch (e) { console.error('[autobook] failed to note on enquiry:', e) }
   }
 
-  const tryAutoConvert = async (stockStatus: AutoBooked['kind'], note: string): Promise<AutoBooked | null> => {
+  const tryAutoConvert = async (stockStatus: AutoBooked['kind'], note: string, screenId?: string): Promise<AutoBooked | null> => {
     try {
       const convRes = await fetch(`${appUrl}/api/enquiries/convert-to-job`, {
         method: 'POST',
@@ -159,7 +160,7 @@ export async function autoBookEnquiry(opts: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${process.env.CRON_SECRET}`,
         },
-        body: JSON.stringify({ enquiry_id: enquiryId, stock_status: stockStatus }),
+        body: JSON.stringify({ enquiry_id: enquiryId, stock_status: stockStatus, screen_id: screenId }),
         signal: AbortSignal.timeout(20_000),
       })
       const convData = await convRes.json().catch(() => ({})) as any
@@ -213,8 +214,22 @@ export async function autoBookEnquiry(opts: {
     if (parts.length === 0) return null
     const { data: stockRows } = await supabase
       .from('stock_items')
-      .select('id, name, category, device_make, device_model, quantity')
+      .select('id, name, category, device_make, device_model, quantity, on_order')
     const grade = jobScreenGrade({ issue: opts.repairType }, opts.partOptionText)
+    if (parts.length === 1 && parts[0].make === 'iPhone' && parts[0].category === 'screen') {
+      if (!grade || !opts.priceVerified || !opts.deviceModel || !stockRows) return null
+      if (!opts.catalogueMatch || opts.catalogueMatch.deviceModel !== opts.deviceModel || !/^(Budget LCD|Quality LCD|Premium OLED)$/.test(opts.catalogueMatch?.partOption || '')) return null
+      const item = screenMatch(stockRows, opts.deviceModel, grade)
+      if (!item) return null
+      const status = availability(item, await screenHolds(supabase))
+      if (status === 'check') {
+        await noteOnEnquiry('Check existing screen reservations or incoming stock before confirming.')
+        return null
+      }
+      return status === 'available'
+        ? tryAutoConvert('in_stock', notePrefix + ' — screen held for drop-off for 72 hours.', item.id)
+        : tryAutoConvert('parts_needed', notePrefix + ' — screen needs ordering.')
+    }
     const matches = parts.map(p =>
       matchJobPart((stockRows || []) as any[], p, p.category === 'screen' ? grade : null))
     // Every implied part must map to a real stock item — otherwise we can't
