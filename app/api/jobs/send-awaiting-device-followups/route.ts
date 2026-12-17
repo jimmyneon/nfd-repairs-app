@@ -4,6 +4,7 @@ import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortHoursLink, shortTrackingLink } from '@/lib/utils'
 import { createServiceClient, isWithinUKSendingHours, sendSms } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
+import { sendBookingExpiryNotices } from '@/lib/booking-expiry-notices'
 import { isAwaitingDeviceFollowupDue, parseOpeningHours } from '@/lib/awaiting-device-followup'
 
 export const maxDuration = 300
@@ -157,8 +158,11 @@ export async function GET(request: NextRequest) {
       } as any)
     }
 
+    // Keep final booking notices in the existing daily reminder run.
+    const expiry = await sendBookingExpiryNotices(supabase)
     return NextResponse.json({
       success: true,
+      booking_expiry: expiry,
       eligible: eligible.length,
       contacted,
       sms_sent: smsSent,
