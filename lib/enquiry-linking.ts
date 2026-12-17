@@ -1,5 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js'
-import { phoneLookupVariants } from '@/lib/phone-lookup'
+import { phoneLookupFilter } from '@/lib/phone-lookup'
 
 /**
  * Link open repair_quote enquiries to an existing job.
@@ -26,14 +26,15 @@ export async function linkOpenEnquiriesToJob(
   opts?: { enquiryId?: string }
 ): Promise<string[]> {
   try {
-    const phones = phoneLookupVariants(job.customer_phone)
+    if (!job.customer_phone?.trim()) return []
+    const phoneFilter = phoneLookupFilter(job.customer_phone)
     const { data: enquiries, error } = await supabase
       .from('enquiries')
       .select('id, enquiry_ref, device_model')
       .eq('enquiry_type', 'repair_quote')
       .in('status', ['pending', 'approved', 'more_info_requested'])
       .is('converted_job_id', null)
-      .in('customer_phone', phones)
+      .filter('customer_phone', phoneFilter.operator, phoneFilter.value)
 
     if (error) throw error
     if (!enquiries || enquiries.length === 0) return []

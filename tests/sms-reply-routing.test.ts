@@ -14,6 +14,7 @@ vi.mock('@/lib/resilience', () => ({
 
 import { POST, pickBestJob } from '@/app/api/sms/reply/route'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
+import { phoneLookupFilter } from '@/lib/phone-lookup'
 
 // ---------------------------------------------------------------------------
 // Chainable Supabase mock — records filters/inserts/updates and resolves
@@ -27,6 +28,7 @@ type State = {
   staffSmsCount?: number
   approvalNoteCount?: number
   enquiriesError?: any
+  jobsError?: any
   adminSettings?: any[]
 }
 
@@ -38,6 +40,7 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
         _eq: {} as Record<string, any>,
         _in: {} as Record<string, any>,
         _like: [] as [string, string][],
+        _filters: [] as [string, string, string][],
         _count: false,
         _inserted: null as any,
         _updated: null as any,
@@ -45,6 +48,7 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
         eq(col: string, val: any) { q._eq[col] = val; return q },
         neq(col: string, val: any) { q._eq[`!${col}`] = val; return q },
         in(col: string, vals: any[]) { q._in[col] = vals; return q },
+        filter(col: string, operator: string, value: string) { q._filters.push([col, operator, value]); return q },
         is(col: string, val: any) { q._eq[col] = val; return q },
         like(col: string, val: string) { q._like.push([col, val]); return q },
         ilike(col: string, val: string) { q._like.push([col, val]); return q },
@@ -76,14 +80,18 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
             return { data: null, error: null }
           }
           if (q._updated) return { data: null, error: null }
+          const matches = (row: any) => q._filters.every(([col, operator, value]) =>
+            operator === 'match' ? typeof row[col] === 'string' && new RegExp(value).test(row[col]) : row[col] === value
+          )
           switch (table) {
             case 'enquiries':
               if (state.enquiriesError) return { data: null, error: state.enquiriesError }
-              return { data: (state.enquiries ?? []).filter(e => !e.status || !q._in.status || q._in.status.includes(e.status)), error: null }
+              return { data: (state.enquiries ?? []).filter(e => matches(e) && (!e.status || !q._in.status || q._in.status.includes(e.status))), error: null }
             case 'jobs':
+              if (state.jobsError) return { data: null, error: state.jobsError }
               if (q._count) return { data: null, count: state.jobCount ?? 0, error: null }
               if (q._in.status) return { data: state.workloadJobs ?? [], error: null }
-              return { data: state.jobs ?? [], error: null }
+              return { data: (state.jobs ?? []).filter(matches), error: null }
             case 'sms_logs':
               if (q._count) return { data: null, count: q._in.template_key ? 0 : (state.staffSmsCount ?? 0), error: null }
               return { data: [], error: null }
@@ -162,6 +170,42 @@ describe('sms/reply routing', () => {
     mocks.smsConfigured.mockReturnValue(true)
   })
   afterEach(() => vi.unstubAllEnvs())
+
+
+  it.each(['07700 900123', '+44 7700 900123', '0044-7700-900123', '(07700) 900123', '44 7700.900123'])(
+    'routes UPDATE to an active job with stored phone %s',
+    async customer_phone => {
+      const matched = { ...realJob(), customer_phone, status: 'IN_REPAIR' }
+      const different = { ...realJob(), id: 'unrelated-job', job_ref: 'NFD-UNRELATED', customer_phone: '07700 900124', updated_at: '2026-11-17T10:00:00Z' }
+      setup({ enquiries: [], jobs: [different, matched], staffSmsCount: 0 })
+      const res = await post('+447700900123', 'UPDATE')
+      expect((await res.json()).job_ref).toBe(matched.job_ref)
+      expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+      expect(mocks.sendSms.mock.calls[0][1]).not.toContain('could not find a repair')
+    },
+  )
+
+  it('routes a formatted enquiry reply instead of treating it as a new customer', async () => {
+    setup({ enquiries: [openEnquiry({ customer_phone: '07700 900123' })], jobs: [] })
+    const res = await post('+447700900123', 'The glass is cracked on both sides')
+    expect((await res.json()).routed_to).toBe('enquiry_unclear')
+    expect(caps.enquiries_updates.length).toBeGreaterThan(0)
+  })
+
+  it('notifies staff instead of sending a false no-repair SMS when lookup fails', async () => {
+    setup({ enquiries: [], jobsError: { message: 'Database temporarily unavailable' } })
+    const res = await post('+447700900123', 'UPDATE')
+    expect((await res.json()).routed_to).toBe('lookup_error')
+    expect(mocks.sendSms).not.toHaveBeenCalled()
+    expect(caps.notifications_inserts.some(n => n.title === 'Customer SMS lookup failed')).toBe(true)
+  })
+
+  it('does not match another customer with a similar number', async () => {
+    setup({ jobs: [{ ...realJob(), customer_phone: '07700 900124' }], enquiries: [] })
+    const res = await post('+447700900123', 'UPDATE')
+    expect((await res.json()).routed_to).toBe('orphan')
+    expect(mocks.sendSms.mock.calls[0][1]).toContain('could not find a repair')
+  })
 
   it.each(['pending', 'rejected'])('captures a new reply on a %s enquiry even when its existing notes are plain text', async status => {
     setup({ enquiries: [openEnquiry({ status, customer_notes: 'Customer originally asked about cracked glass' })], jobs: [] })
@@ -393,8 +437,8 @@ describe('linkOpenEnquiriesToJob', () => {
     const caps: Record<string, any[]> = {}
     const sb = makeSb({
       enquiries: [
-        { id: 'enq-1', enquiry_ref: 'ENQ-MATCH', device_model: 'iPhone 13', enquiry_type: 'repair_quote' },
-        { id: 'enq-2', enquiry_ref: 'ENQ-OTHER', device_model: 'Galaxy S22', enquiry_type: 'repair_quote' },
+        { id: 'enq-1', enquiry_ref: 'ENQ-MATCH', customer_phone: '07957 880541', device_model: 'iPhone 13', enquiry_type: 'repair_quote' },
+        { id: 'enq-2', enquiry_ref: 'ENQ-OTHER', customer_phone: PHONE, device_model: 'Galaxy S22', enquiry_type: 'repair_quote' },
       ],
     }, caps)
     const job = { id: 'job-1', job_ref: 'NFD-1', customer_phone: PHONE, device_model: 'iphone 13 ' }
@@ -413,5 +457,29 @@ describe('linkOpenEnquiriesToJob', () => {
     const sb = makeSb({ enquiriesError: { message: 'boom' } }, caps)
     const job = { id: 'job-1', job_ref: 'NFD-1', customer_phone: PHONE, device_model: 'iPhone 13' }
     await expect(linkOpenEnquiriesToJob(sb, job)).resolves.toEqual([])
+  })
+})
+
+
+describe('phoneLookupFilter', () => {
+  it.each(['+447700900123', '07700 900123', '447700900123', '00447700900123'])(
+    'matches the full UK number with formatting from %s',
+    sender => {
+      const filter = phoneLookupFilter(sender)
+      expect(filter.operator).toBe('match')
+      const regex = new RegExp(filter.value)
+      for (const value of ['07700 900123', '+44 7700-900123', '0044 (7700) 900123', '44 7700.900123', '07700900123']) {
+        expect(regex.test(value), value).toBe(true)
+      }
+      for (const value of ['07700 900124', '07700 9001234', '107700900123', '07700 ABC 900123', '+1 7700900123']) {
+        expect(regex.test(value), value).toBe(false)
+      }
+    },
+  )
+
+  it('retains exact matching for landlines, overseas and non-number strings', () => {
+    for (const value of ['01590 123456', '+34 612 345 678', 'ABC07700900123']) {
+      expect(phoneLookupFilter(value)).toEqual({ operator: 'eq', value })
+    }
   })
 })

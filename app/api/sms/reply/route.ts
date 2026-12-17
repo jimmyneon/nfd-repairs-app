@@ -7,7 +7,7 @@ import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortTrackingLink, shortHoursLink } from '@/lib/utils'
 import { getTurnaroundEstimate, getShortEta, calculateWorkloadFromJobs, type WorkloadInfo } from '@/lib/tracking-utils'
 import { SHOP_INFO } from '@/lib/constants'
-import { normaliseUkPhoneForLookup, phoneLookupVariants } from '@/lib/phone-lookup'
+import { normaliseUkPhoneForLookup, phoneLookupFilter } from '@/lib/phone-lookup'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
 
 /**
@@ -128,14 +128,8 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    // Normalise phone for lookup. Jobs/enquiries may be stored as 07... or
-    // +447... depending on how they were created. Build all possible variants
-    // so the lookup always finds the matching record.
-    const normalisedPhone = normaliseUkPhoneForLookup(phone)
-    const lookupPhones = phoneLookupVariants(phone)
-
-    console.log(`[sms/reply] Normalised: "${normalisedPhone}"`)
-    console.log(`[sms/reply] Lookup variants: ${JSON.stringify(lookupPhones)}`)
+    // Match the entire number across UK prefixes, spaces and punctuation.
+    const phoneFilter = phoneLookupFilter(phone)
 
     // -----------------------------------------------------------------------
     // 1. Check for an active repair_quote enquiry
@@ -144,12 +138,12 @@ export async function POST(request: NextRequest) {
     //    to the job handler instead. This prevents "can I pick it up?" from
     //    being swallowed by the enquiry handler when they have an active repair.
     // -----------------------------------------------------------------------
-    const { data: enquiries } = await supabase
+    const { data: enquiries, error: enquiryLookupError } = await supabase
       .from('enquiries')
       .select('*')
       .eq('enquiry_type', 'repair_quote')
       .in('status', ['pending', 'approved', 'more_info_requested', 'rejected'])
-      .in('customer_phone', lookupPhones)
+      .filter('customer_phone', phoneFilter.operator, phoneFilter.value)
       .order('created_at', { ascending: false })
       .limit(1)
 
@@ -163,13 +157,27 @@ export async function POST(request: NextRequest) {
     //    enquiry gets linked to the job instead of auto-converting into a
     //    duplicate job.
     // -----------------------------------------------------------------------
-    const { data: jobs } = await supabase
+    const { data: jobs, error: jobLookupError } = await supabase
       .from('jobs')
       .select('id, job_ref, customer_name, customer_phone, status, device_make, device_model, issue, tracking_token, short_token, review_platforms_completed, device_in_shop, created_at, updated_at, quote_request_id, parts_required, requires_parts_order')
-      .in('customer_phone', lookupPhones)
+      .filter('customer_phone', phoneFilter.operator, phoneFilter.value)
       .neq('status', 'CANCELLED')
       .order('created_at', { ascending: false })
       .limit(10)
+
+    // A database failure is NOT evidence that the customer has no repair.
+    // Alert staff rather than send an incorrect orphan/first-text response.
+    if (enquiryLookupError || jobLookupError) {
+      console.error('[sms/reply] Customer lookup failed:', enquiryLookupError || jobLookupError)
+      const { error: notificationError } = await supabase.from('notifications').insert({
+        type: 'ORPHAN_SMS',
+        title: 'Customer SMS lookup failed',
+        body: `From ${phone}: ${message.substring(0, 120)}${message.length > 120 ? '...' : ''}`,
+        is_read: false,
+      } as any)
+      if (notificationError) throw notificationError
+      return NextResponse.json({ success: true, routed_to: 'lookup_error', sms_sent: false })
+    }
 
     const job = pickBestJob(jobs)
     console.log(`[sms/reply] Job lookup: ${job ? `found ${job.job_ref} (${job.status}) ${job.customer_name}` : 'none'}`)
@@ -211,7 +219,7 @@ export async function POST(request: NextRequest) {
       const { count: recentStaffSms } = await supabase
         .from('sms_logs')
         .select('id', { count: 'exact', head: true })
-        .in('recipient_phone', lookupPhones)
+        .filter('recipient_phone', phoneFilter.operator, phoneFilter.value)
         .eq('status', 'SENT')
         .gte('created_at', thirtyMinAgo)
 
@@ -624,14 +632,14 @@ export async function POST(request: NextRequest) {
         supabase
           .from('sms_logs')
           .select('id', { count: 'exact', head: true })
-          .in('recipient_phone', lookupPhones)
+          .filter('recipient_phone', phoneFilter.operator, phoneFilter.value)
           .in('template_key', ['FIRST_TEXT_WELCOME', 'MISSED_CALL', 'MISSED_CALL_REPEAT'])
           .eq('status', 'SENT')
           .gte('created_at', oneDayAgo),
         supabase
           .from('missed_call_log')
           .select('id', { count: 'exact', head: true })
-          .in('phone', lookupPhones)
+          .filter('phone', phoneFilter.operator, phoneFilter.value)
           .eq('sms_sent', true)
           .gte('called_at', oneDayAgo),
       ])
