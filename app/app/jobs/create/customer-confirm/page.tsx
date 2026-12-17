@@ -3,6 +3,8 @@ import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronDown, Shield } from 'lucide-react'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
+import LandlineConsent from '@/components/LandlineConsent'
+import { bookingPhoneError, isUkLandline, isForeignContactNumber, normaliseUkContactNumber, landlineConsentMessage } from '@/lib/landline-contact'
 
 function CustomerConfirmContent() {
   const router = useRouter()
@@ -20,10 +22,11 @@ function CustomerConfirmContent() {
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [shakeTerms, setShakeTerms] = useState(false)
-  const [isLandline, setIsLandline] = useState(false)
-  const [landlineAccepted, setLandlineAccepted] = useState(false)
-  const [isForeignNumber, setIsForeignNumber] = useState(false)
-  const [phoneError, setPhoneError] = useState('')
+  const [consentedPhone, setConsentedPhone] = useState('')
+  const isLandline = isUkLandline(customerPhone)
+  const isForeignNumber = isForeignContactNumber(customerPhone)
+  const landlineAccepted = isLandline && consentedPhone === normaliseUkContactNumber(customerPhone)
+  const setLandlineAccepted = (checked: boolean) => setConsentedPhone(checked ? normaliseUkContactNumber(customerPhone) : '')
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({})
   const [showValidationSummary, setShowValidationSummary] = useState(false)
   const [currentStep, setCurrentStep] = useState(0)
@@ -119,13 +122,14 @@ function CustomerConfirmContent() {
       return
     }
     if (currentStep === 1) {
-      if (!customerPhone.trim()) {
-        setValidationErrors({ customerPhone: 'Please enter your mobile phone number' })
+      const error = bookingPhoneError(customerPhone)
+      if (error) {
+        setValidationErrors({ customerPhone: error })
         setShowValidationSummary(true)
         return
       }
       if (isLandline && !landlineAccepted) {
-        setValidationErrors({ landline: 'Please accept the landline charge or use a mobile number' })
+        setValidationErrors({ landline: 'Please confirm that Alex may call your home phone for diagnostics or collection' })
         setShowValidationSummary(true)
         return
       }
@@ -158,33 +162,15 @@ function CustomerConfirmContent() {
       errors.customerName = 'Please enter your full name'
     }
 
-    if (!customerPhone.trim()) {
-      errors.customerPhone = 'Please enter your mobile phone number'
-    } else {
-      // Validate UK phone number format
-      const cleanPhone = customerPhone.replace(/[\s\-()]/g, '')
-      const isUKNumber = /^(0|\+44|44)/.test(cleanPhone)
-      
-      if (isUKNumber) {
-        let normalizedPhone = cleanPhone
-        if (cleanPhone.startsWith('+44')) {
-          normalizedPhone = '0' + cleanPhone.substring(3)
-        } else if (cleanPhone.startsWith('44')) {
-          normalizedPhone = '0' + cleanPhone.substring(2)
-        }
-        
-        if (normalizedPhone.length !== 11) {
-          errors.customerPhone = 'Please enter a valid UK phone number (11 digits)'
-        }
-      }
-    }
+    const phoneError = bookingPhoneError(customerPhone)
+    if (phoneError) errors.customerPhone = phoneError
 
     if (isForeignNumber && !customerEmail.trim()) {
       errors.customerEmail = 'Foreign phone numbers cannot receive SMS. Please provide an email address for updates.'
     }
 
     if (isLandline && !landlineAccepted) {
-      errors.landline = 'Please accept the additional charge for using a landline number, or provide a mobile number instead'
+      errors.landline = 'Please confirm that Alex may call your home phone for diagnostics or collection'
     }
 
     if (!repairAgreementAccepted) {
@@ -246,6 +232,7 @@ function CustomerConfirmContent() {
       const payload = {
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
+        landline_call_consent: landlineAccepted,
         customer_email: customerEmail.trim() || null,
         device_type: jobData.device_type || null,
         device_make: jobData.device_make || 'Unknown',
@@ -315,6 +302,20 @@ function CustomerConfirmContent() {
           alert(`Failed to complete onboarding: ${updateError.message}`)
           setLoading(false)
           return
+        }
+
+        // Record the customer's consent in the repair timeline.
+        if (landlineAccepted) {
+          const { error: consentError } = await supabase.from('job_events').insert({
+            job_id: jobId,
+            type: 'SYSTEM',
+            message: landlineConsentMessage(customerPhone),
+          })
+          if (consentError) {
+            alert('Booking updated, but landline call consent could not be saved. Please retry.')
+            setLoading(false)
+            return
+          }
         }
 
         // Log event
@@ -455,42 +456,19 @@ function CustomerConfirmContent() {
         {currentStep === 1 && (
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
-              What's your mobile number?
+              What's your mobile or home phone number?
             </h2>
             <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-              We'll text you updates about your repair
+              Mobile numbers receive text updates; home phones receive essential calls only.
             </p>
             <input
               type="tel"
               value={customerPhone}
               onChange={(e) => {
-                const phone = e.target.value
-                setCustomerPhone(phone)
-                setPhoneError('')
+                setCustomerPhone(e.target.value)
+                setConsentedPhone('')
                 setValidationErrors({})
                 setShowValidationSummary(false)
-                const cleanPhone = phone.replace(/[\s\-()]/g, '')
-                if (cleanPhone.length > 0) {
-                  let isUKNumber = false
-                  if (cleanPhone.startsWith('+44') || cleanPhone.startsWith('0044')) isUKNumber = true
-                  else if (cleanPhone.startsWith('44') && cleanPhone.length >= 12) isUKNumber = true
-                  else if (cleanPhone.startsWith('0') && !cleanPhone.startsWith('00')) isUKNumber = true
-                  if (!isUKNumber && (cleanPhone.startsWith('+') || cleanPhone.startsWith('00'))) {
-                    setIsForeignNumber(true); setIsLandline(false); setLandlineAccepted(false)
-                  } else if (isUKNumber) {
-                    setIsForeignNumber(false)
-                    let normalizedPhone = cleanPhone
-                    if (cleanPhone.startsWith('+44')) normalizedPhone = '0' + cleanPhone.substring(3)
-                    else if (cleanPhone.startsWith('0044')) normalizedPhone = '0' + cleanPhone.substring(4)
-                    else if (cleanPhone.startsWith('44') && cleanPhone.length >= 12) normalizedPhone = '0' + cleanPhone.substring(2)
-                    const isLandlineNumber = /^0[123]/.test(normalizedPhone)
-                    setIsLandline(isLandlineNumber)
-                    if (!isLandlineNumber) setLandlineAccepted(false)
-                    if (normalizedPhone.length > 0 && normalizedPhone.length !== 11) setPhoneError('UK phone numbers must be 11 digits')
-                  }
-                } else {
-                  setIsForeignNumber(false); setIsLandline(false); setLandlineAccepted(false)
-                }
               }}
               onKeyDown={(e) => { if (e.key === 'Enter') goNext() }}
               className={`w-full px-4 py-4 text-xl border-2 rounded-xl focus:outline-none focus:ring-2 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white ${
@@ -505,23 +483,13 @@ function CustomerConfirmContent() {
                 {validationErrors.customerPhone}
               </p>
             )}
-            {phoneError && <p className="text-sm text-red-600 dark:text-red-400 mt-2">{phoneError}</p>}
             {isForeignNumber && (
               <div className="mt-3 bg-orange-50 dark:bg-orange-900/20 border-2 border-orange-300 dark:border-orange-700 rounded-xl p-4">
                 <p className="text-sm text-orange-900 dark:text-orange-100 font-semibold mb-1">Foreign Number Detected</p>
                 <p className="text-xs text-orange-800 dark:text-orange-200">We can only send SMS to UK numbers. You'll need to provide an email on the next step.</p>
               </div>
             )}
-            {isLandline && (
-              <div className="mt-3 bg-orange-50 dark:bg-orange-900/20 border-2 border-orange-300 dark:border-orange-700 rounded-xl p-4">
-                <p className="text-sm text-orange-900 dark:text-orange-100 font-semibold mb-1">Landline Number Detected</p>
-                <p className="text-xs text-orange-800 dark:text-orange-200 mb-3">Landline numbers require manual phone calls which take more time.</p>
-                <label className="flex items-start space-x-3 cursor-pointer p-3 bg-white dark:bg-gray-800 rounded-lg">
-                  <input type="checkbox" checked={landlineAccepted} onChange={(e) => setLandlineAccepted(e.target.checked)} className="w-5 h-5 text-primary focus:ring-primary border-gray-300 rounded mt-0.5 flex-shrink-0" />
-                  <span className="text-xs font-semibold text-gray-900 dark:text-white">I understand there is an additional £20 charge for using a landline number.</span>
-                </label>
-              </div>
-            )}
+            {isLandline && <LandlineConsent checked={landlineAccepted} onChange={setLandlineAccepted} error={validationErrors.landline} />}
             <div className="flex gap-3 mt-6">
               <button onClick={goBack} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
               <button onClick={goNext} className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2">Next <ChevronDown className="h-5 w-5" /></button>
@@ -617,7 +585,11 @@ function CustomerConfirmContent() {
                 )}
               </div>
 
-              <input type="tel" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="w-full px-4 py-3 text-lg border-2 border-gray-200 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white" placeholder="Mobile phone" />
+              <div data-field="customerPhone">
+                 <input type="tel" aria-label="Mobile or home phone" value={customerPhone} onChange={(e) => { setCustomerPhone(e.target.value); setConsentedPhone('') }} className="w-full px-4 py-3 text-lg border-2 border-gray-200 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white" placeholder="Mobile or home phone" />
+                 {validationErrors.customerPhone && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{validationErrors.customerPhone}</p>}
+                 {isLandline && <LandlineConsent checked={landlineAccepted} onChange={setLandlineAccepted} error={validationErrors.landline} />}
+               </div>
 
               <input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} className="w-full px-4 py-3 text-lg border-2 border-gray-200 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white" placeholder="Email (optional)" />
               {passcodeRequired && (

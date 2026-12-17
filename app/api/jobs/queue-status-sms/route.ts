@@ -7,6 +7,7 @@ import { createServiceClient, supabaseRetry, fetchWithTimeout } from '@/lib/resi
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { SHOP_INFO } from '@/lib/constants'
 import { deliverJobContactUpdates } from '@/lib/job-contact-updates'
+import { isUkLandline } from '@/lib/landline-contact'
 
 export const maxDuration = 300;
 
@@ -124,6 +125,10 @@ export async function POST(request: NextRequest) {
           console.error('Failed to schedule post-collection SMS for COMPLETED job:', error)
         }
       }
+    }
+
+    if (isUkLandline(job.customer_phone)) {
+      return NextResponse.json({ success: true, message: 'Landline — SMS skipped. Use Alex for diagnostics or collection.' })
     }
 
     // Email-only jobs have no number to text — the status email path handles

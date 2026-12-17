@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffOrCron } from '@/lib/api-auth'
+import { createServiceClient } from '@/lib/resilience'
+import { isUkLandline, normaliseUkContactNumber, landlineConsentMessage, isLandlineCallPurpose } from '@/lib/landline-contact'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +22,30 @@ export async function POST(request: NextRequest) {
     body = await request.json()
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  }
+
+  // Booked landline customers explicitly consent only to diagnostic and collection calls.
+  // Keep existing pre-booking enquiry callbacks separate from repair-job contact.
+  if (typeof body.jobId === 'string') {
+    const supabase = createServiceClient() as any
+    const { data: job, error } = await supabase.from('jobs').select('customer_phone,status').eq('id', body.jobId).maybeSingle()
+    if (error || !job) return NextResponse.json({ error: 'Repair job not found' }, { status: 404 })
+    if (isUkLandline(job.customer_phone) || isUkLandline(typeof body.to === 'string' ? body.to : null)) {
+      if (typeof body.to !== 'string' || normaliseUkContactNumber(body.to) !== normaliseUkContactNumber(job.customer_phone)) {
+        return NextResponse.json({ error: 'Call destination must match the booked home phone' }, { status: 400 })
+      }
+      if (!isLandlineCallPurpose(body.purpose)) {
+        return NextResponse.json({ error: 'Home phone calls are limited to diagnostic results and collection' }, { status: 400 })
+      }
+      if (body.purpose === 'collection_chase' && job.status !== 'READY_TO_COLLECT') {
+        return NextResponse.json({ error: 'Device is not ready for collection' }, { status: 400 })
+      }
+      const { data: consent, error: consentError } = await supabase.from('job_events').select('id')
+        .eq('job_id', body.jobId).eq('type', 'SYSTEM').eq('message', landlineConsentMessage(job.customer_phone)).limit(1)
+      if (consentError || !consent?.length) {
+        return NextResponse.json({ error: 'No consent recorded for Alex to call this home phone' }, { status: 403 })
+      }
+    }
   }
 
   const baseUrl = (process.env.AI_DESK_URL || DEFAULT_AI_DESK_URL).replace(/\/+$/, '')

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName } from '@/lib/sms-template'
+import { isUkLandline } from '@/lib/landline-contact'
 import { getAppUrl } from '@/lib/utils'
 import { createServiceClient, sendSms, isWithinUKSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
 
     for (const job of pendingJobs) {
       if (!isWithinUKSendingHours()) break
-      if (!job.customer_phone) {
+      if (!job.customer_phone || isUkLandline(job.customer_phone)) {
         // Can't send a reminder without a phone number — mark as reminded to avoid retrying
         await supabase.from('jobs').update({ intake_reminder_sent_at: now }).eq('id', job.id)
         continue

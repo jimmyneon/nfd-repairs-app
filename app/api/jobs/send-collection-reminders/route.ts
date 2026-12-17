@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
+import { isUkLandline } from '@/lib/landline-contact'
 import { shortTrackingLink, shortHoursLink, repairPaymentLink } from '@/lib/utils'
 import { jobPaymentState } from '@/lib/job-payment-state'
 import { createServiceClient, supabaseRetry, sendSms, isSmsConfigured, isWithinUKSendingHours } from '@/lib/resilience'
@@ -238,7 +239,7 @@ export async function GET(request: NextRequest) {
         smsBody += "\n\nIf you've already collected your device, please ignore this message."
       }
 
-      const hasPhone = !!String(job.customer_phone || '').trim()
+      const hasPhone = !!String(job.customer_phone || '').trim() && !isUkLandline(job.customer_phone)
       const hasEmail = !!String(job.customer_email || '').trim()
 
       // Email fallback for customers who chose email only.

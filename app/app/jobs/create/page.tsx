@@ -11,6 +11,8 @@ import ConversationPreview from '@/components/ConversationPreview'
 import QuickRepairPicker from '@/components/QuickRepairPicker'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import RepairPriceSuggestions from '@/components/RepairPriceSuggestions'
+import LandlineConsent from '@/components/LandlineConsent'
+import { isUkLandline, normaliseUkContactNumber } from '@/lib/landline-contact'
 import { applyQuickRepair, QuickRepair, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
 import { getIssuesForDeviceType, saveCustomIssue, getCustomIssues } from '@/lib/device-issues'
 
@@ -46,6 +48,9 @@ function CreateJobContent() {
   
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [consentedPhone, setConsentedPhone] = useState('')
+  const isLandline = isUkLandline(customerPhone)
+  const landlineAccepted = isLandline && consentedPhone === normaliseUkContactNumber(customerPhone)
   const [isWarranty, setIsWarranty] = useState(false)
   const [quickFollowUp, setQuickFollowUp] = useState<'confirm_now' | 'send_link' | 'staff_later'>('confirm_now')
   
@@ -305,6 +310,8 @@ function CreateJobContent() {
           errors.customerPhone = 'Enter a valid phone number (10–15 digits)'
         }
       }
+      if (isLandline && !landlineAccepted) errors.landline = 'Please confirm the customer agrees to calls from Alex'
+      if (isLandline && quickFollowUp === 'send_link') errors.customerPhone = 'Home phones cannot receive text links. Choose customer agrees now or finish later.'
     } else {
       // Normal validation
       if (!formData.device_type) {
@@ -362,6 +369,7 @@ function CreateJobContent() {
           body: JSON.stringify({
             customer_name: customerName.trim(),
             customer_phone: customerPhone.trim(),
+            landline_call_consent: landlineAccepted,
             customer_email: null,
             device_make: 'To be added',
             device_model: 'To be added',
@@ -393,6 +401,7 @@ function CreateJobContent() {
           // Clear form and session state so next job starts fresh
           setCustomerName('')
           setCustomerPhone('')
+          setConsentedPhone('')
           setQuickFollowUp('confirm_now')
           setFormData({
             device_type: '',
@@ -419,7 +428,7 @@ function CreateJobContent() {
           }
 
           // Stay here so the next person in a queue can be booked in immediately.
-          alert(`Job created! Ref: ${result.job_ref}\n\n${quickFollowUp === 'send_link' ? 'Customer form sent by SMS.' : 'Booking confirmation sent. Details and agreement remain outstanding.'}`)
+          alert(`Job created! Ref: ${result.job_ref}\n\n${quickFollowUp === 'send_link' ? 'Customer form sent by SMS.' : isLandline ? 'Landline booking created. Details and agreement remain outstanding; no text sent.' : 'Booking confirmation sent. Details and agreement remain outstanding.'}`)
           setLoading(false)
         } else {
           alert(`Failed to create job: ${result.error}`)
@@ -601,6 +610,7 @@ function CreateJobContent() {
     // Set customer name and phone so they're visible on the form
     setCustomerName(quote.customer_name || '')
     setCustomerPhone(quote.customer_phone || '')
+    setConsentedPhone('')
     
     // Store customer data for confirmation page
     if (typeof window !== 'undefined') {
@@ -639,6 +649,7 @@ function CreateJobContent() {
     // Set customer name and phone so they're visible on the form
     setCustomerName(customerData.customer_name || '')
     setCustomerPhone(customerData.customer_phone || '')
+    setConsentedPhone('')
     
     // Store customer data for confirmation page
     if (typeof window !== 'undefined') {
@@ -730,7 +741,7 @@ function CreateJobContent() {
               className="flex items-center justify-center gap-1.5 rounded-xl border border-primary px-3 py-3 text-sm font-bold text-primary hover:bg-green-50 dark:hover:bg-gray-700">
               <Zap className="h-4 w-4 shrink-0" />Quick repairs
             </button>
-            <button type="button" onClick={() => { if (confirm('Clear all form data?')) { setFormData({ device_type: '', device_make: '', device_model: '', issue: '', description: '', repair_type: '', technician_notes: '', price_total: '', requires_parts_order: false, device_left_with_us: true, passcode_requirement: 'not_required', linked_quote_id: null }); setCustomerName(''); setCustomerPhone(''); setValidationErrors({}); setShowValidationSummary(false); if (typeof window !== 'undefined') { sessionStorage.removeItem('job_create_form_state'); sessionStorage.removeItem('quote_customer_data'); sessionStorage.removeItem('job_creation_overrides'); sessionStorage.removeItem('customer_confirm_wizard') } } }} className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors active:scale-90 ml-auto" title="Clear Form">
+            <button type="button" onClick={() => { if (confirm('Clear all form data?')) { setFormData({ device_type: '', device_make: '', device_model: '', issue: '', description: '', repair_type: '', technician_notes: '', price_total: '', requires_parts_order: false, device_left_with_us: true, passcode_requirement: 'not_required', linked_quote_id: null }); setCustomerName(''); setCustomerPhone(''); setConsentedPhone(''); setValidationErrors({}); setShowValidationSummary(false); if (typeof window !== 'undefined') { sessionStorage.removeItem('job_create_form_state'); sessionStorage.removeItem('quote_customer_data'); sessionStorage.removeItem('job_creation_overrides'); sessionStorage.removeItem('customer_confirm_wizard') } } }} className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors active:scale-90 ml-auto" title="Clear Form">
               <Trash2 className="h-6 w-6" />
             </button>
           </div>
@@ -756,7 +767,7 @@ function CreateJobContent() {
             >
               <Zap className="h-8 w-8" />
               <span className="text-sm font-bold">Quick drop-off</span>
-              <span className="text-[11px] opacity-80">Name + mobile</span>
+              <span className="text-[11px] opacity-80">Name + phone</span>
             </button>
             <button
               type="button"
@@ -823,6 +834,8 @@ function CreateJobContent() {
                     value={customerPhone}
                     onChange={(e) => {
                       setCustomerPhone(e.target.value)
+                      setConsentedPhone('')
+                      if (isUkLandline(e.target.value) && quickFollowUp === 'send_link') setQuickFollowUp('confirm_now')
                       if (validationErrors.customerPhone) {
                         setValidationErrors(prev => {
                           const newErrors = { ...prev }
@@ -844,6 +857,7 @@ function CreateJobContent() {
                       {validationErrors.customerPhone}
                     </p>
                   )}
+                  {isLandline && <LandlineConsent checked={landlineAccepted} onChange={checked => setConsentedPhone(checked ? normaliseUkContactNumber(customerPhone) : '')} error={validationErrors.landline} />}
                   <ConversationPreview phone={customerPhone} />
                 </div>
 
@@ -861,11 +875,12 @@ function CreateJobContent() {
                     { value: 'staff_later', label: 'I’ll finish it later', detail: 'Sends tracking only; agreement stays visibly outstanding', icon: UserCog },
                   ] as const).map(option => {
                     const Icon = option.icon
+                    if (isLandline && option.value === 'send_link') return null
                     return (
                       <label key={option.value} className={`flex items-start gap-3 rounded-xl border-2 p-3 cursor-pointer transition-colors ${quickFollowUp === option.value ? 'border-primary bg-blue-50 dark:bg-blue-900/20' : 'border-gray-200 dark:border-gray-600'}`}>
                         <input type="radio" name="quick_follow_up" value={option.value} checked={quickFollowUp === option.value} onChange={() => setQuickFollowUp(option.value)} className="mt-1 h-5 w-5 text-primary" />
                         <Icon className="h-5 w-5 text-primary mt-0.5" />
-                        <span><strong className="block text-gray-900 dark:text-white">{option.label}</strong><span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{option.detail}</span></span>
+                        <span><strong className="block text-gray-900 dark:text-white">{option.label}</strong><span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{isLandline ? (option.value === 'confirm_now' ? 'Agree on this screen; Alex calls only for diagnostics or collection' : 'No text sent; agreement stays visibly outstanding') : option.detail}</span></span>
                       </label>
                     )
                   })}

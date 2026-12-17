@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { reviewRequestsAllowed } from '@/lib/repair-aftercare-message'
 import { requireStaffOrCron } from '@/lib/api-auth'
+import { isUkLandline } from '@/lib/landline-contact'
 
 export const maxDuration = 300;
 
@@ -62,11 +63,13 @@ export async function POST(request: NextRequest) {
     }
 
     const eventMessages: string[] = []
+    const landline = isUkLandline(job.customer_phone)
+    if (landline) eventMessages.push('Post-collection SMS skipped for landline')
 
     // 1. Schedule review SMS for 6pm evening (if not already scheduled or sent)
     // The cron GET handler on send-collection-sms will pick it up and send it.
     // Sending in the evening catches people when they're relaxed and sat down.
-    if (!job.post_collection_sms_scheduled_at && !job.post_collection_sms_sent_at) {
+    if (!landline && !job.post_collection_sms_scheduled_at && !job.post_collection_sms_sent_at) {
       const reviewTime = calculateReviewSMSTime()
       await supabase
         .from('jobs')
@@ -84,7 +87,7 @@ export async function POST(request: NextRequest) {
     // No automatic scheduling — too many messages were being sent
 
     // 3. Schedule review reminder SMS for 5 days later (if not already scheduled)
-    if (includeReview && !job.review_reminder_sms_scheduled_at && !job.review_reminder_sms_sent_at) {
+    if (!landline && includeReview && !job.review_reminder_sms_scheduled_at && !job.review_reminder_sms_sent_at) {
       const reviewReminderTime = calculateReviewReminderTime()
       updates.review_reminder_sms_scheduled_at = reviewReminderTime.toISOString()
       eventMessages.push(`Review reminder scheduled for ${reviewReminderTime.toLocaleString()}`)
@@ -108,7 +111,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Post-collection SMS scheduled',
+      message: landline ? 'Landline — post-collection SMS skipped' : 'Post-collection SMS scheduled',
       aftercareScheduledAt: updates.aftercare_sms_scheduled_at || null,
       reviewReminderScheduledAt: updates.review_reminder_sms_scheduled_at || null,
     })

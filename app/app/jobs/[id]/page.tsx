@@ -12,6 +12,7 @@ import { repairPaymentLink, shortTrackingLink, shortHoursLink } from '@/lib/util
 import { getFirstName } from '@/lib/sms-template'
 import { buildStatusUpdateMessage } from '@/lib/status-messages'
 import { pollAiCallStatus, describeAiCallStatus } from '@/lib/ai-call-status'
+import { isUkLandline, isLandlineCallPurpose, landlineConsentMessage } from '@/lib/landline-contact'
 import StatusChangeModal from '@/components/StatusChangeModal'
 import StatusSelectorModal from '@/components/StatusSelectorModal'
 import OnboardingGate from '@/components/OnboardingGate'
@@ -353,7 +354,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     
     // Only offer channels the customer actually has. If this status is
     // normally SMS-only but the customer has no phone, offer email instead.
-    const hasPhone = !!String(job?.customer_phone || '').trim()
+    const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
     const hasEmail = !!String(job?.customer_email || '').trim()
     let shouldSendSMS = !!(config?.send_sms && config?.is_active && hasPhone)
     if (status === 'PARTS_ARRIVED' && job?.device_in_shop) {
@@ -510,7 +511,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     
     // Only offer channels the customer actually has. If this status is
     // normally SMS-only but the customer has no phone, offer email instead.
-    const hasPhone = !!String(job?.customer_phone || '').trim()
+    const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
     const hasEmail = !!String(job?.customer_email || '').trim()
     let shouldSendSMS = !!(config?.send_sms && config?.is_active && hasPhone)
     if (status === 'PARTS_ARRIVED' && job?.device_in_shop) {
@@ -673,7 +674,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       .single()
     
     {
-      const hasPhone = !!String(job?.customer_phone || '').trim()
+      const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
       const hasEmail = !!String(job?.customer_email || '').trim()
       setWillSendSMS(!!(config?.send_sms && config?.is_active && hasPhone))
       setWillSendEmail(!!(
@@ -774,7 +775,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       .single()
     
     {
-      const hasPhone = !!String(job?.customer_phone || '').trim()
+      const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
       const hasEmail = !!String(job?.customer_email || '').trim()
       setWillSendSMS(!!(config?.send_sms && config?.is_active && hasPhone))
       setWillSendEmail(!!(
@@ -1046,6 +1047,9 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setFundApplying(false)
   }
 
+  const jobPhone = job?.customer_phone
+  const landline = isUkLandline(jobPhone)
+  const landlineConsentRecorded = landline && !!jobPhone && events.some(event => event.type === 'SYSTEM' && event.message === landlineConsentMessage(jobPhone))
   const [aiCalling, setAiCalling] = useState(false)
   const [aiCallFeedback, setAiCallFeedback] = useState<string | null>(null)
   const triggerAiOutboundCall = async (
@@ -1054,6 +1058,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   ) => {
     if (!job || !job.customer_phone) {
       alert('No customer phone number on this job.')
+      return
+    }
+    if (landline && (!landlineConsentRecorded || !isLandlineCallPurpose(purpose))) {
+      setAiCallFeedback('Home phone calls require consent and are limited to diagnostics or collection.')
       return
     }
     setAiCalling(true)
@@ -1799,7 +1807,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                       const price = parseFloat(priceInput?.value || '') || job!.quoted_price || null
                       void triggerAiOutboundCall('personalised_quote', price)
                     }}
-                    disabled={actionLoading || aiCalling}
+                    disabled={actionLoading || aiCalling || landline}
                     className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold py-3 px-4 rounded-lg transition-all flex items-center justify-center gap-2"
                   >
                     <Phone className="h-5 w-5" />
@@ -2030,7 +2038,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                       {(job!.diagnosis_notes || job.diagnostic_report) && (
                         <button
                           onClick={() => void triggerAiOutboundCall('diagnostic_results')}
-                          disabled={aiCalling || actionLoading}
+                          disabled={aiCalling || actionLoading || (landline && !landlineConsentRecorded)}
                           className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold py-4 px-6 rounded-xl text-base transition-all shadow-md active:scale-95 flex items-center justify-center gap-2"
                         >
                           <Phone className="h-5 w-5" />
@@ -2103,11 +2111,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 </button>
                 <button
                   onClick={() => void triggerAiOutboundCall('collection_chase')}
-                  disabled={aiCalling || actionLoading}
+                  disabled={aiCalling || actionLoading || (landline && !landlineConsentRecorded)}
                   className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 px-6 rounded-2xl text-base disabled:opacity-50 transition-all shadow-md active:scale-95 flex items-center justify-center space-x-2"
                 >
                   <Phone className="h-5 w-5" />
-                  <span>{aiCalling ? 'Starting AI Call...' : 'Have Alex Call to Chase Collection'}</span>
+                  <span>{aiCalling ? 'Starting AI Call...' : landline ? 'Have Alex Call for Collection' : 'Have Alex Call to Chase Collection'}</span>
                 </button>
                 {aiCallFeedback && (
                   <p className="text-xs font-semibold text-center text-purple-700 dark:text-purple-300">{aiCallFeedback}</p>
@@ -2811,7 +2819,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               <div className="flex items-center gap-2">
                 {job!.customer_phone ? (
                   <a
-                    href={`sms:${job!.customer_phone}`}
+                    href={`${landline ? 'tel' : 'sms'}:${job!.customer_phone}`}
                     className="text-base text-gray-900 dark:text-white font-medium hover:text-primary transition-colors"
                   >
                     {job!.customer_phone}
@@ -2829,6 +2837,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               </div>
             )}
           </div>
+          {landline && <p className="text-xs font-medium text-blue-700 dark:text-blue-300">{landlineConsentRecorded ? 'Landline — Alex calls for diagnostics or collection only. Consent recorded.' : 'Landline — AI call consent not recorded. Complete booking confirmation before calling.'}</p>}
           {/* Email - with inline edit */}
           <div>
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-1 font-semibold">Email</p>

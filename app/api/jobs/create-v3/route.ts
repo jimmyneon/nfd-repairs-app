@@ -5,6 +5,7 @@ import { repairPaymentLink, shortTrackingLink, shortOnboardingLink, getAppUrl, s
 import { createServiceClient, supabaseRetry, fetchWithTimeout } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
+import { isUkLandline, landlineConsentMessage } from '@/lib/landline-contact'
 
 // Updated API endpoint to accept quote_requests format from AI responder
 export async function POST(request: NextRequest) {
@@ -162,8 +163,26 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const landline = isUkLandline(jobData.customer_phone)
+    const consent = landline && body.landline_call_consent === true
+    if (source === 'staff_manual' && landline && !consent) {
+      return NextResponse.json({ error: 'Please confirm consent for diagnostic and collection calls from Alex' }, { status: 400 })
+    }
+    if (landline && quick_intake) {
+      return NextResponse.json({ error: 'Home phone numbers cannot receive the text completion link' }, { status: 400 })
+    }
+
     // Create Supabase client with service role for server-side operations
     const supabase = createServiceClient() as any
+
+    const recordLandlineConsent = async (jobId: string) => {
+      if (!consent) return
+      const message = landlineConsentMessage(jobData.customer_phone)
+      const { data: existing } = await supabase.from('job_events').select('id').eq('job_id', jobId).eq('type', 'SYSTEM').eq('message', message).limit(1)
+      if (existing?.length) return
+      const { error } = await supabase.from('job_events').insert({ job_id: jobId, type: 'SYSTEM', message })
+      if (error) throw new Error('Booking saved but landline call consent could not be recorded. Please retry.')
+    }
 
     // Duplicate prevention: Check for existing job with same customer/phone/device within last 5 minutes
     // This prevents multiple jobs being created when errors occur during submission
@@ -184,6 +203,7 @@ export async function POST(request: NextRequest) {
       const existingJob = existingJobs[0]
       console.log('🔄 Duplicate job detected, returning existing job:', existingJob.job_ref)
       
+      await recordLandlineConsent(existingJob.id)
       // Log duplicate prevention event
       await supabase.from('job_events').insert({
         job_id: existingJob.id,
@@ -231,6 +251,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    await recordLandlineConsent(job.id)
     // Log job creation event
     await supabase.from('job_events').insert({
       job_id: job.id,
@@ -502,7 +523,9 @@ export async function POST(request: NextRequest) {
       }
 
       // Email-only jobs should never create a phantom failed SMS row.
-      if (!jobData.customer_phone || !String(jobData.customer_phone).trim()) {
+      if (landline) {
+        console.log(`Job ${job.job_ref} has a landline — initial SMS skipped`)
+      } else if (!jobData.customer_phone || !String(jobData.customer_phone).trim()) {
         console.log(`Job ${job.job_ref} has no customer phone — initial SMS skipped`)
         await supabase.from('job_events').insert({
           job_id: job.id,
