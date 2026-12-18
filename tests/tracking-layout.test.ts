@@ -268,9 +268,13 @@ describe('customer tools across every saved stage', () => {
       expect(
         visible(root.root.findByProps({ 'aria-label': 'Contact the shop' })),
       ).toBe(true)
-      expect(visible(root.root.findByProps({ id: 'repair-journey' }))).toBe(
-        true,
+      // The journey timeline is hidden once the visit is finished — aftercare
+      // and the invoice matter then, not progress.
+      const journey = root.root.findAllByProps({ id: 'repair-journey' })
+      expect(journey).toHaveLength(
+        ['COLLECTED', 'COMPLETED'].includes(status) ? 0 : 1,
       )
+      if (journey.length) expect(visible(journey[0])).toBe(true)
       const collection = ['READY_TO_COLLECT', 'IN_STORAGE'].includes(status)
       const arrival = root.root
         .findAllByType('button')
@@ -448,7 +452,7 @@ describe('unsuccessful repairs and return visits on customer tracking', () => {
       { status: 'READY_TO_COLLECT', created_at: '2026-12-07T10:00:00Z' },
     ]
     await mount()
-    expect(text()).toContain('Previous repair visit')
+    expect(text()).toContain('Repair complete')
     job = {
       ...job,
       status: 'DIAGNOSTIC',

@@ -828,7 +828,7 @@ export default function TrackingPageClient({
             <div className="flex items-center justify-between gap-3 mb-3">
               <h2 className="text-sm font-semibold text-gray-600 dark:text-gray-300">
                 {stage.aftercare
-                  ? 'Previous repair visit'
+                  ? 'Repair complete'
                   : returnedForCheck
                     ? 'Current return visit'
                     : 'Current repair status'}
@@ -901,13 +901,6 @@ export default function TrackingPageClient({
               </p>
             </div>
 
-            {stage.aftercare && (
-              <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">
-                This visit has ended. If your device comes back to us for
-                another check, please use the latest repair link and wait for a
-                new ready-to-collect message.
-              </p>
-            )}
             {showPrimaryPayment && (
               <CustomerPaymentSummary
                 token={resolvedToken}
@@ -1055,16 +1048,16 @@ export default function TrackingPageClient({
           )}
         </div>
 
+        {stage.invoice && (
+          <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700">
+            <CustomerInvoice token={resolvedToken} />
+          </div>
+        )}
         {stage.aftercare && (
           <CustomerAftercare
             key={`aftercare-${resolvedToken}`}
             token={resolvedToken}
           />
-        )}
-        {stage.invoice && (
-          <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 shadow-sm">
-            <CustomerInvoice token={resolvedToken} />
-          </div>
         )}
         {reportPanel}
         <CustomerWorkUpdates
@@ -1073,7 +1066,9 @@ export default function TrackingPageClient({
         />
 
         {localCollection && collectionQR}
-        {/* Repair Journey — simple vertical timeline */}
+        {/* Repair Journey — hidden once the visit is finished; aftercare and
+            the invoice matter then, not progress. */}
+        {!stage.aftercare && (
         <section
           aria-label="Repair progress"
           className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm"
@@ -1197,6 +1192,7 @@ export default function TrackingPageClient({
             </div>
           </div>
         </section>
+        )}
 
         {stage.newRepair && newRepairPanel}
         <TrackingOptions
