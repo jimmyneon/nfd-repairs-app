@@ -80,13 +80,14 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
 
   const gbp = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
-  // Working days the courier can collect the return on — tomorrow onwards.
+  // Days the courier can collect the return on — tomorrow onwards, but only
+  // when somebody will actually be in. Shop is closed Tuesdays and Sundays.
   const collectionDays = () => {
     const days: string[] = []
     const d = new Date()
     while (days.length < 10) {
       d.setDate(d.getDate() + 1)
-      if (d.getDay() !== 0 && d.getDay() !== 6) days.push(d.toISOString().slice(0, 10))
+      if (d.getDay() !== 0 && d.getDay() !== 2) days.push(d.toISOString().slice(0, 10))
     }
     return days
   }

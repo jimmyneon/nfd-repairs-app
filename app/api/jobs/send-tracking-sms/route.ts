@@ -29,6 +29,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
 
+    // Postal HDMI customers track on ps5hdmirepair.co.uk — the nfdr.uk
+    // tracking page shows collect-from-shop wording for them.
+    if (job.source === 'hdmi_repair_uk') {
+      return NextResponse.json(
+        { error: 'Postal HDMI job — tracking lives on ps5hdmirepair.co.uk and updates go by email. Use the HDMI panel on this job.' },
+        { status: 400 }
+      )
+    }
+
     // Get tracking link SMS template
     const { data: template, error: templateError } = await supabase
       .from('sms_templates')

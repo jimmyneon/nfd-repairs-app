@@ -40,6 +40,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
 
+    // HDMI balances are collected through the ps5hdmirepair.co.uk checkout —
+    // an NFD payment link would take money the HDMI dispatch guard can't see.
+    if (job.source === 'hdmi_repair_uk') {
+      return NextResponse.json(
+        { error: 'Postal HDMI job — the balance is collected via ps5hdmirepair.co.uk, not NFD payment links.' },
+        { status: 400 }
+      )
+    }
+
     if (job.payment_received) {
       return NextResponse.json(
         { error: 'This repair is already paid in full' },

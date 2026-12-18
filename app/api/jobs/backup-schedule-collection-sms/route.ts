@@ -61,6 +61,7 @@ async function runBackupSchedule() {
       .from('jobs')
       .select('id, job_ref, repair_outcome, skip_review_request, customer_flag, collected_at, closed_at')
       .in('status', ['COLLECTED', 'COMPLETED'])
+      .neq('source', 'hdmi_repair_uk')
       .is('post_collection_sms_scheduled_at', null)
       .is('post_collection_sms_sent_at', null)
       .or('repair_outcome.is.null,repair_outcome.eq.repaired')

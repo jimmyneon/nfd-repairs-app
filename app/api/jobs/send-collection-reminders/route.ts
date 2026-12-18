@@ -54,11 +54,14 @@ export async function GET(request: NextRequest) {
 
     const hoursLink = hoursSetting?.value || shortHoursLink()
 
-    // Fetch all READY_TO_COLLECT and IN_STORAGE jobs
+    // Fetch all READY_TO_COLLECT and IN_STORAGE jobs — postal HDMI jobs are
+    // excluded: they never collect in person (dispatched by courier), so
+    // reminders, auto-storage and disposal flagging must not touch them.
     const { data: jobs, error } = await supabase
       .from('jobs')
       .select('*')
       .in('status', ['READY_TO_COLLECT', 'IN_STORAGE'])
+      .neq('source', 'hdmi_repair_uk')
       .order('status_changed_at', { ascending: true })
 
     if (error) {

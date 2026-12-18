@@ -48,6 +48,11 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Postal HDMI jobs are emailed by ps5hdmirepair.co.uk — never NFD-texted.
+    if (job.source === 'hdmi_repair_uk') {
+      return NextResponse.json({ success: true, skipped: true, message: 'Postal HDMI job — customer comms handled by email via ps5hdmirepair.co.uk' })
+    }
+
     if (!['COLLECTED', 'COMPLETED'].includes(job.status)) return NextResponse.json({ success: true, skipped: true, message: 'Repair is still active' })
 
     const includeReview = reviewRequestsAllowed(job)
