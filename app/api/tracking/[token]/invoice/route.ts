@@ -5,6 +5,7 @@ import {
   invoiceHeaders,
   invoiceResponse,
   jobInvoice,
+  loadInvoice,
 } from '@/lib/invoice-service'
 export const dynamic = 'force-dynamic'
 export async function GET(
@@ -37,7 +38,18 @@ export async function GET(
         { error: 'Tracking link not found.' },
         { status: 404, headers: invoiceHeaders },
       )
-    const invoice = await jobInvoice(db, job.id)
+    // Prefer the invoice already issued for this job — a straight table read.
+    // The job_invoice RPC only runs to CREATE one when none exists yet.
+    const { data: existing } = await db
+      .from('billing_invoices')
+      .select('id')
+      .eq('job_id', job.id)
+      .neq('status', 'draft')
+      .limit(1)
+      .maybeSingle()
+    const invoice = existing
+      ? await loadInvoice(db, existing.id)
+      : await jobInvoice(db, job.id)
     if (!invoice || invoice.status === 'draft')
       return NextResponse.json({ invoice: null }, { headers: invoiceHeaders })
     return await invoiceResponse(request, invoice)

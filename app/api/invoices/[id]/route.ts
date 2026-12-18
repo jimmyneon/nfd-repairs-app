@@ -49,6 +49,18 @@ export async function POST(
         .eq('id', i.id)
         .eq('status', 'issued')
       if (error) throw error
+    } else if (body.action === 'update_notes') {
+      // Notes are annotation, not fiscal content — safe to update on an
+      // issued invoice while items, amounts and customer details stay fixed.
+      if (i.status !== 'issued')
+        throw Error('Only issued invoices need a notes update.')
+      if (typeof body.notes !== 'string' || body.notes.length > 6000)
+        throw Error('Check the notes.')
+      const { error } = await db
+        .from('billing_invoices')
+        .update({ payload: { ...i.payload, notes: body.notes.trim() } })
+        .eq('id', i.id)
+      if (error) throw error
     } else if (body.action === 'payment') {
       if (i.job_id) throw Error('Record repair payments on the repair job.')
       if (

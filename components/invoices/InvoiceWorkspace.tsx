@@ -157,7 +157,8 @@ export default function InvoiceWorkspace({
   const [pane, setPane] = useState<'edit' | 'preview'>('edit'),
     [theme, setTheme] = useState<InvoiceEmailTheme>('light'),
     [search, setSearch] = useState(''),
-    [payment, setPayment] = useState('')
+    [payment, setPayment] = useState(''),
+    [issuedNotes, setIssuedNotes] = useState('')
   const [settingsBaseline, setSettingsBaseline] = useState(
     JSON.stringify(initialData?.settings || DEFAULT_BILLING),
   )
@@ -179,6 +180,7 @@ export default function InvoiceWorkspace({
     setForm(f)
     setSelected(i)
     setSchedule(s)
+    setIssuedNotes(p.notes || '')
     setPayment(((i?.paid_pence || 0) / 100).toFixed(2))
     setBaseline(signature(f, s))
     setEditing(true)
@@ -915,6 +917,46 @@ export default function InvoiceWorkspace({
                       )}
                     </div>
                   </div>
+                )}
+                {locked && !schedule && selected?.status === 'issued' && (
+                  <Section
+                    title="Notes"
+                    hint="Notes are shown on the customer's invoice and PDF — the only part of an issued invoice you can still change."
+                  >
+                    <Field label="Work done and notes for the customer">
+                      <textarea
+                        className={input}
+                        rows={4}
+                        maxLength={6000}
+                        value={issuedNotes}
+                        placeholder="e.g. Battery replaced with genuine Apple part, housing cleaned, charge port tested"
+                        onChange={(e) => setIssuedNotes(e.target.value)}
+                      />
+                    </Field>
+                    <button
+                      type="button"
+                      className={secondary}
+                      disabled={
+                        busy ||
+                        issuedNotes.trim() === (selected.payload.notes || '')
+                      }
+                      onClick={() =>
+                        run(async () => {
+                          await transport('/' + selected.id, {
+                            action: 'update_notes',
+                            notes: issuedNotes,
+                          })
+                          const d = await transport('/' + selected.id)
+                          start(d.invoice.payload, d.invoice, null)
+                          setNotice('Notes saved on the invoice.')
+                          await lists()
+                        })
+                      }
+                    >
+                      <Save size={16} />
+                      Save notes
+                    </button>
+                  </Section>
                 )}
                 {selected?.email_error && (
                   <p
