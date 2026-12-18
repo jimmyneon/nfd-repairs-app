@@ -9,6 +9,14 @@ export function screenMatch(rows: Row[], model: string, grade: 'lcd' | 'oled') {
   return item
 }
 
+/** Standard aftermarket batteries are the only batteries tracked for web quotes.
+ * Genuine Apple stock must never be inferred from a generic shelf SKU. */
+export function batteryMatch(rows: Row[], model: string) {
+  const part = { make: 'iPhone' as const, model: canonicalModel(model), category: 'battery' as const }
+  const aftermarket = rows.filter(row => !/\b(genuine|original|oem)\b/i.test(`${row.name} ${row.device_model || ''}`))
+  return matchJobPart(aftermarket, part)
+}
+
 export function availability(item: Row | null, held: Record<string, number>) {
   if (!item || !Number.isInteger(item.quantity) || item.quantity < 0) return 'check'
   if (item.quantity > (held[item.id] || 0)) return 'available'

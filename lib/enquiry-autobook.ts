@@ -1,4 +1,4 @@
-import { screenMatch, screenHolds, availability } from './screen-availability'
+import { screenMatch, batteryMatch, screenHolds, availability } from './screen-availability'
 import { partsForJob, matchJobPart, jobScreenGrade } from '@/lib/stock-jobs'
 
 // Normalise device + repair names for catalogue matching. "PS4 Pro" and
@@ -194,7 +194,7 @@ export async function autoBookEnquiry(opts: {
   // Genuine/OEM part options aren't a shelf item — the stock list doesn't
   // grade parts as genuine vs aftermarket, so an "in stock" match would
   // promise the wrong part. Staff source these before converting.
-  const partOptionText = `${opts.partOptionText || ''} ${(opts.quoteKey || '').split('__').pop() || ''}`
+  const partOptionText = `${opts.partOptionText || ''} ${opts.catalogueMatch?.partOption || ''} ${(opts.quoteKey || '').split('__').pop() || ''}`
   if (/\b(genuine|original|oem)\b/i.test(partOptionText)) {
     await noteOnEnquiry('Customer chose a genuine/OEM part — source it before converting this to a job.')
     return null
@@ -229,6 +229,22 @@ export async function autoBookEnquiry(opts: {
       return status === 'available'
         ? tryAutoConvert('in_stock', notePrefix + ' — screen held for drop-off for 72 hours.', item.id)
         : tryAutoConvert('parts_needed', notePrefix + ' — screen needs ordering.')
+    }
+    // Use the same battery availability rule as the website. If stock is
+    // ambiguous or a delivery is incoming, staff confirm before promising it
+    // or requesting a deposit. Only a verified standard battery can autobook.
+    if (parts.length === 1 && parts[0].make === 'iPhone' && parts[0].category === 'battery') {
+      if (!opts.priceVerified || !opts.deviceModel || !stockRows ||
+          opts.catalogueMatch?.partOption !== 'High-quality aftermarket battery' ||
+          normCatalogueName(opts.catalogueMatch?.deviceModel) !== normCatalogueName(opts.deviceModel)) return null
+      const status = availability(batteryMatch(stockRows, opts.deviceModel), {})
+      if (status === 'check') {
+        await noteOnEnquiry('Check iPhone battery stock or incoming stock before confirming.')
+        return null
+      }
+      return status === 'available'
+        ? tryAutoConvert('in_stock', notePrefix + ' — aftermarket battery in stock.')
+        : tryAutoConvert('parts_needed', notePrefix + ' — aftermarket battery needs ordering.')
     }
     const matches = parts.map(p =>
       matchJobPart((stockRows || []) as any[], p, p.category === 'screen' ? grade : null))
