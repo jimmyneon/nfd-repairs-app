@@ -1088,7 +1088,9 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setAiCalling(true)
     setAiCallFeedback(null)
     try {
-      const priceVal = overridePrice ?? job.quoted_price ?? job.price_total ?? null
+      // quoted_price 0 means "not set" — fall back to the real total so the
+      // call still states the amount due.
+      const priceVal = overridePrice ?? (job.quoted_price || job.price_total) ?? null
       const priceText = priceVal && priceVal > 0 ? `£${Number(priceVal).toFixed(2).replace(/\.00$/, '')}` : undefined
       const diagSummary = [job.diagnosis_notes, job.diagnostic_report].filter(Boolean).join(' — ') || undefined
       const res = await fetch('/api/ai-desk/outbound-call', {
