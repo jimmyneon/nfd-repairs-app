@@ -296,6 +296,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     }
   }, [job])
 
+  useEffect(() => {
+    if (job?.id) void loadScheduledCalls()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.id])
+
   // QR scans and tile quick actions go through the same price/payment checks.
   useEffect(() => {
     const intent = searchParams.get('complete') || (searchParams.get('collect') === 'true' ? 'COLLECTED' : null)
@@ -1073,6 +1078,73 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const landlineConsentRecorded = landline && !!jobPhone && events.some(event => event.type === 'SYSTEM' && event.message === landlineConsentMessage(jobPhone))
   const [aiCalling, setAiCalling] = useState(false)
   const [aiCallFeedback, setAiCallFeedback] = useState<string | null>(null)
+  const [scheduledCalls, setScheduledCalls] = useState<{ id: string; call_at: string; body: any }[]>([])
+  const [aiCallWhen, setAiCallWhen] = useState('in_1h')
+  const buildAiCallPayload = (
+    purpose: 'personalised_quote' | 'diagnostic_results' | 'collection_chase' | 'quote_followup',
+    overridePrice?: number | null,
+  ) => {
+    // quoted_price 0 means "not set" — fall back to the real total so the
+    // call still states the amount due.
+    const priceVal = overridePrice ?? (job!.quoted_price || job!.price_total) ?? null
+    const priceText = priceVal && priceVal > 0 ? `£${Number(priceVal).toFixed(2).replace(/\.00$/, '')}` : undefined
+    const diagSummary = [job!.diagnosis_notes, job!.diagnostic_report].filter(Boolean).join(' — ') || undefined
+    return {
+      to: job!.customer_phone,
+      purpose,
+      customerName: job!.customer_name,
+      device: `${job!.device_make || ''} ${job!.device_model || ''}`.trim() || 'your device',
+      repair: job!.issue || 'repair',
+      priceText,
+      diagnosticSummary: diagSummary,
+      notes: job!.customer_notes || undefined,
+      jobId: job!.id,
+      jobRef: job!.job_ref,
+    }
+  }
+  const loadScheduledCalls = async () => {
+    if (!job?.id) return
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/schedule-ai-call`)
+      const d = await res.json()
+      if (res.ok) setScheduledCalls(d.calls || [])
+    } catch { /* non-fatal */ }
+  }
+  const scheduleAiCall = async (
+    purpose: 'personalised_quote' | 'diagnostic_results' | 'collection_chase' | 'quote_followup',
+  ) => {
+    if (!job) return
+    setAiCalling(true)
+    setAiCallFeedback(null)
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/schedule-ai-call`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ when: aiCallWhen, call: buildAiCallPayload(purpose) }),
+      })
+      const d = await res.json()
+      if (res.ok && d.ok) {
+        setAiCallFeedback(
+          `Call scheduled for ${new Date(d.call.call_at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`,
+        )
+        await loadScheduledCalls()
+      } else {
+        setAiCallFeedback(d.error || 'Could not schedule the call.')
+      }
+    } catch {
+      setAiCallFeedback('Could not schedule the call.')
+    }
+    setAiCalling(false)
+  }
+  const cancelScheduledCall = async (id: string) => {
+    if (!job) return
+    await fetch(`/api/jobs/${job.id}/schedule-ai-call`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    await loadScheduledCalls()
+  }
   const triggerAiOutboundCall = async (
     purpose: 'personalised_quote' | 'diagnostic_results' | 'collection_chase' | 'quote_followup',
     overridePrice?: number | null
@@ -1088,26 +1160,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setAiCalling(true)
     setAiCallFeedback(null)
     try {
-      // quoted_price 0 means "not set" — fall back to the real total so the
-      // call still states the amount due.
-      const priceVal = overridePrice ?? (job.quoted_price || job.price_total) ?? null
-      const priceText = priceVal && priceVal > 0 ? `£${Number(priceVal).toFixed(2).replace(/\.00$/, '')}` : undefined
-      const diagSummary = [job.diagnosis_notes, job.diagnostic_report].filter(Boolean).join(' — ') || undefined
       const res = await fetch('/api/ai-desk/outbound-call', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: job.customer_phone,
-          purpose,
-          customerName: job.customer_name,
-          device: `${job.device_make || ''} ${job.device_model || ''}`.trim() || 'your device',
-          repair: job.issue || 'repair',
-          priceText,
-          diagnosticSummary: diagSummary,
-          notes: job.customer_notes || undefined,
-          jobId: job.id,
-          jobRef: job.job_ref,
-        }),
+        body: JSON.stringify(buildAiCallPayload(purpose, overridePrice)),
       })
       const data = await res.json()
       if (res.ok && data.ok) {
@@ -2161,6 +2217,53 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                   <Phone className="h-5 w-5" />
                   <span>{aiCalling ? 'Starting AI Call...' : landline ? 'Have Alex Call for Collection' : 'Have Alex Call to Chase Collection'}</span>
                 </button>
+                {scheduledCalls.filter((c) => c.body?.purpose === 'collection_chase').length === 0 ? (
+                  <div className="flex items-center space-x-2">
+                    <select
+                      value={aiCallWhen}
+                      onChange={(e) => setAiCallWhen(e.target.value)}
+                      className="flex-1 text-sm border-2 border-purple-200 dark:border-purple-800 rounded-xl px-3 py-2 bg-white dark:bg-gray-800 dark:text-white"
+                    >
+                      <option value="in_1h">In 1 hour</option>
+                      <option value="in_2h">In 2 hours</option>
+                      <option value="tomorrow_9">Tomorrow 9:30am</option>
+                      <option value="tomorrow_14">Tomorrow 2pm</option>
+                    </select>
+                    <button
+                      onClick={() => void scheduleAiCall('collection_chase')}
+                      disabled={aiCalling || actionLoading || (landline && !landlineConsentRecorded)}
+                      className="bg-purple-100 hover:bg-purple-200 dark:bg-purple-900 dark:hover:bg-purple-800 text-purple-800 dark:text-purple-200 font-bold py-2 px-4 rounded-xl text-sm disabled:opacity-50 transition-colors"
+                    >
+                      Schedule call
+                    </button>
+                  </div>
+                ) : (
+                  scheduledCalls
+                    .filter((c) => c.body?.purpose === 'collection_chase')
+                    .map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between bg-purple-50 dark:bg-purple-900/30 border border-purple-200 dark:border-purple-800 rounded-xl px-3 py-2"
+                      >
+                        <span className="text-sm font-semibold text-purple-800 dark:text-purple-200">
+                          Alex calls{' '}
+                          {new Date(c.call_at).toLocaleString('en-GB', {
+                            weekday: 'short',
+                            day: 'numeric',
+                            month: 'short',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        <button
+                          onClick={() => void cancelScheduledCall(c.id)}
+                          className="text-xs font-bold text-red-600 hover:text-red-800 dark:text-red-400"
+                        >
+                          Cancel
+                        </button>
+                    </div>
+                  ))
+                )}
                 {aiCallFeedback && (
                   <p className="text-xs font-semibold text-center text-purple-700 dark:text-purple-300">{aiCallFeedback}</p>
                 )}
