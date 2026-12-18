@@ -6,6 +6,9 @@ import { readQueue, writeQueue } from '@/lib/ai-call-schedule'
 
 export const dynamic = 'force-dynamic'
 
+// pg_cron POSTs here (see supabase/setup-ai-call-scheduler-cron.sql); GET is
+// kept so the runner can also be triggered manually like the other cron routes.
+
 // Cron — every 15 min. Fires scheduled AI calls by posting them through the
 // normal /api/ai-desk/outbound-call route, so all of its rules (landline
 // consent, purposes, hours gate, attempt caps) apply exactly as if a staff
@@ -65,3 +68,5 @@ export async function POST(request: NextRequest) {
     )
   }
 }
+
+export const GET = POST
