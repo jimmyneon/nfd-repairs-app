@@ -52,6 +52,7 @@ interface Enquiry {
   device_colour?: string
   repair_type?: string
   screen_option?: string
+  part_option?: string | null
   quoted_price?: number | null
   display_price?: string | null
   quote_type?: string
@@ -367,6 +368,20 @@ function EnquiriesContent() {
   // to receive a quote — it does NOT mean staff have sent one. Includes
   // more_info_requested so a price can still be sent after an inspection or
   // info request has gone out.
+  // Genuine/OEM parts are never shelf stock — they must be ordered in, so
+  // "In Stock" is the wrong conversion even when an aftermarket twin exists.
+  const needsSourcedPart = (e: Enquiry) =>
+    /\b(genuine|original|oem)\b/i.test(`${e.part_option || ''} ${e.screen_option || ''}`)
+
+  // The convert panel is a staff decision — allow it for any quoted repair
+  // enquiry, not just ones the customer explicitly approved (e.g. a
+  // "remind me later" customer can still be sent the deposit request).
+  const canConvertToJob = (e: Enquiry) =>
+    e.enquiry_type === 'repair_quote'
+    && !isConverted(e)
+    && e.status !== 'rejected'
+    && (isAccepted(e) || Number(e.quoted_price) > 0)
+
   const canSendQuote = (e: Enquiry) =>
     e.enquiry_type === 'repair_quote'
     && !isConverted(e)
@@ -1671,6 +1686,12 @@ function EnquiriesContent() {
                       <p><span className="font-semibold">Repair:</span> {selectedEnquiry.repair_type}</p>
                       {selectedEnquiry.device_colour && <p><span className="font-semibold">Colour:</span> {selectedEnquiry.device_colour}</p>}
                       {selectedEnquiry.screen_option && <p><span className="font-semibold">Option:</span> {selectedEnquiry.screen_option}</p>}
+                      {selectedEnquiry.part_option && selectedEnquiry.part_option !== selectedEnquiry.screen_option && <p><span className="font-semibold">Part:</span> {selectedEnquiry.part_option}</p>}
+                      {needsSourcedPart(selectedEnquiry) && !isConverted(selectedEnquiry) && (
+                        <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                          ⚠️ Genuine/OEM part — not kept in stock. Source it, then use "Need Parts" below to request the deposit.
+                        </p>
+                      )}
                       {selectedEnquiry.quoted_price != null && <p><span className="font-semibold">Price:</span> {selectedEnquiry.display_price || `£${selectedEnquiry.quoted_price}`}</p>}
                       {selectedEnquiry.additional_repairs && selectedEnquiry.additional_repairs.length > 0 && (
                         <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-600">
@@ -1852,9 +1873,19 @@ function EnquiriesContent() {
                     <p className="text-xs text-green-700 dark:text-green-400 mt-0.5">They're waiting to be told when to come in — convert below to book the job and text them.</p>
                   </div>
                 )}
-                {selectedEnquiry.enquiry_type === 'repair_quote' && isAccepted(selectedEnquiry) && (
+                {canConvertToJob(selectedEnquiry) && (
                   <div className="space-y-3 pt-2">
                     <p className="text-center text-sm font-bold text-gray-700 dark:text-gray-300">Convert to job — what's the situation?</p>
+                    {!isAccepted(selectedEnquiry) && (
+                      <p className="text-center text-xs text-gray-500 dark:text-gray-400 -mt-1">
+                        Customer hasn't confirmed yet — whichever option you pick will message them directly.
+                      </p>
+                    )}
+                    {needsSourcedPart(selectedEnquiry) && (
+                      <p className="text-center text-xs font-semibold text-amber-700 dark:text-amber-300 -mt-1">
+                        ⚠️ Genuine/OEM part — not on the shelf. Use "Need Parts" to request the deposit.
+                      </p>
+                    )}
 
                     {/* When no form is open, show the three choice buttons */}
                     {!convertFormOpen && (

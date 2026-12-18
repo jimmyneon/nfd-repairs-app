@@ -311,6 +311,9 @@ export async function POST(request: NextRequest) {
         converted_job_id: job.id,
         converted_to_job: true,
         converted_at: now,
+        // A pending "remind me later" text must not fire after the job texts
+        // the customer — conversion supersedes it.
+        ...(enquiry.reminder_sent_at ? {} : { reminder_cancelled_at: now }),
         // Record no-parts so the customer quote page doesn't claim a part
         // is in stock for a service job.
         ...(isNoParts ? { part_status: 'no_parts' } : {}),
