@@ -1,4 +1,5 @@
 import { partsPaymentMessage } from '@/lib/parts-payment-message'
+import { describeUpcomingSpecial, effectiveWeek, hoursStatus, loadHoursConfig, noticeActive, type HoursConfig } from '@/lib/opening-hours'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { detectQuoteAcceptance } from '@/lib/quote-acceptance-detector'
@@ -1205,45 +1206,22 @@ function ukTodayIndex(): number {
 }
 
 /**
- * Load weekly opening hours + special-hours override from admin_settings.
- * Falls back to FALLBACK_HOURS when settings are missing or unreadable.
+ * Load opening hours from admin_settings. `weeklyHours` is the coming week
+ * with special dates (Christmas etc.) already applied, so weekday-based
+ * logic stays date-correct; `specialHours` is the holiday notice, active
+ * only inside its date window.
  */
 async function loadHoursSettings(supabase: SupabaseClient<any, any, any>): Promise<{
   weeklyHours: WeeklyHours
   specialHours: SpecialHours
+  config: HoursConfig
 }> {
-  let weeklyHours = FALLBACK_HOURS
-  let specialHours: SpecialHours = null
-  try {
-    const { data: settings } = await supabase
-      .from('admin_settings')
-      .select('key, value')
-      .in('key', ['opening_hours', 'special_hours'])
-    if (settings && settings.length > 0) {
-      for (const s of settings) {
-        if (s.key === 'opening_hours' && s.value) {
-          const parsed = typeof s.value === 'string' ? JSON.parse(s.value) : s.value
-          if (parsed && typeof parsed === 'object') weeklyHours = parsed
-        } else if (s.key === 'special_hours' && s.value) {
-          const parsed = typeof s.value === 'string' ? JSON.parse(s.value) : s.value
-          if (parsed && typeof parsed === 'object') {
-            // Check expiry: if expiry_date is set and past, deactivate
-            if (parsed.active && parsed.expiry_date) {
-              const expiry = new Date(parsed.expiry_date + 'T23:59:59')
-              if (expiry < new Date()) {
-                console.log('[sms/reply] Special hours expired, ignoring:', parsed.expiry_date)
-                parsed.active = false
-              }
-            }
-            specialHours = parsed
-          }
-        }
-      }
-    }
-  } catch (e) {
-    console.error('[sms/reply] Failed to load opening hours, using fallback:', e)
+  const config = await loadHoursConfig(supabase, 'sms/reply')
+  return {
+    weeklyHours: effectiveWeek(config.weeklyHours, config.specials) as WeeklyHours,
+    specialHours: config.notice ? { ...config.notice, active: noticeActive(config.notice) } : null,
+    config,
   }
-  return { weeklyHours, specialHours }
 }
 
 async function computeHoursStatus(supabase: SupabaseClient<any, any, any>): Promise<{
@@ -1251,63 +1229,16 @@ async function computeHoursStatus(supabase: SupabaseClient<any, any, any>): Prom
   todayFormatted: string
   nextOpen: string | null
   specialHours: SpecialHours
+  upcoming: string[]
 }> {
-  const { weeklyHours, specialHours } = await loadHoursSettings(supabase)
-
-  const now = new Date()
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  const ukParts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/London',
-    weekday: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(now)
-
-  const weekdayPart = ukParts.find(p => p.type === 'weekday')?.value || days[now.getDay()]
-  const hourPart = ukParts.find(p => p.type === 'hour')?.value || String(now.getHours())
-  const minutePart = ukParts.find(p => p.type === 'minute')?.value || String(now.getMinutes())
-
-  const currentDay = days.find(d => d.toLowerCase() === weekdayPart.toLowerCase()) || days[now.getDay()]
-  const currentHour = parseInt(hourPart, 10)
-  const currentMin = parseInt(minutePart, 10)
-  const currentMins = currentHour * 60 + currentMin
-
-  const todayHours = weeklyHours[currentDay] || FALLBACK_HOURS[currentDay]
-  let isOpen = false
-  if (todayHours?.isOpen && todayHours.open && todayHours.close) {
-    const [openH, openM] = String(todayHours.open).split(':').map(Number)
-    const [closeH, closeM] = String(todayHours.close).split(':').map(Number)
-    isOpen = currentMins >= openH * 60 + openM && currentMins < closeH * 60 + closeM
-  }
-
-  let nextOpen: string | null = null
-  if (!isOpen) {
-    const todayIdx = days.indexOf(currentDay)
-    for (let i = 0; i <= 7; i++) {
-      const checkIdx = (todayIdx + i) % 7
-      const checkDay = days[checkIdx]
-      const checkHours = weeklyHours[checkDay]
-      if (checkHours?.isOpen && checkHours.open) {
-        if (i === 0) {
-          const [openH] = String(checkHours.open).split(':').map(Number)
-          if (currentHour < openH) {
-            nextOpen = `today at ${checkHours.open}`
-            break
-          }
-        } else {
-          nextOpen = `${checkDay} at ${checkHours.open}`
-          break
-        }
-      }
-    }
-  }
-
+  const { specialHours, config } = await loadHoursSettings(supabase)
+  const status = hoursStatus(config.weeklyHours, config.specials)
   return {
-    isOpen,
-    todayFormatted: todayHours?.formatted || 'Closed',
-    nextOpen,
+    isOpen: status.isOpen,
+    todayFormatted: status.today.formatted,
+    nextOpen: status.nextOpen ? `${status.nextOpen.when} at ${status.nextOpen.open}` : null,
     specialHours,
+    upcoming: describeUpcomingSpecial(status.upcomingSpecial),
   }
 }
 
@@ -1364,6 +1295,7 @@ function buildHoursReply(hoursStatus: {
   todayFormatted: string
   nextOpen: string | null
   specialHours: { active?: boolean; note?: string | null; expiry_date?: string | null } | null
+  upcoming?: string[]
 }): string {
   const lines: string[] = ['Hi, thanks for texting New Forest Device Repairs! 👋']
 
@@ -1378,6 +1310,12 @@ function buildHoursReply(hoursStatus: {
     } else {
       lines.push(`We're closed now.`)
     }
+  }
+
+  if (hoursStatus.upcoming?.length) {
+    lines.push('')
+    lines.push('Holiday hours:')
+    lines.push(...hoursStatus.upcoming)
   }
 
   lines.push('')

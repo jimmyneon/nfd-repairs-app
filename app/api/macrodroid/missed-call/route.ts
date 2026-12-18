@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { hoursStatus, loadHoursConfig, noticeActive, type SpecialDate, type WeeklyHours } from '@/lib/opening-hours'
 import { createClient } from '@supabase/supabase-js'
 import { sendSms, isWithinUKSendingHours } from '@/lib/resilience'
 
@@ -23,17 +24,6 @@ import { sendSms, isWithinUKSendingHours } from '@/lib/resilience'
  *     stop texting and notify staff instead
  *   - UK sending-hours window (8am-8pm) — outside hours we log but don't send
  */
-
-// Fallback hours if Supabase is unreachable — matches /api/public/opening-hours
-const FALLBACK_HOURS: Record<string, { isOpen: boolean; formatted: string; open?: string; close?: string }> = {
-  Sunday:    { isOpen: false, formatted: 'Closed' },
-  Monday:    { isOpen: true,  formatted: '10:00 AM - 5:00 PM', open: '10:00', close: '17:00' },
-  Tuesday:   { isOpen: true,  formatted: '10:00 AM - 5:00 PM', open: '10:00', close: '17:00' },
-  Wednesday: { isOpen: true,  formatted: '10:00 AM - 5:00 PM', open: '10:00', close: '17:00' },
-  Thursday:  { isOpen: true,  formatted: '10:00 AM - 5:00 PM', open: '10:00', close: '17:00' },
-  Friday:    { isOpen: true,  formatted: '10:00 AM - 5:00 PM', open: '10:00', close: '17:00' },
-  Saturday:  { isOpen: true,  formatted: '10:00 AM - 3:00 PM', open: '10:00', close: '15:00' },
-}
 
 const DEFAULT_MAPS_URL = 'https://maps.app.goo.gl/AEfEr4ZRhjB8rVSC7'
 // ?s= tags feed the quote analytics source_tag — lets us count how many
@@ -220,44 +210,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    let weeklyHours = FALLBACK_HOURS
-    let specialHours: { active?: boolean; note?: string | null; expiry_date?: string | null } | null = null
-    let googleMapsUrl = DEFAULT_MAPS_URL
-
-    try {
-      const { data: settings } = await supabase
-        .from('admin_settings')
-        .select('key, value')
-        .in('key', ['opening_hours', 'google_maps_link', 'special_hours'])
-
-      if (settings && settings.length > 0) {
-        for (const s of settings) {
-          if (s.key === 'opening_hours' && s.value) {
-            const parsed = typeof s.value === 'string' ? JSON.parse(s.value) : s.value
-            if (parsed && typeof parsed === 'object') weeklyHours = parsed
-          } else if (s.key === 'google_maps_link' && s.value) {
-            googleMapsUrl = typeof s.value === 'string' ? s.value : String(s.value)
-          } else if (s.key === 'special_hours' && s.value) {
-            const parsed = typeof s.value === 'string' ? JSON.parse(s.value) : s.value
-            if (parsed && typeof parsed === 'object') {
-              // Check expiry: if expiry_date is set and past, deactivate
-              if (parsed.active && parsed.expiry_date) {
-                const expiry = new Date(parsed.expiry_date + 'T23:59:59')
-                if (expiry < new Date()) {
-                  console.log('[missed-call] Special hours expired, ignoring:', parsed.expiry_date)
-                  parsed.active = false
-                }
-              }
-              specialHours = parsed
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.error('[missed-call] Failed to load admin_settings, using fallback hours:', e)
-    }
-
-    const status = computeHoursStatus(weeklyHours)
+    // Shared resolver: special dates (Christmas etc.) override weekly hours,
+    // and the holiday notice only shows inside its date window.
+    const hours = await loadHoursConfig(supabase, 'missed-call')
+    const googleMapsUrl = hours.googleMapsUrl || DEFAULT_MAPS_URL
+    const specialHours = hours.notice ? { ...hours.notice, active: noticeActive(hours.notice) } : null
+    const status = computeHoursStatus(hours.weeklyHours, hours.specials)
 
     // Build the message
     const message = buildMissedCallMessage({
@@ -343,68 +301,16 @@ function isUkMobile(raw: string): { ok: boolean; reason?: string } {
 }
 
 /** Compute isOpen / nextOpen / today formatted hours using Europe/London time. */
-function computeHoursStatus(weeklyHours: Record<string, any>): {
+function computeHoursStatus(weeklyHours: WeeklyHours, specials: SpecialDate[]): {
   isOpen: boolean
   todayFormatted: string
   nextOpen: string | null
 } {
-  const now = new Date()
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-
-  // Use Europe/London so BST/GMT is handled correctly even though Vercel runs UTC.
-  const ukParts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/London',
-    weekday: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(now)
-
-  const weekdayPart = ukParts.find(p => p.type === 'weekday')?.value || days[now.getDay()]
-  const hourPart = ukParts.find(p => p.type === 'hour')?.value || String(now.getHours())
-  const minutePart = ukParts.find(p => p.type === 'minute')?.value || String(now.getMinutes())
-
-  // Map "Monday" etc. to our keys; Intl gives e.g. "Monday" already
-  const currentDay = days.find(d => d.toLowerCase() === weekdayPart.toLowerCase()) || days[now.getDay()]
-  const currentHour = parseInt(hourPart, 10)
-  const currentMin = parseInt(minutePart, 10)
-  const currentMins = currentHour * 60 + currentMin
-
-  const todayHours = weeklyHours[currentDay] || FALLBACK_HOURS[currentDay]
-  let isOpen = false
-  if (todayHours?.isOpen && todayHours.open && todayHours.close) {
-    const [openH, openM] = String(todayHours.open).split(':').map(Number)
-    const [closeH, closeM] = String(todayHours.close).split(':').map(Number)
-    isOpen = currentMins >= openH * 60 + openM && currentMins < closeH * 60 + closeM
-  }
-
-  // Find next open time if currently closed
-  let nextOpen: string | null = null
-  if (!isOpen) {
-    const todayIdx = days.indexOf(currentDay)
-    for (let i = 0; i <= 7; i++) {
-      const checkIdx = (todayIdx + i) % 7
-      const checkDay = days[checkIdx]
-      const checkHours = weeklyHours[checkDay]
-      if (checkHours?.isOpen && checkHours.open) {
-        if (i === 0) {
-          const [openH] = String(checkHours.open).split(':').map(Number)
-          if (currentHour < openH) {
-            nextOpen = `today at ${checkHours.open}`
-            break
-          }
-        } else {
-          nextOpen = `${checkDay} at ${checkHours.open}`
-          break
-        }
-      }
-    }
-  }
-
+  const status = hoursStatus(weeklyHours, specials)
   return {
-    isOpen,
-    todayFormatted: todayHours?.formatted || 'Closed',
-    nextOpen,
+    isOpen: status.isOpen,
+    todayFormatted: status.today.formatted,
+    nextOpen: status.nextOpen ? `${status.nextOpen.when} at ${status.nextOpen.open}` : null,
   }
 }
 

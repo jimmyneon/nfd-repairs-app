@@ -2,8 +2,9 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { ArrowLeft, Home, Save, Loader2, Link as LinkIcon, Star, Plus, Clock } from 'lucide-react'
+import { ArrowLeft, Home, Save, Loader2, Link as LinkIcon, Star, Plus, Clock, Trash2 } from 'lucide-react'
 import Link from 'next/link'
+import { parseSpecialDates, type SpecialDate } from '@/lib/opening-hours'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,6 +39,8 @@ export default function AdminSettingsPage() {
   const [specialHoursActive, setSpecialHoursActive] = useState(false)
   const [specialHoursNote, setSpecialHoursNote] = useState('')
   const [specialHoursExpiry, setSpecialHoursExpiry] = useState('')
+  const [specialHoursStart, setSpecialHoursStart] = useState('')
+  const [specialDates, setSpecialDates] = useState<SpecialDate[]>([])
   const supabase = createClient() as any
 
   useEffect(() => {
@@ -79,9 +82,11 @@ export default function AdminSettingsPage() {
     const { data: hoursData } = await supabase
       .from('admin_settings')
       .select('key, value')
-      .in('key', ['opening_hours', 'special_hours'])
+      .in('key', ['opening_hours', 'special_hours', 'special_dates'])
 
     if (hoursData) {
+      setSpecialDates(parseSpecialDates(hoursData.find((s: any) => s.key === 'special_dates')?.value))
+
       const hoursSetting = hoursData.find((s: any) => s.key === 'opening_hours')
       if (hoursSetting?.value) {
         try {
@@ -117,6 +122,7 @@ export default function AdminSettingsPage() {
             setSpecialHoursActive(parsed.active ?? false)
             setSpecialHoursNote(parsed.note ?? '')
             setSpecialHoursExpiry(parsed.expiry_date ?? '')
+            setSpecialHoursStart(parsed.start_date ?? '')
           }
         } catch (e) {
           console.error('Failed to parse special_hours:', e)
@@ -238,6 +244,13 @@ export default function AdminSettingsPage() {
   }
 
   const saveOpeningHours = async () => {
+    const badDate = specialDates.find(d =>
+      !d.start || (d.end && d.end < d.start) || (!d.closed && (!d.open || !d.close || d.close <= d.open)))
+    if (badDate) {
+      alert(`Check the special hours for ${badDate.start || 'the new date'} — it needs a date, an end date that isn't before the start, and (if open) a closing time after the opening time.`)
+      return
+    }
+
     setSaving(true)
 
     // Build the JSONB object with formatted display strings
@@ -262,15 +275,24 @@ export default function AdminSettingsPage() {
       .from('admin_settings')
       .upsert({ key: 'opening_hours', value: hoursData, description: 'Weekly opening hours for shop status API' }, { onConflict: 'key' })
 
-    const specialData = { active: specialHoursActive, note: specialHoursNote || null, expiry_date: specialHoursExpiry || null }
+    const specialData = {
+      active: specialHoursActive,
+      note: specialHoursNote || null,
+      start_date: specialHoursStart || null,
+      expiry_date: specialHoursExpiry || null,
+    }
     const { error: specialError } = await supabase
       .from('admin_settings')
-      .upsert({ key: 'special_hours', value: specialData, description: 'Special hours for holidays/closures' }, { onConflict: 'key' })
+      .upsert({ key: 'special_hours', value: specialData, description: 'Holiday message shown alongside opening hours' }, { onConflict: 'key' })
 
-    if (!hoursError && !specialError) {
+    const { error: datesError } = await supabase
+      .from('admin_settings')
+      .upsert({ key: 'special_dates', value: specialDates.map(d => ({ ...d, end: d.end || d.start })), description: 'Date-specific hours that override the weekly pattern' }, { onConflict: 'key' })
+
+    if (!hoursError && !specialError && !datesError) {
       alert('Opening hours saved successfully!')
     } else {
-      alert('Failed to save: ' + (hoursError?.message || specialError?.message))
+      alert('Failed to save: ' + (hoursError?.message || specialError?.message || datesError?.message))
     }
     setSaving(false)
   }
@@ -536,6 +558,70 @@ export default function AdminSettingsPage() {
             ))}
           </div>
 
+          {/* Special hours — date-specific overrides, Google Business Profile style */}
+          <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4">
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Special hours</h3>
+              <button
+                type="button"
+                onClick={() => setSpecialDates(list => [...list, { start: '', end: '', closed: true, open: '10:00', close: '17:00', label: '' }])}
+                className="flex items-center gap-1 text-sm text-primary font-medium"
+              >
+                <Plus className="h-4 w-4" /> Add date
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+              Bank holidays, Christmas, days off — these override your normal hours on the dates you pick. Alex, the website and text replies all follow them. Past dates drop off automatically.
+            </p>
+            {specialDates.length === 0 && (
+              <p className="text-sm text-gray-400 italic mb-3">No special dates set.</p>
+            )}
+            <div className="space-y-3">
+              {specialDates.map((d, i) => {
+                const update = (patch: Partial<SpecialDate>) =>
+                  setSpecialDates(list => list.map((row, idx) => (idx === i ? { ...row, ...patch } : row)))
+                return (
+                  <div key={i} className="p-3 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">From</label>
+                        <input type="date" value={d.start} onChange={e => update({ start: e.target.value, end: d.end && d.end >= e.target.value ? d.end : e.target.value })}
+                          className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm" />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">To (optional)</label>
+                        <input type="date" value={d.end || ''} min={d.start || undefined} onChange={e => update({ end: e.target.value })}
+                          className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm" />
+                      </div>
+                      <button type="button" onClick={() => setSpecialDates(list => list.filter((_, idx) => idx !== i))}
+                        className="ml-auto p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg" aria-label="Remove date">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select value={d.closed ? 'closed' : 'open'} onChange={e => update({ closed: e.target.value === 'closed' })}
+                        className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm">
+                        <option value="closed">Closed</option>
+                        <option value="open">Open</option>
+                      </select>
+                      {!d.closed && (
+                        <>
+                          <input type="time" value={d.open || ''} onChange={e => update({ open: e.target.value })}
+                            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm" />
+                          <span className="text-gray-400 text-sm">to</span>
+                          <input type="time" value={d.close || ''} onChange={e => update({ close: e.target.value })}
+                            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm" />
+                        </>
+                      )}
+                      <input type="text" value={d.label || ''} onChange={e => update({ label: e.target.value })} placeholder="Label, e.g. Christmas"
+                        className="flex-1 min-w-[140px] px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm" />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Special hours / holiday notice */}
           <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4">
             <div className="flex items-center gap-2 mb-3">
@@ -546,7 +632,7 @@ export default function AdminSettingsPage() {
                 className="rounded border-gray-300 text-primary focus:ring-primary"
               />
               <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Show special hours / holiday notice
+                Show a holiday message
               </label>
             </div>
             {specialHoursActive && (
@@ -555,12 +641,23 @@ export default function AdminSettingsPage() {
                   type="text"
                   value={specialHoursNote}
                   onChange={(e) => setSpecialHoursNote(e.target.value)}
-                  placeholder="e.g., Closed for Christmas Dec 24-Jan 2"
+                  placeholder="e.g., Merry Christmas! We're closed 25 Dec – 1 Jan, back Fri 2 Jan"
                   className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm"
                 />
                 <div>
                   <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-                    Expiry date (auto-deactivates after this date)
+                    Show from (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={specialHoursStart}
+                    onChange={(e) => setSpecialHoursStart(e.target.value)}
+                    className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+                    Show until (auto-hides after this date)
                   </label>
                   <input
                     type="date"
