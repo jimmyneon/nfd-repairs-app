@@ -91,6 +91,12 @@ export function shortHoursLink(): string {
   return `${SHORT_LINK_BASE}/h`
 }
 
+export function shortInvoiceLink(publicToken: string): string {
+  // /i/ resolves a prefix of the invoice public_token to the full public
+  // page — short enough to read in a text message.
+  return `${SHORT_LINK_BASE}/i/${publicToken.slice(0, 16)}`
+}
+
 export function getAppUrl(): string {
   return APP_URL
 }

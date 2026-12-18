@@ -13,11 +13,22 @@ export async function GET(request: NextRequest) {
     if (auth.response) return auth.response
     const db = auth.db!
     const jobId = request.nextUrl.searchParams.get('jobId')
-    if (jobId)
+    if (jobId) {
+      // Job-linked invoices can be texted to the customer — return the
+      // job's phone so the workspace can prefill the field.
+      const { data: job } = await db
+        .from('jobs')
+        .select('customer_phone')
+        .eq('id', jobId)
+        .maybeSingle()
       return NextResponse.json(
-        { invoice: await jobInvoice(db, jobId) },
+        {
+          invoice: await jobInvoice(db, jobId),
+          job_phone: job?.customer_phone || null,
+        },
         { headers: invoiceHeaders },
       )
+    }
     const { data, error } = await db
       .from('billing_invoices')
       .select('*')

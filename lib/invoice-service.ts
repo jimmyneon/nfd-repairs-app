@@ -17,7 +17,7 @@ import { jobPaymentState } from './job-payment-state'
 import { invoicePdf } from './invoice-pdf'
 import { invoiceHtml } from './invoice-template'
 import { Resend } from 'resend'
-import { getAppUrl } from './utils'
+import { getAppUrl, shortInvoiceLink } from './utils'
 
 export const invoiceHeaders = {
   'Cache-Control': 'private, no-store',
@@ -121,8 +121,11 @@ export async function invoiceResponse(request: NextRequest, invoice: Invoice) {
         'Content-Disposition': `attachment; filename="${invoice.number || 'NFDR-draft'}.pdf"`,
       },
     })
-  if (format === 'html')
-    return new NextResponse(invoiceHtml(invoice), {
+  if (format === 'html') {
+    // Viewed in a browser — offer the PDF download on the same URL.
+    const pdfUrl = new URL(request.url)
+    pdfUrl.searchParams.set('format', 'pdf')
+    return new NextResponse(invoiceHtml(invoice, pdfUrl.toString()), {
       headers: {
         ...invoiceHeaders,
         'Content-Type': 'text/html; charset=utf-8',
@@ -130,6 +133,7 @@ export async function invoiceResponse(request: NextRequest, invoice: Invoice) {
           "default-src 'none'; img-src https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
       },
     })
+  }
   // Explicit allowlist: capability keys, leases and delivery errors remain private.
   return NextResponse.json(
     {
@@ -219,6 +223,7 @@ export async function sendInvoiceSms(
 ) {
   const i = await loadInvoice(db, id)
   if (i.status !== 'issued') throw Error('Issue the invoice before sending.')
+  if (!i.public_token) throw Error('This invoice has no public link yet.')
 
   let raw = typeof phone === 'string' ? phone.trim() : ''
   if (!raw && i.job_id) {
@@ -238,7 +243,9 @@ export async function sendInvoiceSms(
   const first =
     (i.payload.customer_name || '').trim().split(/\s+/)[0] || 'there'
   const total = `£${(invoiceTotal(i.payload) / 100).toFixed(2)}`
-  const link = `${getAppUrl()}/api/invoices/public/${i.public_token}?format=html`
+  // Short link — /i/ resolves the token prefix to the full public page, the
+  // same way /t/ short tokens resolve to tracking pages.
+  const link = shortInvoiceLink(i.public_token)
   const body = `Hi ${first}! Your NFD Repairs invoice ${i.number} (${i.payload.title}, ${total}) is ready — view or download it here:\n\n${link}\n\nNFD Repairs`
 
   const result = await sendSms(destination.normalized, body)
