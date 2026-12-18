@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffUser } from './api-auth'
-import { createServiceClient } from './resilience'
+import {
+  createServiceClient,
+  isSafeSmsDestination,
+  sendSms,
+} from './resilience'
 import {
   BillingSettings,
   DEFAULT_BILLING,
@@ -205,6 +209,54 @@ export async function sendInvoice(
       .eq('id', id)
     throw error
   }
+}
+// Text the customer a link to their issued invoice — the public page renders
+// it in the browser, so there is nothing to configure per customer.
+export async function sendInvoiceSms(
+  db: SupabaseClient,
+  id: string,
+  phone?: string,
+) {
+  const i = await loadInvoice(db, id)
+  if (i.status !== 'issued') throw Error('Issue the invoice before sending.')
+
+  let raw = typeof phone === 'string' ? phone.trim() : ''
+  if (!raw && i.job_id) {
+    const { data } = await db
+      .from('jobs')
+      .select('customer_phone')
+      .eq('id', i.job_id)
+      .maybeSingle()
+    raw = data?.customer_phone || ''
+  }
+  if (!raw)
+    throw Error("Type the customer's mobile number to text them the link.")
+  const destination = isSafeSmsDestination(raw)
+  if (!destination.ok)
+    throw Error('Texts can only go to a standard UK mobile number.')
+
+  const first =
+    (i.payload.customer_name || '').trim().split(/\s+/)[0] || 'there'
+  const total = `£${(invoiceTotal(i.payload) / 100).toFixed(2)}`
+  const link = `${getAppUrl()}/api/invoices/public/${i.public_token}?format=html`
+  const body = `Hi ${first}! Your NFD Repairs invoice ${i.number} (${i.payload.title}, ${total}) is ready — view or download it here:\n\n${link}\n\nNFD Repairs`
+
+  const result = await sendSms(destination.normalized, body)
+  await db.from('sms_logs').insert({
+    job_id: i.job_id,
+    template_key: 'INVOICE_LINK',
+    body_rendered: body,
+    status: result.ok ? (result.queued ? 'PENDING' : 'SENT') : 'FAILED',
+    recipient_phone: destination.normalized,
+    sent_at: result.ok && !result.queued ? new Date().toISOString() : null,
+    error_message: result.ok
+      ? result.relayMessageId
+        ? `relay_message_id:${result.relayMessageId}`
+        : undefined
+      : result.body.slice(0, 500),
+  } as any)
+  if (!result.ok) throw Error(`The text failed to send — ${result.body}`)
+  return { sent: true, queued: result.queued === true, phone: destination.normalized }
 }
 export async function generateRecurring(db: SupabaseClient) {
   const today = todayUK()

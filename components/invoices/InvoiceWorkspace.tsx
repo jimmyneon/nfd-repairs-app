@@ -8,6 +8,7 @@ import {
   Eye,
   Save,
   Mail,
+  MessageSquare,
   Download,
   Settings,
   Repeat,
@@ -158,7 +159,9 @@ export default function InvoiceWorkspace({
     [theme, setTheme] = useState<InvoiceEmailTheme>('light'),
     [search, setSearch] = useState(''),
     [payment, setPayment] = useState(''),
-    [issuedNotes, setIssuedNotes] = useState('')
+    [issuedNotes, setIssuedNotes] = useState(''),
+    [smsPhone, setSmsPhone] = useState(''),
+    [smsOpen, setSmsOpen] = useState(false)
   const [settingsBaseline, setSettingsBaseline] = useState(
     JSON.stringify(initialData?.settings || DEFAULT_BILLING),
   )
@@ -175,12 +178,15 @@ export default function InvoiceWorkspace({
     p: InvoicePayload,
     i: Invoice | null,
     s: ScheduleDraft | null,
+    jobPhone = '',
   ) {
     const f = invoiceToDraft(p)
     setForm(f)
     setSelected(i)
     setSchedule(s)
     setIssuedNotes(p.notes || '')
+    setSmsPhone(jobPhone)
+    setSmsOpen(false)
     setPayment(((i?.paid_pence || 0) / 100).toFixed(2))
     setBaseline(signature(f, s))
     setEditing(true)
@@ -204,7 +210,7 @@ export default function InvoiceWorkspace({
       setReady(true)
       if (jobId) {
         const d = await transport('?jobId=' + encodeURIComponent(jobId))
-        if (d.invoice) start(d.invoice.payload, d.invoice, null)
+        if (d.invoice) start(d.invoice.payload, d.invoice, null, d.job_phone)
         else
           setNotice(
             'Set a repair price and mark the job ready to collect before creating its invoice.',
@@ -278,7 +284,7 @@ export default function InvoiceWorkspace({
   async function open(i: Invoice) {
     await run(async () => {
       const d = await transport('/' + i.id)
-      start(d.invoice.payload, { ...i, ...d.invoice }, null)
+      start(d.invoice.payload, { ...i, ...d.invoice }, null, d.job_phone)
     })
   }
   function openSeries(s: InvoiceSeries, preview = false) {
@@ -356,7 +362,7 @@ export default function InvoiceWorkspace({
             action: issue ? 'issue' : 'save',
           }),
           d = await transport('/' + saved.id)
-        start(d.invoice.payload, d.invoice, null)
+        start(d.invoice.payload, d.invoice, null, d.job_phone)
         setNotice(
           issue
             ? 'Invoice issued. You can now download it or email the customer.'
@@ -408,6 +414,19 @@ export default function InvoiceWorkspace({
         setNotice('Invoice emailed to ' + selected.payload.customer_email + '.')
       } else setNotice(d.message)
       await lists()
+    })
+  }
+  async function sendText() {
+    if (!selected) return
+    await run(async () => {
+      const d = await transport('/' + selected.id, {
+        action: 'send_sms',
+        phone: smsPhone,
+      })
+      setNotice(
+        `Invoice link ${d.queued ? 'queued to text' : 'texted'} to ${d.phone}.`,
+      )
+      setSmsOpen(false)
     })
   }
   const filtered = invoices.filter((i) =>
@@ -906,15 +925,53 @@ export default function InvoiceWorkspace({
                         Download PDF
                       </a>
                       {selected!.status === 'issued' && (
-                        <button
-                          className={primary}
-                          disabled={busy}
-                          onClick={send}
-                        >
-                          <Mail size={16} />
-                          Email customer
-                        </button>
+                        <>
+                          <button
+                            className={secondary}
+                            disabled={busy}
+                            onClick={() => setSmsOpen((v) => !v)}
+                          >
+                            <MessageSquare size={16} />
+                            Text invoice
+                          </button>
+                          <button
+                            className={primary}
+                            disabled={busy}
+                            onClick={send}
+                          >
+                            <Mail size={16} />
+                            Email customer
+                          </button>
+                        </>
                       )}
+                    </div>
+                  </div>
+                )}
+                {smsOpen && selected?.status === 'issued' && (
+                  <div className={card}>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <Field
+                        label="Customer mobile"
+                        hint="We'll text them a link to view or download the invoice — you can send it again anytime."
+                      >
+                        <input
+                          className={input + ' max-w-xs'}
+                          inputMode="tel"
+                          maxLength={20}
+                          value={smsPhone}
+                          placeholder="07…"
+                          onChange={(e) => setSmsPhone(e.target.value)}
+                        />
+                      </Field>
+                      <button
+                        type="button"
+                        className={primary}
+                        disabled={busy || !smsPhone.trim()}
+                        onClick={sendText}
+                      >
+                        <MessageSquare size={16} />
+                        Send text
+                      </button>
                     </div>
                   </div>
                 )}
@@ -947,7 +1004,7 @@ export default function InvoiceWorkspace({
                             notes: issuedNotes,
                           })
                           const d = await transport('/' + selected.id)
-                          start(d.invoice.payload, d.invoice, null)
+                          start(d.invoice.payload, d.invoice, null, d.job_phone)
                           setNotice('Notes saved on the invoice.')
                           await lists()
                         })

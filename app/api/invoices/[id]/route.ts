@@ -5,6 +5,7 @@ import {
   invoiceResponse,
   loadInvoice,
   sendInvoice,
+  sendInvoiceSms,
 } from '@/lib/invoice-service'
 export const dynamic = 'force-dynamic'
 export async function GET(
@@ -15,8 +16,23 @@ export async function GET(
     const auth = await invoiceStaff(request)
     if (auth.response) return auth.response
     const invoice = await loadInvoice(auth.db!, params.id)
-    if (!request.nextUrl.searchParams.get('format'))
-      return NextResponse.json({ invoice }, { headers: invoiceHeaders })
+    if (!request.nextUrl.searchParams.get('format')) {
+      // Job-linked invoices can be texted straight to the customer's phone —
+      // expose it so the workspace can prefill the field.
+      let job_phone: string | null = null
+      if (invoice.job_id) {
+        const { data } = await auth
+          .db!.from('jobs')
+          .select('customer_phone')
+          .eq('id', invoice.job_id)
+          .maybeSingle()
+        job_phone = data?.customer_phone || null
+      }
+      return NextResponse.json(
+        { invoice, job_phone },
+        { headers: invoiceHeaders },
+      )
+    }
     return await invoiceResponse(request, invoice)
   } catch {
     return NextResponse.json(
@@ -40,6 +56,10 @@ export async function POST(
         await sendInvoice(db, i.id, body.resend === true),
         { headers: invoiceHeaders },
       )
+    if (body.action === 'send_sms')
+      return NextResponse.json(await sendInvoiceSms(db, i.id, body.phone), {
+        headers: invoiceHeaders,
+      })
     if (body.action === 'void') {
       if (i.status !== 'issued')
         throw Error('Only issued invoices can be voided.')
