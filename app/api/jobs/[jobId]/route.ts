@@ -89,6 +89,22 @@ export async function PATCH(
       updateData.requires_parts_order = body.requires_parts_order
     }
 
+    if (body.booking_keep_open !== undefined) {
+      if (typeof body.booking_keep_open !== 'boolean') {
+        return NextResponse.json({ error: 'Invalid booking hold' }, { status: 400 })
+      }
+      const { data: current, error: currentError } = await supabase.from('jobs')
+        .select('status, device_in_shop').eq('id', params.jobId).maybeSingle()
+      if (currentError || !current || current.device_in_shop !== false ||
+          !['AWAITING_DEVICE','QUOTE_APPROVED','AWAITING_DEPOSIT','PARTS_ARRIVED'].includes(current.status)) {
+        return NextResponse.json({ error: 'This booking is no longer awaiting the customer' }, { status: 409 })
+      }
+      updateData.booking_keep_open_at = body.booking_keep_open ? new Date().toISOString() : null
+      updateData.booking_keep_open_reason = body.booking_keep_open
+        ? String(body.booking_keep_open_reason || 'Customer still intends to bring device in').trim().slice(0,500)
+        : null
+    }
+
     if (Object.keys(updateData).length === 0) {
       return NextResponse.json({ error: 'No fields to update' }, { status: 400 })
     }
@@ -111,6 +127,13 @@ export async function PATCH(
       })
     }
 
+    if (body.booking_keep_open !== undefined) {
+      await supabase.from('job_events').insert({
+        job_id: params.jobId, type: 'SYSTEM',
+        message: body.booking_keep_open ? 'Booking kept open — automatic drop-off reminders and expiry paused' : 'Booking hold removed by staff',
+        metadata: { booking_keep_open: body.booking_keep_open, reason: updateData.booking_keep_open_reason },
+      })
+    }
     return NextResponse.json({ success: true, job: data?.[0] })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })

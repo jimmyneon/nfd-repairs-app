@@ -162,6 +162,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [stockPickerSearch, setStockPickerSearch] = useState('')
   const [stockPickerMsg, setStockPickerMsg] = useState('')
   const [stockPickerBusy, setStockPickerBusy] = useState(false)
+  const [bookingHoldBusy, setBookingHoldBusy] = useState(false)
+  const [bookingHoldError, setBookingHoldError] = useState('')
   const router = useRouter()
   const searchParams = useSearchParams()
   const supabase = createClient() as any
@@ -202,6 +204,25 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       setStockPickerMsg('No connection — try again')
     }
     setStockPickerBusy(false)
+  }
+
+  const changeBookingHold = async (keepOpen: boolean) => {
+    if (!job || bookingHoldBusy) return
+    const note = keepOpen ? window.prompt('Optional: when is the customer planning to come in?', '') : ''
+    if (note === null) return
+    setBookingHoldBusy(true)
+    setBookingHoldError('')
+    try {
+      const res = await fetch(`/api/jobs/${job.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ booking_keep_open: keepOpen, booking_keep_open_reason: note }),
+      })
+      const result = await res.json()
+      if (!res.ok) throw new Error(result.error || 'Could not update booking')
+      await loadJobData()
+    } catch (error: any) {
+      setBookingHoldError(error.message || 'Could not update booking')
+    } finally { setBookingHoldBusy(false) }
   }
 
   const getDeviceIcon = (deviceMake: string, deviceModel: string) => {
@@ -586,17 +607,17 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     // Optimistic update - update local state immediately
     setJob({ ...job, ...updateData } as Job)
 
-    // Repair finished → take the part off stock (once per job); collected
-    // unrepaired → put it back. Best-effort, recorded on the job timeline.
-    if (pendingWorkflowStatus === 'READY_TO_COLLECT' || pendingWorkflowStatus === 'COLLECTED') {
-      fetch('/api/stock/use-for-job', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jobId: job!.id,
-          outcome: completionDraft.outcome,
-        }),
-      }).catch(() => { /* stock is reconciled by the daily check */ })
+    // Allocate a confirmed shelf part when the device arrives, not only on completion.
+    // The stock RPC deduplicates allocation, manual use and completion.
+    const receivingPart = ['RECEIVED','IN_REPAIR'].includes(pendingWorkflowStatus)
+    if (receivingPart || ['READY_TO_COLLECT','COLLECTED'].includes(pendingWorkflowStatus)) {
+      try {
+        const stockResponse = await fetch('/api/stock/use-for-job', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobId: job!.id, outcome: receivingPart ? null : completionDraft.outcome, allocate: receivingPart }),
+        })
+        if (!stockResponse.ok) console.error('Stock allocation failed', await stockResponse.text())
+      } catch (error) { console.error('Stock allocation failed', error) }
     }
 
     await supabase.from('job_events').insert({
@@ -1288,6 +1309,27 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             </div>
           </div>
         </div>
+
+        {!job.device_in_shop && ['AWAITING_DEVICE','QUOTE_APPROVED','AWAITING_DEPOSIT','PARTS_ARRIVED'].includes(job.status) && (
+          <div className="card space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-sm">{job.booking_keep_open_at ? 'Booking protected' : 'Booking reminders'}</p>
+                <p className="text-xs text-gray-600 dark:text-gray-300">
+                  {job.booking_keep_open_at
+                    ? job.booking_keep_open_reason || 'Automatic reminders and cancellation paused.'
+                    : 'Keep this booking open if the customer is coming later.'}
+                </p>
+              </div>
+              <button type="button" disabled={bookingHoldBusy} onClick={() => changeBookingHold(!job.booking_keep_open_at)}
+                className={`shrink-0 rounded-lg px-3 py-2 text-sm font-bold border disabled:opacity-50 ${job.booking_keep_open_at ? 'border-gray-300 dark:border-gray-600' : 'bg-green-600 text-white border-green-600'}`}>
+                {bookingHoldBusy ? 'Saving…' : job.booking_keep_open_at ? 'Remove hold' : 'Keep booking open'}
+              </button>
+            </div>
+            {job.booking_keep_open_at && <p className="text-xs text-green-700 dark:text-green-300">No more automatic drop-off reminders or booking cancellation while protected.</p>}
+            {bookingHoldError && <p className="text-xs text-red-600">{bookingHoldError}</p>}
+          </div>
+        )}
 
         {/* Payments ledger — amount, what happened, when. Tap for detail. */}
         {payments.length > 0 && (

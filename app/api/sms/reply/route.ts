@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
     // -----------------------------------------------------------------------
     const { data: jobs, error: jobLookupError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_name, customer_phone, status, device_make, device_model, issue, tracking_token, short_token, review_platforms_completed, device_in_shop, created_at, updated_at, quote_request_id, parts_required, requires_parts_order')
+      .select('id, job_ref, customer_name, customer_phone, status, device_make, device_model, issue, tracking_token, short_token, review_platforms_completed, device_in_shop, created_at, updated_at, quote_request_id, parts_required, requires_parts_order, awaiting_device_followup_at, booking_expiry_notice_attempted_at, booking_keep_open_at')
       .filter('customer_phone', phoneFilter.operator, phoneFilter.value)
       .neq('status', 'CANCELLED')
       .order('created_at', { ascending: false })
@@ -534,7 +534,10 @@ export async function POST(request: NextRequest) {
       // Still rate-limited by the 2-minute check above.
       // Suppressed when staff are in active conversation (last 30 min).
       const completedStatuses = ['COMPLETED', 'COLLECTED', 'READY_TO_COLLECT']
-      if (!completedStatuses.includes(job.status) && !autoReplyRateLimited && !staffInConversation) {
+      const bookingReply = !job.device_in_shop &&
+        ['AWAITING_DEVICE','QUOTE_APPROVED','AWAITING_DEPOSIT','PARTS_ARRIVED'].includes(job.status) &&
+        !!(job.booking_keep_open_at || job.awaiting_device_followup_at || job.booking_expiry_notice_attempted_at)
+      if (!completedStatuses.includes(job.status) && !bookingReply && !autoReplyRateLimited && !staffInConversation) {
         const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
         if (isSmsConfigured()) {
           const trackingLink = job.short_token ? shortTrackingLink(job.short_token) : shortTrackingLink(job.tracking_token)

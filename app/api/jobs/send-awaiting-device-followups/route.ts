@@ -50,6 +50,7 @@ export async function GET(request: NextRequest) {
       .in('source', ['enquiry_conversion', 'sms_acceptance'])
       .eq('device_in_shop', false)
       .is('awaiting_device_followup_at', null)
+      .is('booking_keep_open_at', null)
       .gt('created_at', oldestAllowed)
       .order('created_at', { ascending: true })
       .limit(50)
@@ -69,6 +70,12 @@ export async function GET(request: NextRequest) {
 
     for (const job of eligible) {
       if (!isWithinUKSendingHours()) break
+      // The customer or staff may have paused the job since the list was fetched.
+      const { data: current, error: currentError } = await supabase.from('jobs')
+        .select('booking_keep_open_at, awaiting_device_followup_at, device_in_shop, status')
+        .eq('id', job.id).maybeSingle()
+      if (currentError || !current || current.booking_keep_open_at || current.awaiting_device_followup_at ||
+        current.device_in_shop !== false || current.status !== job.status) continue
       const firstName = getFirstName(job.customer_name)
       const device = safeDeviceLabel(job.device_make, job.device_model)
       const trackingUrl = shortTrackingLink(job.short_token || job.tracking_token)

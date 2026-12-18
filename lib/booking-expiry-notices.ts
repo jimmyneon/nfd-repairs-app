@@ -53,11 +53,11 @@ export async function sendBookingExpiryNotices(supabase: SupabaseClient) {
     // A claim is not permission to send to a job that changed since selection.
     const { data: current, error: currentError } = await supabase
       .from('jobs')
-      .select('status, device_in_shop, payment_received, deposit_received, customer_phone, customer_email, booking_expiry_notice_attempted_at')
+      .select('status, device_in_shop, payment_received, deposit_received, customer_phone, customer_email, booking_expiry_notice_attempted_at, booking_keep_open_at')
       .eq('id', job.id)
       .maybeSingle()
     if (currentError || !current || current.status !== job.status || current.device_in_shop !== false ||
-        current.payment_received || current.deposit_received ||
+        current.payment_received || current.deposit_received || current.booking_keep_open_at ||
         Date.parse(current.booking_expiry_notice_attempted_at || '') !== Date.parse(job.attempted_at) ||
         current.customer_phone !== job.customer_phone || current.customer_email !== job.customer_email ||
         !isWithinUKSendingHours()) {

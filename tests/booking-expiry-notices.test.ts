@@ -69,6 +69,12 @@ describe('final booking expiry notice', () => {
     expect(transport.sms).not.toHaveBeenCalled()
     expect(transport.email).not.toHaveBeenCalled()
   })
+  it('does not send after staff or a customer reply protects the booking', async () => {
+    const { db } = fakeDb({ booking_keep_open_at: '2026-12-18T10:16:00Z' })
+    expect(await sendBookingExpiryNotices(db)).toEqual({ claimed: 1, accepted: 0, failed: 1 })
+    expect(transport.sms).not.toHaveBeenCalled()
+    expect(transport.email).not.toHaveBeenCalled()
+  })
   it('uses email instead of texting a landline', async () => {
     const { db, logs } = fakeDb({}, { ...job, customer_phone: '01590600000' })
     await sendBookingExpiryNotices(db)

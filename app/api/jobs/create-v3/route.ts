@@ -4,6 +4,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { repairPaymentLink, shortTrackingLink, shortOnboardingLink, getAppUrl, shortHoursLink } from '@/lib/utils'
 import { createServiceClient, supabaseRetry, fetchWithTimeout } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
+import { applyJobStock } from '@/lib/stock-jobs'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
 import { isUkLandline, landlineConsentMessage } from '@/lib/landline-contact'
 
@@ -204,6 +205,8 @@ export async function POST(request: NextRequest) {
       console.log('🔄 Duplicate job detected, returning existing job:', existingJob.job_ref)
       
       await recordLandlineConsent(existingJob.id)
+      try { await applyJobStock(supabase, existingJob.id, null, null, 'allocation') }
+      catch (error) { console.error('Stock allocation retry failed:', error) }
       // Log duplicate prevention event
       await supabase.from('job_events').insert({
         job_id: existingJob.id,
@@ -252,6 +255,8 @@ export async function POST(request: NextRequest) {
     }
 
     await recordLandlineConsent(job.id)
+    try { await applyJobStock(supabase, job.id, null, null, 'allocation') }
+    catch (error) { console.error('Stock allocation on booking failed:', error) }
     // Log job creation event
     await supabase.from('job_events').insert({
       job_id: job.id,

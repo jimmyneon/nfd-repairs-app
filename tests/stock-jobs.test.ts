@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canonicalModel, partsForJob, matchJobPart, itemModelKey, itemGrade, jobScreenGrade } from '@/lib/stock-jobs'
+import { canonicalModel, allocationPartsForJob, partsForJob, matchJobPart, itemModelKey, itemGrade, jobScreenGrade } from '@/lib/stock-jobs'
 
 const item = (name: string, category: string, device_model: string | null, make = 'iPhone') =>
   ({ id: name, name, category, device_make: make, device_model, quantity: 2 })
@@ -104,5 +104,20 @@ describe('matchJobPart', () => {
     // but a shared item must never match a model it doesn't list
     const se = [item('iPhone 8/SE2020/SE2022 LCD Screen', 'screen', '8/SE2020/SE2022')]
     expect(matchJobPart(se, partsForJob({ device_model: 'iPhone SE', issue: 'Screen' })[0])).toBeNull()
+  })
+})
+
+describe('allocationPartsForJob', () => {
+  it('allocates confirmed iPhone 11 battery replacements at intake', () => {
+    expect(allocationPartsForJob({device_make:'Apple',device_model:'iPhone 11',issue:'Battery Replacement'})).toEqual([
+      {make:'iPhone',model:'11',category:'battery'}
+    ])
+  })
+  it('does not allocate stock for a fault or ambiguous diagnosis', () => {
+    expect(allocationPartsForJob({device_model:'iPhone 11',issue:'Battery not holding charge'})).toEqual([])
+    expect(allocationPartsForJob({device_model:'iPhone 11',issue:'Screen flickering'})).toEqual([])
+  })
+  it('allocates both parts for an explicitly combined repair', () => {
+    expect(allocationPartsForJob({device_model:'iPhone 11',issue:'Screen and battery'}).map(p=>p.category)).toEqual(['screen','battery'])
   })
 })

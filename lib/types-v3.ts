@@ -113,6 +113,8 @@ export interface Job {
   quick_intake?: boolean
   intake_reminder_sent_at?: string | null
   awaiting_device_followup_at?: string | null
+  booking_keep_open_at?: string | null
+  booking_keep_open_reason?: string | null
   
   // Multi-platform review tracking
   review_platforms_completed?: string[] | null

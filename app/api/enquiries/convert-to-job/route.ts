@@ -4,7 +4,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink, getAppUrl } from '@/lib/utils'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { sendViaMacroDroid } from '@/lib/resilience'
-import { partsForJob, matchJobPart, jobPartCandidates, jobScreenGrade, flagOrderDemand } from '@/lib/stock-jobs'
+import { partsForJob, matchJobPart, jobPartCandidates, jobScreenGrade, flagOrderDemand, applyJobStock } from '@/lib/stock-jobs'
 
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
@@ -536,6 +536,9 @@ export async function POST(request: NextRequest) {
     } catch {
       // Advisory only — never block a conversion on stock lookup.
     }
+
+    try { await applyJobStock(supabase, job.id, null, null, 'allocation') }
+    catch (error) { console.error('Stock allocation on conversion failed:', error) }
 
     return NextResponse.json({
       success: true,
