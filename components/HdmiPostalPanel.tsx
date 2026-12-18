@@ -80,6 +80,13 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
 
   const gbp = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
+  // RM services booked via Parcel2Go carry S10 numbers — link to Royal Mail's
+  // own tracking (richer events) instead of the broker page.
+  const shipTrackUrl = (s: Shipment) =>
+    s.tracking_number && /^[A-Z]{2}\d{9}GB$/i.test(s.tracking_number)
+      ? `https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(s.tracking_number)}`
+      : s.tracking_url
+
   // Days the courier can collect the return on — tomorrow onwards, but only
   // when somebody will actually be in. Shop is closed Tuesdays and Sundays.
   const collectionDays = () => {
@@ -219,8 +226,8 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
               </p>
               <div className="flex justify-between gap-2 text-sm">
                 <span className="font-semibold text-gray-900 dark:text-gray-100">{s.service_name || s.courier}</span>
-                <span className={`text-xs font-bold ${s.error ? 'text-red-600' : s.status === 'delivered' ? 'text-green-600' : 'text-blue-600 dark:text-blue-400'}`}>
-                  {s.error ? 'ERROR' : s.status.replace(/_/g, ' ')}
+                <span className={`text-xs font-bold ${s.error || s.status === 'exception' ? 'text-red-600' : s.status === 'delivered' ? 'text-green-600' : 'text-blue-600 dark:text-blue-400'}`}>
+                  {s.error ? 'ERROR' : s.status === 'exception' ? 'PROBLEM — check tracking' : s.status.replace(/_/g, ' ')}
                 </span>
               </div>
               {s.tracking_number && (
@@ -230,8 +237,8 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
                 <p className="text-xs text-gray-500 dark:text-gray-400">Collection: {s.collection_date}</p>
               )}
               <div className="flex gap-3">
-                {s.tracking_url && (
-                  <a href={s.tracking_url} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">Track</a>
+                {(s.tracking_url || (s.tracking_number && /^[A-Z]{2}\d{9}GB$/i.test(s.tracking_number))) && (
+                  <a href={shipTrackUrl(s)!} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">Track</a>
                 )}
                 {s.label_url && (
                   <a href={s.label_url} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">Label</a>

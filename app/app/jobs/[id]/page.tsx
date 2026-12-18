@@ -335,13 +335,26 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       .eq('job_id', params.id)
       .order('created_at', { ascending: false })
 
+    // HDMI postal jobs send customer emails via hdmi_outbox (keyed on the
+    // booking, not the job) — fold them into the email log so History shows
+    // everything that actually went out. Tables are RLS-locked, so this goes
+    // through the staff API.
+    let hdmiEmails: any[] = []
+    if (jobData?.source === 'hdmi_repair_uk') {
+      try {
+        const res = await fetch(`/api/jobs/${params.id}/hdmi-refund`)
+        const d = res.ok ? await res.json() : null
+        hdmiEmails = d?.emails || []
+      } catch { /* panel data is non-critical */ }
+    }
+
     if (jobData) {
       setJob(jobData)
       setPartsTrackingNumber(jobData.parts_tracking_number || '')
     }
     if (eventsData) setEvents(eventsData)
     if (smsData) setSmsLogs(smsData)
-    if (emailData) setEmailLogs(emailData)
+    if (emailData || hdmiEmails.length) setEmailLogs([...(emailData || []), ...hdmiEmails])
     // Payments table is service-role only — read it through the staff API
     fetch(`/api/jobs/${params.id}/payments`)
       .then((r) => (r.ok ? r.json() : null))
@@ -1100,6 +1113,9 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       notes: job!.customer_notes || undefined,
       jobId: job!.id,
       jobRef: job!.job_ref,
+      // Staff-triggered calls are deliberate — allow them outside shop hours
+      // (e.g. a morning call to a landline before the shop opens).
+      allowOutsideHours: true,
     }
   }
   const loadScheduledCalls = async () => {

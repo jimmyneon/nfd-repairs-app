@@ -26,7 +26,7 @@ export async function GET(
   if (error) return NextResponse.json({ error: 'Lookup failed' }, { status: 500 })
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
-  const [{ data: payments }, { data: job }, { data: shipments }] = await Promise.all([
+  const [{ data: payments }, { data: job }, { data: shipments }, { data: outbox }] = await Promise.all([
     supabase
       .from('hdmi_payments')
       .select('kind,amount_pence,refunded_pence')
@@ -40,6 +40,11 @@ export async function GET(
       .from('hdmi_shipments')
       .select('direction,courier,service_name,status,tracking_number,tracking_url,label_ref,label_url,collection_date,compensation_pence,upgrade_pence,cost_pence,error')
       .eq('booking_id', booking.id),
+    supabase
+      .from('hdmi_outbox')
+      .select('id,kind,payload,created_at,sent_at')
+      .eq('booking_id', booking.id)
+      .order('created_at', { ascending: false }),
   ])
 
   const refundable = (payments || []).reduce(
@@ -76,6 +81,20 @@ export async function GET(
       ? `https://ps5hdmirepair.co.uk/track/${job.tracking_token}`
       : null,
     shipments: shipments || [],
+    // Customer-facing emails in an email_logs-compatible shape so the job
+    // History panel can fold them into the Emails tab.
+    emails: (outbox || [])
+      .filter((o: any) => o.kind !== 'staff_notice')
+      .map((o: any) => ({
+        id: `hdmi-${o.id}`,
+        subject: `PS5 HDMI Repair — ${o.kind === 'update' ? 'repair update' : String(o.kind).replace(/_/g, ' ')}`,
+        template_key: `HDMI_${String(o.kind).toUpperCase()}`,
+        recipient_email: booking.email,
+        body_text: o.payload?.label || '',
+        status: o.sent_at ? 'SENT' : 'PENDING',
+        sent_at: o.sent_at,
+        created_at: o.created_at,
+      })),
   })
 }
 
