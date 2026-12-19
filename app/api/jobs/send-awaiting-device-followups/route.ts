@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { sendEmail } from '@/lib/email'
+import { isUkLandline } from '@/lib/landline-contact'
+import { londonNow, parseSpecialDates, specialFor, DAY_NAMES } from '@/lib/opening-hours'
 import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortHoursLink, shortTrackingLink } from '@/lib/utils'
 import { createServiceClient, isWithinUKSendingHours, sendSms } from '@/lib/resilience'
@@ -34,48 +36,68 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = createServiceClient()
 
-    const { data: hoursSetting } = await supabase
+    const { data: hoursSettings, error: hoursError } = await supabase
       .from('admin_settings')
-      .select('value')
-      .eq('key', 'opening_hours')
-      .maybeSingle()
+      .select('key,value')
+      .in('key', ['opening_hours', 'special_dates'])
 
-    const openingHours = parseOpeningHours(hoursSetting?.value)
-    const oldestAllowed = new Date(Date.now() - 21 * 86_400_000).toISOString()
+    if (hoursError) throw hoursError
+    const openingHours = parseOpeningHours(hoursSettings?.find(s => s.key === 'opening_hours')?.value)
+    // Retain past special dates for counting trading days during holiday closures.
+    const specials = parseSpecialDates(hoursSettings?.find(s => s.key === 'special_dates')?.value, '1900-01-01')
+    const now = new Date()
+    const today = londonNow(now)
+    const special = specialFor(specials, today.date)
+    if (special ? special.closed : !openingHours[DAY_NAMES[today.dayIdx]]?.isOpen) {
+      return NextResponse.json({ success: true, skipped: true, count: 0, message: 'Shop closed today' })
+    }
+    const earliestBooking = new Date(now.getTime() - 5 * 86_400_000).toISOString()
 
     const { data: jobs, error } = await supabase
       .from('jobs')
-      .select('id,job_ref,customer_name,customer_phone,customer_email,device_make,device_model,issue,status,source,device_in_shop,status_changed_at,created_at,updated_at,awaiting_device_followup_at,tracking_token,short_token')
+      .select('id,job_ref,customer_name,customer_phone,customer_email,device_make,device_model,issue,status,source,device_in_shop,status_changed_at,created_at,updated_at,awaiting_device_followup_at,tracking_token,short_token,message_preference')
       .in('status', ['AWAITING_DEVICE', 'QUOTE_APPROVED', 'PARTS_ARRIVED'])
       .in('source', ['enquiry_conversion', 'sms_acceptance'])
       .eq('device_in_shop', false)
       .is('awaiting_device_followup_at', null)
       .is('booking_keep_open_at', null)
-      .gt('created_at', oldestAllowed)
+      .lt('created_at', earliestBooking)
       .order('created_at', { ascending: true })
-      .limit(50)
 
     if (error) {
       console.error('[awaiting-device-followup] Query failed:', error)
       return NextResponse.json({ error: 'Failed to query awaiting-device jobs' }, { status: 500 })
     }
 
-    const now = new Date()
-    const eligible = (jobs || []).filter(job => isAwaitingDeviceFollowupDue(job, openingHours, now))
+    let eligible = 0
 
     let contacted = 0
     let smsSent = 0
     let emailSent = 0
     let noContact = 0
 
-    for (const job of eligible) {
+    for (const job of jobs || []) {
       if (!isWithinUKSendingHours()) break
       // The customer or staff may have paused the job since the list was fetched.
       const { data: current, error: currentError } = await supabase.from('jobs')
-        .select('booking_keep_open_at, awaiting_device_followup_at, device_in_shop, status')
+        .select('booking_keep_open_at, awaiting_device_followup_at, device_in_shop, status, status_changed_at, updated_at, created_at, customer_phone, customer_email, message_preference')
         .eq('id', job.id).maybeSingle()
       if (currentError || !current || current.booking_keep_open_at || current.awaiting_device_followup_at ||
         current.device_in_shop !== false || current.status !== job.status) continue
+      // Read engagement immediately before sending; a failed lookup must never
+      // be interpreted as an inactive customer.
+      const { data: context, error: contextError } = await supabase.rpc('booking_followup_context', { p_job_id: job.id })
+      if (contextError || !context) {
+        console.error('[awaiting-device-followup] Engagement lookup failed:', contextError)
+        continue
+      }
+      if (!isAwaitingDeviceFollowupDue({ ...job, ...current, ...context }, openingHours, now, specials)) continue
+      if (eligible >= 50) break
+      eligible++
+      const phone = current.customer_phone?.trim()
+      const email = current.customer_email?.trim()
+      const usableSms = Boolean(phone && !isUkLandline(phone))
+      const useEmail = Boolean(email && (current.message_preference?.toLowerCase() === 'email' || !usableSms))
       const firstName = getFirstName(job.customer_name)
       const device = safeDeviceLabel(job.device_make, job.device_model)
       const trackingUrl = shortTrackingLink(job.short_token || job.tracking_token)
@@ -94,20 +116,35 @@ export async function GET(request: NextRequest) {
           <p>NFD Repairs</p>
         </div>`
 
+      // Atomically claim the one-off reminder; concurrent cron runs or a newly
+      // paused booking cannot send a second message.
+      if (!isWithinUKSendingHours()) break
+      const { data: claimed, error: claimError } = await supabase
+        .from('jobs')
+        .update({ awaiting_device_followup_at: now.toISOString() })
+        .eq('id', job.id)
+        .eq('status', job.status)
+        .eq('device_in_shop', false)
+        .is('booking_keep_open_at', null)
+        .is('awaiting_device_followup_at', null)
+        .select('id')
+        .maybeSingle()
+      if (claimError || !claimed) continue
+
       let smsOk = false
       let emailOk = false
 
-      if (job.customer_phone) {
+      if (!useEmail && usableSms && phone) {
         try {
           if (!isWithinUKSendingHours()) break
-          const result = await sendSms(job.customer_phone, smsBody)
+          const result = await sendSms(phone, smsBody)
           smsOk = result.ok
           if (smsOk) smsSent++
 
           await supabase.from('sms_logs').insert({
             job_id: job.id,
             template_key: 'AWAITING_DEVICE_FOLLOWUP',
-            recipient_phone: job.customer_phone,
+            recipient_phone: phone,
             body_rendered: smsBody,
             status: result.ok ? (result.queued ? 'PENDING' : 'SENT') : 'FAILED',
             sent_at: result.ok && !result.queued ? now.toISOString() : null,
@@ -120,9 +157,9 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      if (job.customer_email) {
+      if (useEmail && email) {
         try {
-          const result = await sendEmail(job.customer_email, subject, emailHtml, emailText)
+          const result = await sendEmail(email, subject, emailHtml, emailText)
           emailOk = result.success === true
           if (emailOk) emailSent++
 
@@ -132,7 +169,7 @@ export async function GET(request: NextRequest) {
             subject,
             body_html: emailHtml,
             body_text: emailText,
-            recipient_email: job.customer_email,
+            recipient_email: email,
             status: emailOk ? 'SENT' : 'FAILED',
             sent_at: emailOk ? now.toISOString() : null,
             error_message: emailOk ? null : String(result.error || 'Email send failed').slice(0, 500),
@@ -142,15 +179,8 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      if (!job.customer_phone && !job.customer_email) noContact++
+      if (!usableSms && !email) noContact++
       if (smsOk || emailOk) contacted++
-
-      // Mark the follow-up as attempted regardless of transport result so a
-      // transient provider problem never turns this into repeated pestering.
-      await supabase
-        .from('jobs')
-        .update({ awaiting_device_followup_at: now.toISOString() })
-        .eq('id', job.id)
 
       await supabase.from('job_events').insert({
         job_id: job.id,
@@ -170,7 +200,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       booking_expiry: expiry,
-      eligible: eligible.length,
+      eligible,
       contacted,
       sms_sent: smsSent,
       email_sent: emailSent,

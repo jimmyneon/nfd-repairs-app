@@ -1,3 +1,5 @@
+import { specialFor, type SpecialDate } from './opening-hours'
+
 export type OpeningHoursMap = Record<string, { isOpen?: boolean }>
 
 export type AwaitingDeviceJob = {
@@ -8,6 +10,10 @@ export type AwaitingDeviceJob = {
   status_changed_at?: string | null
   updated_at?: string | null
   created_at?: string | null
+  booking_keep_open_at?: string | null
+  last_engagement_at?: string | null
+  planned_dropoff_date?: string | null
+  has_dropoff_note?: boolean | null
 }
 
 const DEFAULT_OPENING_HOURS: OpeningHoursMap = {
@@ -71,7 +77,8 @@ function addDays(key: string, days: number): string {
 export function countTradingDaysAfter(
   anchorIso: string,
   now: Date,
-  openingHours: OpeningHoursMap
+  openingHours: OpeningHoursMap,
+  specials: SpecialDate[] = []
 ): number {
   const anchor = new Date(anchorIso)
   if (Number.isNaN(anchor.getTime())) return 0
@@ -86,7 +93,8 @@ export function countTradingDaysAfter(
 
   while (key <= todayKey && guard < 40) {
     const weekday = weekdayForDateKey(key)
-    if (openingHours[weekday]?.isOpen) count++
+    const special = specialFor(specials, key)
+    if (special ? !special.closed : openingHours[weekday]?.isOpen) count++
     key = addDays(key, 1)
     guard++
   }
@@ -97,11 +105,13 @@ export function countTradingDaysAfter(
 export function isAwaitingDeviceFollowupDue(
   job: AwaitingDeviceJob,
   openingHours: OpeningHoursMap,
-  now = new Date()
+  now = new Date(),
+  specials: SpecialDate[] = []
 ): boolean {
   if (!ELIGIBLE_STATUSES.has(String(job.status || ''))) return false
   if (job.device_in_shop) return false
-  if (job.awaiting_device_followup_at) return false
+  if (job.awaiting_device_followup_at || job.booking_keep_open_at || job.has_dropoff_note) return false
+  if (job.planned_dropoff_date && job.planned_dropoff_date >= londonDateKey(now)) return false
   if (!ELIGIBLE_SOURCES.has(String(job.source || ''))) return false
 
   const anchor = job.status_changed_at || job.updated_at || job.created_at
@@ -110,9 +120,15 @@ export function isAwaitingDeviceFollowupDue(
   const anchorDate = new Date(anchor)
   if (Number.isNaN(anchorDate.getTime())) return false
 
-  // Do not resurrect very old abandoned records.
-  const ageDays = (now.getTime() - anchorDate.getTime()) / 86_400_000
+  const engagement = job.last_engagement_at ? Date.parse(job.last_engagement_at) : NaN
+  const lastActivity = Number.isFinite(engagement)
+    ? Math.max(anchorDate.getTime(), engagement)
+    : anchorDate.getTime()
+  const ageDays = (now.getTime() - lastActivity) / 86_400_000
   if (ageDays < 0 || ageDays > 21) return false
 
-  return countTradingDaysAfter(anchor, now, openingHours) >= 2
+  // Engaged customers get two weeks without another chasing message.
+  if (Number.isFinite(engagement)) return ageDays >= 14
+
+  return countTradingDaysAfter(anchor, now, openingHours, specials) >= 5
 }
