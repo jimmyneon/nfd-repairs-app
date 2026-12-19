@@ -12,6 +12,7 @@ export default function EditJobPage({ params }: { params: { id: string } }) {
   
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [showMakeOther, setShowMakeOther] = useState(false)
   const [showIssueOther, setShowIssueOther] = useState(false)
   
@@ -58,6 +59,7 @@ export default function EditJobPage({ params }: { params: { id: string } }) {
       .single()
 
     if (job && !error) {
+      setUpdatedAt(job.updated_at)
       setFormData({
         device_type: job.device_type || '',
         device_make: job.device_make || '',
@@ -110,33 +112,22 @@ export default function EditJobPage({ params }: { params: { id: string } }) {
     setSaving(true)
 
     try {
-      const { error } = await supabase
-        .from('jobs')
-        .update({
-          device_type: formData.device_type,
-          device_make: formData.device_make,
-          device_model: formData.device_model,
-          issue: formData.issue,
-          description: formData.description,
-          price_total: parseFloat(formData.price_total),
-        })
-        .eq('id', params.id)
-
-      if (error) {
-        alert('Failed to update job: ' + error.message)
-      } else {
-        if (showIssueOther && formData.issue && formData.issue !== 'Other') {
+      const response = await fetch(`/api/jobs/${params.id}/edit`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...formData, price_total: formData.price_total === '' ? null : Number(formData.price_total),
+          expected_updated_at: updatedAt }),
+      })
+      const result = await response.json()
+      if (!response.ok) {
+        alert('Failed to update job: ' + (result.error || 'Please try again.'))
+        return
+      }
+      if (showIssueOther && formData.issue && formData.issue !== 'Other') {
         saveCustomIssue(formData.device_type || 'other', formData.issue)
       }
-
-      await supabase.from('job_events').insert({
-          job_id: params.id,
-          type: 'SYSTEM',
-          message: 'Job details updated by staff',
-        })
-        
-        router.push(`/app/jobs/${params.id}`)
-      }
+      if (result.warning) alert(result.warning)
+      router.push(`/app/jobs/${params.id}`)
     } catch (error) {
       console.error('Failed to update job:', error)
       alert('Failed to update job. Please try again.')

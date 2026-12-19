@@ -1,0 +1,1 @@
+ALTER FUNCTION public.edit_job_with_stock(uuid,timestamptz,jsonb,text[],uuid[],uuid[],text,boolean,text) SET search_path TO pg_catalog, public;
