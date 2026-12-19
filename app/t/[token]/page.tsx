@@ -1,4 +1,5 @@
-import { createServiceClient } from '@/lib/resilience'
+import { unstable_noStore as noStore } from 'next/cache'
+import { createServiceClient, supabaseRetry } from '@/lib/resilience'
 import TrackingPageClient from './TrackingPageClient'
 
 /**
@@ -13,8 +14,11 @@ import TrackingPageClient from './TrackingPageClient'
  * use the long token as the authority — never the short token.
  */
 export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const fetchCache = 'force-no-store'
 
 export default async function TrackingPage({ params }: { params: { token: string } }) {
+  noStore()
   const rawToken = params.token
   if (!rawToken || rawToken.length < 4 || rawToken.length > 64) {
     return <InvalidLink />
@@ -22,25 +26,25 @@ export default async function TrackingPage({ params }: { params: { token: string
 
   const supabase = createServiceClient()
 
-  // Look up the job by the long tracking_token first (most common case —
-  // the URL already contains the long token).
-  let { data: job } = await supabase
-    .from('jobs')
-    .select('tracking_token, short_token, tracking_link_expires_at')
-    .eq('tracking_token', rawToken)
-    .maybeSingle()
+  // Always perform a fresh lookup, including previously missing short links.
+  // A transient database error is not evidence that a tracking link is invalid.
+  const lookup = (column: 'tracking_token' | 'short_token') =>
+    supabaseRetry<{ data: { tracking_token: string; short_token: string | null } | null; error: { message: string } | null }>(() =>
+      supabase
+        .from('jobs')
+        .select('tracking_token, short_token')
+        .eq(column, rawToken)
+        .maybeSingle()
+    )
 
-  // If not found by long token, try resolving via short_token → long token.
-  // The short token is a cosmetic redirect, NOT the authority.
+  const longResult = await lookup('tracking_token')
+  if (longResult.error) throw new Error('Could not look up tracking link')
+  let job = longResult.data
+
   if (!job) {
-    const { data: shortJob } = await supabase
-      .from('jobs')
-      .select('tracking_token, short_token, tracking_link_expires_at')
-      .eq('short_token', rawToken)
-      .maybeSingle()
-    if (shortJob) {
-      job = shortJob
-    }
+    const shortResult = await lookup('short_token')
+    if (shortResult.error) throw new Error('Could not look up tracking link')
+    job = shortResult.data
   }
 
   if (!job || !job.tracking_token) {
