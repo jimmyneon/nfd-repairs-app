@@ -6,6 +6,7 @@ import { shortPasswordLink } from '@/lib/utils'
 import { requireStaffUser } from '@/lib/api-auth'
 import { sendSms, isSmsConfigured } from '@/lib/resilience'
 import { sendEmail } from '@/lib/email'
+import { isUkLandline, isForeignContactNumber } from '@/lib/landline-contact'
 
 /**
  * POST /api/password/request
@@ -42,10 +43,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
 
-    const hasPhone = !!String(job.customer_phone || '').trim()
+    const phone = String(job.customer_phone || '').trim()
+    const hasPhone = !!phone && !isUkLandline(phone) && !isForeignContactNumber(phone)
     const hasEmail = !!String(job.customer_email || '').trim()
     if (!hasPhone && !hasEmail) {
-      return NextResponse.json({ error: 'Customer has no phone number or email address' }, { status: 400 })
+      return NextResponse.json({ error: 'Customer has no SMS-capable phone number or email address' }, { status: 400 })
     }
 
     // Generate a secure random token (12 hex chars = 48 bits = 281 trillion combinations)
@@ -146,7 +148,7 @@ export async function POST(request: NextRequest) {
     await supabase.from('job_events').insert({
       job_id: jobId,
       type: 'SYSTEM',
-      message: `Password request ${channel} ${deliveryStatus}: secure link sent to customer`,
+      message: `Password request ${channel} ${deliveryStatus}: ${deliveryStatus === 'SENT' ? 'secure link sent to customer' : 'secure link could not be sent'}`,
     })
 
     return NextResponse.json({

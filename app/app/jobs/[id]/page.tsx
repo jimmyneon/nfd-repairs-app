@@ -129,6 +129,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [sendPaymentLinkInSms, setSendPaymentLinkInSms] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [showBigPassword, setShowBigPassword] = useState(false)
+  const [requestingPasscode, setRequestingPasscode] = useState(false)
+  const [passcodeRequestResult, setPasscodeRequestResult] = useState<{ success: boolean; message: string } | null>(null)
   const [decryptedPassword, setDecryptedPassword] = useState<string | null>(null)
   const [showTrackingLinkModal, setShowTrackingLinkModal] = useState(false)
   const [linkCopied, setLinkCopied] = useState(false)
@@ -167,6 +169,27 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const supabase = createClient() as any
+
+  const requestPasscode = async () => {
+    if (!job || requestingPasscode || job.device_password || job.password_not_applicable) return
+    if (!window.confirm('Send the customer a secure link to provide their device password or passcode?')) return
+    setRequestingPasscode(true)
+    setPasscodeRequestResult(null)
+    try {
+      const response = await fetch('/api/password/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: job.id }),
+      })
+      const data = await response.json()
+      if (!response.ok || !data.success) throw new Error(data.error || 'The request could not be sent. Please try again.')
+      setPasscodeRequestResult({ success: true, message: `Secure passcode request sent by ${data.channel === 'email' ? 'email' : 'text'}.` })
+    } catch (error) {
+      setPasscodeRequestResult({ success: false, message: error instanceof Error ? error.message : 'The request could not be sent.' })
+    } finally {
+      setRequestingPasscode(false)
+    }
+  }
 
   const openStockPicker = async () => {
     setShowStockPicker(true)
@@ -1502,6 +1525,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               <Lock className="h-5 w-5 text-blue-600 dark:text-blue-400" />
               <span className="text-[10px] font-medium text-blue-700 dark:text-blue-300 truncate max-w-full px-1">{showPassword ? (decryptedPassword || (job.device_password?.startsWith('ENCRYPTED:') ? 'Loading...' : job.device_password)) : 'Password'}</span>
             </button>
+          ) : !job.password_not_applicable && !['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) ? (
+            <button type="button" onClick={() => setActivePanel('device')} className="aspect-square flex flex-col items-center justify-center gap-1 bg-amber-50 dark:bg-amber-900/20 border-2 border-amber-200 dark:border-amber-700 rounded-xl active:scale-95" aria-label="Request passcode">
+              <Lock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              <span className="text-[10px] font-medium text-amber-800 dark:text-amber-300 text-center leading-tight">Request passcode</span>
+            </button>
           ) : (
             <div className="aspect-square flex flex-col items-center justify-center gap-1 bg-gray-50 dark:bg-gray-800/50 border-2 border-gray-100 dark:border-gray-700/50 rounded-xl opacity-50">
               <Lock className="h-5 w-5 text-gray-400" />
@@ -2823,9 +2851,19 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 p-3 rounded-lg">
-                <AlertCircle className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
-                <span className="text-sm text-yellow-800 dark:text-yellow-300 font-medium">Password not provided yet</span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 p-3 rounded-lg">
+                  <AlertCircle className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
+                  <span className="text-sm text-yellow-800 dark:text-yellow-300 font-medium">Password not provided yet</span>
+                </div>
+                {!['COLLECTED', 'COMPLETED', 'CANCELLED'].includes(job.status) && (
+                  <button type="button" disabled={requestingPasscode} onClick={requestPasscode} className="w-full flex items-center justify-center gap-2 bg-primary text-white font-semibold py-3 px-4 rounded-lg disabled:opacity-50">
+                    <Send className="h-4 w-4" /> {requestingPasscode ? 'Sending…' : 'Request passcode'}
+                  </button>
+                )}
+                {passcodeRequestResult && (
+                  <p role="status" className={`text-sm ${passcodeRequestResult.success ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{passcodeRequestResult.message}</p>
+                )}
               </div>
             )}
           </div>
