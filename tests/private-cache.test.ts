@@ -4,18 +4,27 @@ import {beforeEach,describe,it,expect,vi} from 'vitest'
 let handlers:Record<string,(event:any)=>void>,fetcher:any,cache:any,caches:any
 beforeEach(()=>{
  handlers={};fetcher=vi.fn().mockResolvedValue({fresh:true});cache={put:vi.fn(),addAll:vi.fn()}
- caches={match:vi.fn().mockResolvedValue({cached:true}),open:vi.fn().mockResolvedValue(cache),keys:vi.fn().mockResolvedValue(['nfd-repairs-v3','nfd-repairs-v4']),delete:vi.fn().mockResolvedValue(true)}
+ caches={match:vi.fn().mockResolvedValue({cached:true}),open:vi.fn().mockResolvedValue(cache),keys:vi.fn().mockResolvedValue(['nfd-repairs-v3','nfd-repairs-v4','nfd-repairs-v5']),delete:vi.fn().mockResolvedValue(true)}
  vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self:{clients:{claim:vi.fn().mockResolvedValue(undefined)},location:{origin:'https://app.test'},addEventListener:(name:string,handler:any)=>handlers[name]=handler,skipWaiting:vi.fn()},caches,fetch:fetcher,URL})
 })
 describe('private customer content bypasses offline caches',()=>{
  it.each(['image','document',''])('checks API content against the server for %s requests',async destination=>{
   const request={url:'https://app.test/api/tracking/long-token/work-log?photo=entry',destination,mode:destination==='document'?'navigate':'cors',cache:'default'}
   let result:any;handlers.fetch({request,respondWith:(value:any)=>result=value})
-  expect(await result).toEqual({fresh:true});expect(caches.match).not.toHaveBeenCalled();expect(cache.put).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledWith(request)
+  expect(await result).toEqual({fresh:true});expect(caches.match).not.toHaveBeenCalled();expect(cache.put).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledWith(request,{cache:'no-store'})
  })
  it('does not fall back to a cached private photo after access changes or the network fails',async()=>{
   fetcher.mockRejectedValue(new Error('Offline'));let result:any
   handlers.fetch({request:{url:'https://app.test/api/jobs/job/work-log?photo=entry',destination:'image',mode:'cors'},respondWith:(value:any)=>result=value})
+  await expect(result).rejects.toThrow('Offline');expect(caches.match).not.toHaveBeenCalled()
+ })
+ it('never stores or serves a cached invoice via a short link',async()=>{
+  const request={url:'https://app.test/i/0123456789abcdef',destination:'document',mode:'navigate',cache:'default'}
+  let result:any;handlers.fetch({request,respondWith:(value:any)=>result=value})
+  expect(await result).toEqual({fresh:true});expect(fetcher).toHaveBeenCalledWith(request,{cache:'no-store'})
+  expect(caches.match).not.toHaveBeenCalled();expect(cache.put).not.toHaveBeenCalled()
+  fetcher.mockRejectedValue(new Error('Offline'))
+  handlers.fetch({request,respondWith:(value:any)=>result=value})
   await expect(result).rejects.toThrow('Offline');expect(caches.match).not.toHaveBeenCalled()
  })
  it('continues to cache ordinary static assets',async()=>{
@@ -24,6 +33,6 @@ describe('private customer content bypasses offline caches',()=>{
  })
  it('removes the previous cache when activating the update',async()=>{
   let result:any;handlers.activate({waitUntil:(value:any)=>result=value});await result
-  expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v3');expect(caches.delete).not.toHaveBeenCalledWith('nfd-repairs-v4')
+  expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v3');expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v4');expect(caches.delete).not.toHaveBeenCalledWith('nfd-repairs-v5')
  })
 })

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nfd-repairs-v4'
+const CACHE_NAME = 'nfd-repairs-v5'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -17,8 +17,8 @@ self.addEventListener('fetch', (event) => {
 
   // Private records and photos must be checked against the server on every
   // request, including images and downloads opened in their own tab.
-  if ((url.origin === self.location.origin && url.pathname.startsWith('/api/')) || request.cache === 'no-store') {
-    event.respondWith(fetch(request))
+  if ((url.origin === self.location.origin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/i/'))) || request.cache === 'no-store') {
+    event.respondWith(fetch(request, { cache: 'no-store' }))
     return
   }
 
@@ -27,10 +27,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const responseClone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(request, responseClone)
-          })
+          // Do not cache redirected or explicitly non-cacheable documents.
+          if (response.ok && !response.redirected && !/no-store|private/i.test(response.headers.get('Cache-Control') || '')) {
+            const responseClone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(request, responseClone)
+            })
+          }
           return response
         })
         .catch(() => {

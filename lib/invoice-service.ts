@@ -20,14 +20,18 @@ import { Resend } from 'resend'
 import { getAppUrl, shortInvoiceLink } from './utils'
 
 export const invoiceHeaders = {
-  'Cache-Control': 'private, no-store',
+  'Cache-Control': 'private, no-store, no-cache, max-age=0, must-revalidate',
+  'CDN-Cache-Control': 'no-store',
+  'Vercel-CDN-Cache-Control': 'no-store',
+  'Pragma': 'no-cache',
+  'Expires': '0',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
 export async function invoiceStaff(request: NextRequest) {
   const auth = await requireStaffUser(request)
   if (auth.response) return { response: auth.response }
-  const db = createServiceClient()
+  const db = createServiceClient({ noStore: true })
   const { data, error } = await db
     .from('staff_allowlist')
     .select('email')

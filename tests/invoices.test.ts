@@ -544,6 +544,31 @@ describe('Invoice access routes', () => {
     expect(clauses).toContainEqual(['status', 'draft'])
     expect(r.headers.get('Cache-Control')).toContain('no-store')
   })
+  it('returns amended invoice descriptions and notes on repeated public opens', async () => {
+    const p = payload()
+    const current = invoice(p)
+    const q: any = {
+      select: () => q,
+      eq: () => q,
+      neq: () => q,
+      maybeSingle: async () => ({ data: current, error: null }),
+    }
+    state.db = { from: () => q }
+    const token = 'c'.repeat(64)
+    const url = `https://test/api/invoices/public/${token}?format=html`
+    const open = () => publicGet(new NextRequest(url), { params: { token } })
+    const before = await open()
+    expect(await before.text()).toContain('Screen replacement')
+    current.payload.items[0].description = 'Updated repair work'
+    current.payload.notes = 'Updated invoice notes'
+    const after = await open()
+    expect(after.headers.get('Cache-Control')).toContain('no-store')
+    expect(after.headers.get('CDN-Cache-Control')).toBe('no-store')
+    const html = await after.text()
+    expect(html).toContain('Updated repair work')
+    expect(html).toContain('Updated invoice notes')
+    expect(html).not.toContain('Screen replacement')
+  })
   it('does not expose secret tokens or private email diagnostics', async () => {
     const q: any = {
       select: () => q,

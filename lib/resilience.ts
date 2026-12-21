@@ -5,7 +5,7 @@ import { SHOP_INFO } from './constants' // eslint-disable-line no-unused-vars
  * Create a Supabase service-role client with retry-friendly settings.
  * Used by API routes and cron handlers.
  */
-export function createServiceClient(): SupabaseClient {
+export function createServiceClient(options: { noStore?: boolean } = {}): SupabaseClient {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -14,6 +14,18 @@ export function createServiceClient(): SupabaseClient {
         autoRefreshToken: false,
         persistSession: false,
       },
+      // Response headers alone do not control Next.js's upstream fetch cache.
+      // For live invoice reads, always bypass it and request a fresh response.
+      ...(options.noStore ? {
+        global: {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+            const headers = new Headers(init?.headers)
+            headers.set('Cache-Control', 'no-cache, no-store, max-age=0')
+            headers.set('Pragma', 'no-cache')
+            return fetch(input, { ...init, headers, cache: 'no-store' })
+          },
+        },
+      } : {}),
     }
   )
 }
