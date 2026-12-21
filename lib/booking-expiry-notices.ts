@@ -3,7 +3,7 @@ import { sendEmail } from '@/lib/email'
 import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortTrackingLink, repairPaymentLink } from '@/lib/utils'
 import { isUkLandline } from '@/lib/landline-contact'
-import { isWithinUKSendingHours, sendSms } from '@/lib/resilience'
+import { isWithinShopSendingHours, sendSms } from '@/lib/resilience'
 
 export const BOOKING_EXPIRY_NOTICE = 'BOOKING_EXPIRY_NOTICE'
 
@@ -43,7 +43,7 @@ function escapeHtml(value: string) {
  * An unsuccessful or unconfirmed attempt never authorises automatic cancellation.
  */
 export async function sendBookingExpiryNotices(supabase: SupabaseClient) {
-  if (!isWithinUKSendingHours()) return { claimed: 0, accepted: 0, failed: 0 }
+  if (!(await isWithinShopSendingHours(supabase))) return { claimed: 0, accepted: 0, failed: 0 }
   const { data, error } = await supabase.rpc('claim_booking_expiry_notices', { p_limit: 10 })
   if (error) throw new Error(`Unable to claim booking expiry notices: ${error.message}`)
   const jobs = (data || []) as ExpiryJob[]
@@ -59,8 +59,7 @@ export async function sendBookingExpiryNotices(supabase: SupabaseClient) {
     if (currentError || !current || current.status !== job.status || current.device_in_shop !== false ||
         current.payment_received || current.deposit_received || current.booking_keep_open_at ||
         Date.parse(current.booking_expiry_notice_attempted_at || '') !== Date.parse(job.attempted_at) ||
-        current.customer_phone !== job.customer_phone || current.customer_email !== job.customer_email ||
-        !isWithinUKSendingHours()) {
+        current.customer_phone !== job.customer_phone || current.customer_email !== job.customer_email) {
       await supabase.from('job_events').insert({
         job_id: job.id, type: 'SYSTEM', message: 'Final booking reminder skipped after claim; staff review required',
       })
@@ -73,6 +72,12 @@ export async function sendBookingExpiryNotices(supabase: SupabaseClient) {
     const usableSms = Boolean(phone && !isUkLandline(phone))
     const preference = job.message_preference?.toLowerCase()
     const useEmail = Boolean(email && (preference === 'email' || !usableSms))
+    if (!(await isWithinShopSendingHours(supabase))) {
+      // The claim has not sent anything. Release it so the next open day can retry.
+      await supabase.from('jobs').update({ booking_expiry_notice_attempted_at: null })
+        .eq('id', job.id).eq('booking_expiry_notice_attempted_at', job.attempted_at)
+      continue
+    }
     let ok = false
     try {
       if (useEmail && email) {

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getFirstName } from '@/lib/sms-template'
 import { isUkLandline } from '@/lib/landline-contact'
 import { getAppUrl } from '@/lib/utils'
-import { createServiceClient, sendSms, isWithinUKSendingHours } from '@/lib/resilience'
+import { createServiceClient, sendSms, isWithinShopSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
 
 export const maxDuration = 300
@@ -31,10 +31,10 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = createServiceClient()
 
-    if (!isWithinUKSendingHours()) {
+    if (!(await isWithinShopSendingHours(supabase))) {
       return NextResponse.json({
         success: true,
-        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
+        message: 'Automatic texts wait until the shop is open',
         count: 0,
         skipped: true,
       })
@@ -74,7 +74,7 @@ export async function GET(request: NextRequest) {
     const now = new Date().toISOString()
 
     for (const job of pendingJobs) {
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       if (!job.customer_phone || isUkLandline(job.customer_phone)) {
         // Can't send a reminder without a phone number — mark as reminded to avoid retrying
         await supabase.from('jobs').update({ intake_reminder_sent_at: now }).eq('id', job.id)
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
       const smsBody = `Hi ${firstName}! 👋\n\nYou started checking in your device but didn'\''t finish.\n\nTap here to complete it:\n${walkInUrl}\n\nNFD Repairs`
 
       try {
-        if (!isWithinUKSendingHours()) break
+        if (!(await isWithinShopSendingHours(supabase))) break
         const result = await sendSms(job.customer_phone, smsBody)
 
         if (result.ok) {

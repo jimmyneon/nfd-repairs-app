@@ -1,4 +1,4 @@
-import { createServiceClient, isWithinUKSendingHours, sendSms } from './resilience'
+import { createServiceClient, isWithinShopSendingHours, sendSms } from './resilience'
 import { JOB_STATUS_LABELS } from './constants'
 import { getAppUrl } from './utils'
 import { safeDeviceLabel } from './sms-template'
@@ -9,14 +9,14 @@ export function contactUpdateMessage(job: { status: string; device_make: string;
 }
 /** Uses the existing five-minute SMS drain and staff status SMS requests. */
 export async function deliverJobContactUpdates(db: ReturnType<typeof createServiceClient>, jobId?: string) {
-  if (!isWithinUKSendingHours()) return { queued: 0, skipped: 0 }
+  if (!(await isWithinShopSendingHours(db))) return { queued: 0, skipped: 0 }
   let query = db.from('job_contact_updates').select('id, contact_id, job_id, job_status, status_at, attempts').eq('state', 'pending').order('created_at', { ascending: true }).limit(20)
   if (jobId) query = query.eq('job_id', jobId)
   const { data: updates, error } = await query
   if (error) throw error
   let queued = 0, skipped = 0
   for (const update of updates || []) {
-    if (!isWithinUKSendingHours()) break
+    if (!(await isWithinShopSendingHours(db))) break
     const { data: claim, error: claimError } = await db.from('job_contact_updates').update({ state: 'sending', attempts: update.attempts + 1, attempted_at: new Date().toISOString() }).eq('id', update.id).eq('state', 'pending').select('id').maybeSingle()
     if (claimError) throw claimError
     if (!claim) continue
@@ -32,6 +32,10 @@ export async function deliverJobContactUpdates(db: ReturnType<typeof createServi
         const { error } = await db.from('job_contact_updates').update({ state: 'skipped' }).eq('id', update.id)
         if (error) throw error
         skipped++; continue
+      }
+      if (!(await isWithinShopSendingHours(db))) {
+        await db.from('job_contact_updates').update({ state: 'pending', attempts: update.attempts }).eq('id', update.id).eq('state', 'sending')
+        break
       }
       attemptedSend = true
       const result = await sendSms(contact.phone, contactUpdateMessage(job, contact.unsubscribe_token))

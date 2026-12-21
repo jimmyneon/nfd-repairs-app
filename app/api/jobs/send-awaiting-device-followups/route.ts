@@ -4,7 +4,7 @@ import { isUkLandline } from '@/lib/landline-contact'
 import { londonNow, parseSpecialDates, specialFor, DAY_NAMES } from '@/lib/opening-hours'
 import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortHoursLink, shortTrackingLink } from '@/lib/utils'
-import { createServiceClient, isWithinUKSendingHours, sendSms } from '@/lib/resilience'
+import { createServiceClient, isWithinShopSendingHours, sendSms } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
 import { sendBookingExpiryNotices } from '@/lib/booking-expiry-notices'
 import { isAwaitingDeviceFollowupDue, parseOpeningHours } from '@/lib/awaiting-device-followup'
@@ -24,12 +24,12 @@ export async function GET(request: NextRequest) {
   const cronResponse = requireCronSecret(request)
   if (cronResponse) return cronResponse
 
-  if (!isWithinUKSendingHours()) {
+  if (!(await isWithinShopSendingHours())) {
     return NextResponse.json({
       success: true,
       skipped: true,
       count: 0,
-      message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
+      message: 'Automatic texts wait until the shop is open',
     })
   }
 
@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
     let noContact = 0
 
     for (const job of jobs || []) {
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       // The customer or staff may have paused the job since the list was fetched.
       const { data: current, error: currentError } = await supabase.from('jobs')
         .select('booking_keep_open_at, awaiting_device_followup_at, device_in_shop, status, status_changed_at, updated_at, created_at, customer_phone, customer_email, message_preference')
@@ -118,7 +118,7 @@ export async function GET(request: NextRequest) {
 
       // Atomically claim the one-off reminder; concurrent cron runs or a newly
       // paused booking cannot send a second message.
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       const { data: claimed, error: claimError } = await supabase
         .from('jobs')
         .update({ awaiting_device_followup_at: now.toISOString() })
@@ -131,12 +131,17 @@ export async function GET(request: NextRequest) {
         .maybeSingle()
       if (claimError || !claimed) continue
 
+      if (!(await isWithinShopSendingHours(supabase))) {
+        // No send attempted: release this run's claim so it can retry.
+        await supabase.from('jobs').update({ awaiting_device_followup_at: null }).eq('id', job.id).eq('awaiting_device_followup_at', now.toISOString())
+        break
+      }
+
       let smsOk = false
       let emailOk = false
 
       if (!useEmail && usableSms && phone) {
         try {
-          if (!isWithinUKSendingHours()) break
           const result = await sendSms(phone, smsBody)
           smsOk = result.ok
           if (smsOk) smsSent++

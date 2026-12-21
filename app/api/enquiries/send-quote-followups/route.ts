@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCronSecret } from '@/lib/api-auth'
-import { createServiceClient, isWithinUKSendingHours, sendSms } from '@/lib/resilience'
+import { createServiceClient, isWithinShopSendingHours, sendSms } from '@/lib/resilience'
 import { getFirstName, safeDeviceLabel } from '@/lib/sms-template'
 import { shortQuoteApprovalLink } from '@/lib/utils'
 import { generateQuoteActionToken, isQuoteActionTokenValid, quoteActionTokenExpiry } from '@/lib/job-utils'
 import { isQuoteFollowupDue, isShopOpenOnDate } from '@/lib/quote-followup'
+import { parseSpecialDates } from '@/lib/opening-hours'
 import { parseOpeningHours } from '@/lib/awaiting-device-followup'
 
 export const maxDuration = 300
@@ -13,28 +14,29 @@ export async function GET(request: NextRequest) {
   const cronResponse = requireCronSecret(request)
   if (cronResponse) return cronResponse
 
-  if (!isWithinUKSendingHours()) {
+  if (!(await isWithinShopSendingHours())) {
     return NextResponse.json({
       success: true,
       skipped: true,
       contacted: 0,
-      message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
+      message: 'Automatic texts wait until the shop is open',
     })
   }
 
   try {
     const supabase = createServiceClient()
 
-    const { data: hoursSetting } = await supabase
+    const { data: hoursSettings, error: hoursError } = await supabase
       .from('admin_settings')
-      .select('value')
-      .eq('key', 'opening_hours')
-      .maybeSingle()
+      .select('key,value')
+      .in('key', ['opening_hours', 'special_dates'])
 
-    const openingHours = parseOpeningHours(hoursSetting?.value)
+    if (hoursError) throw hoursError
+    const openingHours = parseOpeningHours(hoursSettings?.find(s => s.key === 'opening_hours')?.value)
+    const specials = parseSpecialDates(hoursSettings?.find(s => s.key === 'special_dates')?.value, '1900-01-01')
     const now = new Date()
 
-    if (!isShopOpenOnDate(openingHours, now)) {
+    if (!isShopOpenOnDate(openingHours, now, specials)) {
       return NextResponse.json({
         success: true,
         skipped: true,
@@ -63,7 +65,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to query quote follow-ups' }, { status: 500 })
     }
 
-    const eligible = (enquiries || []).filter(enquiry => isQuoteFollowupDue(enquiry, openingHours, now))
+    const eligible = (enquiries || []).filter(enquiry => isQuoteFollowupDue(enquiry, openingHours, now, specials))
 
     let contacted = 0
     let sent = 0
@@ -71,7 +73,7 @@ export async function GET(request: NextRequest) {
     const results: Array<Record<string, unknown>> = []
 
     for (let i = 0; i < eligible.length; i++) {
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       const enquiry = eligible[i]
       const firstName = getFirstName(enquiry.customer_name)
       const device = safeDeviceLabel(enquiry.device_make, enquiry.device_model)
@@ -108,7 +110,7 @@ NFD Repairs`
       let errorMessage: string | null = null
 
       try {
-        if (!isWithinUKSendingHours()) break
+        if (!(await isWithinShopSendingHours(supabase))) break
         const result = await sendSms(enquiry.customer_phone, smsBody)
         ok = result.ok
         queued = Boolean(result.queued)

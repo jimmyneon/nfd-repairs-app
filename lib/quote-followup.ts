@@ -1,4 +1,5 @@
-import { countTradingDaysAfter, OpeningHoursMap } from './awaiting-device-followup'
+import { countTradingDaysAfter, type OpeningHoursMap } from './awaiting-device-followup'
+import { londonNow, specialFor, type SpecialDate } from './opening-hours'
 
 export type QuoteFollowupEnquiry = {
   enquiry_type?: string | null
@@ -32,8 +33,11 @@ export function isKnownTestEnquiry(enquiry: QuoteFollowupEnquiry): boolean {
 
 export function isShopOpenOnDate(
   openingHours: OpeningHoursMap,
-  now = new Date()
+  now = new Date(),
+  specials: SpecialDate[] = []
 ): boolean {
+  const special = specialFor(specials, londonNow(now).date)
+  if (special) return !special.closed
   const weekday = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/London',
     weekday: 'long',
@@ -45,9 +49,10 @@ export function isShopOpenOnDate(
 export function isQuoteFollowupDue(
   enquiry: QuoteFollowupEnquiry,
   openingHours: OpeningHoursMap,
-  now = new Date()
+  now = new Date(),
+  specials: SpecialDate[] = []
 ): boolean {
-  if (!isShopOpenOnDate(openingHours, now)) return false
+  if (!isShopOpenOnDate(openingHours, now, specials)) return false
   if (enquiry.enquiry_type !== 'repair_quote') return false
   if (enquiry.status !== 'pending') return false
   if (enquiry.proceed_with_repair || enquiry.converted_to_job) return false
@@ -69,5 +74,5 @@ export function isQuoteFollowupDue(
   const ageDays = (now.getTime() - anchorDate.getTime()) / 86_400_000
   if (ageDays < 0 || ageDays > 21) return false
 
-  return countTradingDaysAfter(anchor, now, openingHours) >= 2
+  return countTradingDaysAfter(anchor, now, openingHours, specials) >= 2
 }

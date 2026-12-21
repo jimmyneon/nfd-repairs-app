@@ -3,7 +3,7 @@ import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-temp
 import { isUkLandline } from '@/lib/landline-contact'
 import { shortTrackingLink, shortHoursLink, repairPaymentLink } from '@/lib/utils'
 import { jobPaymentState } from '@/lib/job-payment-state'
-import { createServiceClient, supabaseRetry, sendSms, isSmsConfigured, isWithinUKSendingHours } from '@/lib/resilience'
+import { createServiceClient, supabaseRetry, sendSms, isSmsConfigured, isWithinShopSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
 import { sendEmail } from '@/lib/email'
 
@@ -36,10 +36,10 @@ export async function GET(request: NextRequest) {
     const supabase = createServiceClient()
 
     // Check sending hours (8am-8pm UK time)
-    if (!isWithinUKSendingHours()) {
+    if (!(await isWithinShopSendingHours(supabase))) {
       return NextResponse.json({
         success: true,
-        message: 'Automatic texts only send Monday–Saturday, 08:00–20:00 UK time',
+        message: 'Automatic texts wait until the shop is open',
         count: 0,
         skipped: true,
       })
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
     let disposalFlaggedCount = 0
 
     for (const job of jobs) {
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       // Calculate days in current status (use status_changed_at, fall back to created_at)
       const statusDate = job.status_changed_at || job.created_at
       if (!statusDate) continue
@@ -256,6 +256,7 @@ export async function GET(request: NextRequest) {
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#039;')
           const htmlBody = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;"><p style="white-space:pre-line;">${escapedBody}</p></div>`
+          if (!(await isWithinShopSendingHours(supabase))) break
           const emailResult = await sendEmail(job.customer_email, subject, htmlBody, smsBody)
           const deliveryStatus = emailResult.success ? 'SENT' : 'FAILED'
 
@@ -308,6 +309,9 @@ export async function GET(request: NextRequest) {
         continue
       }
 
+      // Leave the reminder due if the shop closed while rendering it.
+      if (!(await isWithinShopSendingHours(supabase))) break
+
       // Queue SMS
       const { data: smsLog, error: smsError } = await supabase
         .from('sms_logs')
@@ -341,7 +345,12 @@ export async function GET(request: NextRequest) {
       const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
       if (isSmsConfigured()) {
         try {
-          if (!isWithinUKSendingHours()) break
+          if (!(await isWithinShopSendingHours(supabase))) {
+            // This log was created above but never dispatched. Remove only this
+            // fresh unsent row; the reminder itself stays due for the next run.
+            await supabase.from('sms_logs').delete().eq('id', smsLog.id).eq('status', 'PENDING').is('sent_at', null)
+            break
+          }
           const smsResult = await sendSms(job.customer_phone, smsBody)
 
           const deliveryStatus = smsResult.ok

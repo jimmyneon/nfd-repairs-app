@@ -393,7 +393,28 @@ export function getUKHour(): number {
   return parseInt(ukTime, 10)
 }
 
-/** Automatic SMS window: Monday–Saturday, 08:00–20:00 Europe/London. */
+/**
+ * Scheduled/customer-queue SMS must follow the live shop calendar, including
+ * special date ranges and shortened hours. The database cron uses the same
+ * function. Fail closed on a missing/unavailable rule; never consume a send
+ * attempt just because settings cannot be read.
+ */
+export async function isWithinShopSendingHours(supabase?: SupabaseClient): Promise<boolean> {
+  try {
+    const db = supabase ?? createServiceClient({ noStore: true })
+    const { data, error } = await db.rpc('automatic_sms_allowed')
+    if (error) {
+      console.error('[sms-hours] Unable to check shop sending hours:', error.message)
+      return false
+    }
+    return data === true
+  } catch (error) {
+    console.error('[sms-hours] Unable to check shop sending hours:', error)
+    return false
+  }
+}
+
+/** Legacy clock-only window, for non-dispatch scheduling calculations. */
 export function isWithinUKSendingHours(now = new Date()): boolean {
   if (!Number.isFinite(now.getTime())) return false
   const parts = new Intl.DateTimeFormat('en-GB', {

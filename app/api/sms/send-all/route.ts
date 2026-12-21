@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServiceClient, supabaseRetry, sendSms, isWithinUKSendingHours } from '@/lib/resilience'
+import { createServiceClient, supabaseRetry, sendSms, isWithinShopSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
 import { deliverJobContactUpdates } from '@/lib/job-contact-updates'
 
@@ -42,8 +42,8 @@ export async function GET(request: NextRequest) {
     }
 
     // Automatic queue retries must obey the same window as reminders.
-    if (!isWithinUKSendingHours()) {
-      return NextResponse.json({ success: true, message: 'Automatic texts wait until Monday–Saturday, 08:00–20:00 UK time.', sent: 0, skipped: true })
+    if (!(await isWithinShopSendingHours(supabase))) {
+      return NextResponse.json({ success: true, message: 'Automatic texts wait until the shop is open.', sent: 0, skipped: true })
     }
 
     // Keep secondary recipients in a separate outbox from the owner's retry queue.
@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
     let failedCount = 0
 
     for (let i = 0; i < pendingSms.length; i++) {
-      if (!isWithinUKSendingHours()) break
+      if (!(await isWithinShopSendingHours(supabase))) break
       const smsLog = pendingSms[i]
 
       // Dead-letter: if retry_count >= 10, mark as permanently failed
@@ -153,7 +153,7 @@ export async function GET(request: NextRequest) {
       try {
         console.log(`Sending SMS ${i + 1}/${pendingSms.length} - log ${smsLog.id} to ${smsLog.jobs.customer_phone}`)
 
-        if (!isWithinUKSendingHours()) break
+        if (!(await isWithinShopSendingHours(supabase))) break
         const smsResult = await sendSms(smsLog.jobs.customer_phone, smsLog.body_rendered)
 
         if (smsResult.ok) {

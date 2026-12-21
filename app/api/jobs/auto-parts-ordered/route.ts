@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { shortTrackingLink } from '@/lib/utils'
-import { sendSms, isSmsConfigured, isWithinUKSendingHours } from '@/lib/resilience'
+import { sendSms, isSmsConfigured, isWithinShopSendingHours } from '@/lib/resilience'
 import { sendEmail } from '@/lib/email'
 
 export const maxDuration = 300;
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (!isWithinUKSendingHours()) return NextResponse.json({ success: true, skipped: true, autoChanged: 0, reassuranceSent: 0, message: 'Automatic texts wait until Monday–Saturday, 08:00–20:00 UK time.' })
+    if (!(await isWithinShopSendingHours(supabase))) return NextResponse.json({ success: true, skipped: true, autoChanged: 0, reassuranceSent: 0, message: 'Automatic texts wait until the shop is open.' })
 
     const now = new Date()
     const appUrl = 'https://nfd-repairs-app.vercel.app'
@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
 
     if (pendingPartsJobs && pendingPartsJobs.length > 0) {
       for (const job of pendingPartsJobs) {
-        if (!isWithinUKSendingHours()) break
+        if (!(await isWithinShopSendingHours(supabase))) break
         // Skip AWAITING_DEPOSIT jobs where the deposit hasn't been paid yet.
         // Parts should not be ordered until the customer has paid the deposit.
         if (job.status === 'AWAITING_DEPOSIT' && !job.deposit_received) {
@@ -136,12 +136,12 @@ export async function GET(request: NextRequest) {
     // 2. REASSURANCE SMS: 3+ days in PARTS_ORDERED
     // ============================================
     // Check sending hours (8am-8pm) for reassurance SMS
-    if (!isWithinUKSendingHours()) {
+    if (!(await isWithinShopSendingHours(supabase))) {
       return NextResponse.json({
         success: true,
         autoChanged: autoChangedCount,
         reassuranceSent: 0,
-        message: 'Outside sending hours for reassurance SMS (8am-8pm)',
+        message: 'Outside shop sending hours',
         results,
       })
     }
@@ -219,7 +219,7 @@ export async function GET(request: NextRequest) {
 
           if (hasPhone && isSmsConfigured()) {
             try {
-              if (!isWithinUKSendingHours()) break
+              if (!(await isWithinShopSendingHours(supabase))) break
               const smsResponse = await sendSms(job.customer_phone, smsBody)
               const deliveryStatus = smsResponse.ok ? 'SENT' : 'FAILED'
 
