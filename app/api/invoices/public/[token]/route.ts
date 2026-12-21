@@ -7,6 +7,7 @@ import {
   withInvoicePayments,
 } from '@/lib/invoice-service'
 export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
 export async function GET(
   request: NextRequest,
   { params }: { params: { token: string } },
@@ -25,10 +26,10 @@ export async function GET(
         { error: 'Invalid invoice link.' },
         { status: 404, headers: invoiceHeaders },
       )
-    const db = createServiceClient(),
+    const db = createServiceClient({ noStore: true }),
       { data, error } = await db
         .from('billing_invoices')
-        .select('*')
+        .select('id, number, status, payload, job_id, paid_pence, series_id, occurrence_date, sent_at, created_at')
         .eq('public_token', params.token)
         .neq('status', 'draft')
         .maybeSingle()
@@ -38,7 +39,7 @@ export async function GET(
         { error: 'Invoice not found.' },
         { status: 404, headers: invoiceHeaders },
       )
-    return await invoiceResponse(request, await withInvoicePayments(db, data))
+    return await invoiceResponse(request, await withInvoicePayments(db, { ...data, email_error: null }))
   } catch {
     return NextResponse.json(
       { error: 'Invoice unavailable. Please contact us for a copy.' },

@@ -8,6 +8,7 @@ import {
   loadInvoice,
 } from '@/lib/invoice-service'
 export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
 export async function GET(
   request: NextRequest,
   { params }: { params: { token: string } },
@@ -26,7 +27,7 @@ export async function GET(
         { error: 'Invalid tracking link.' },
         { status: 404, headers: invoiceHeaders },
       )
-    const db = createServiceClient(),
+    const db = createServiceClient({ noStore: true }),
       { data: job, error } = await db
         .from('jobs')
         .select('id')

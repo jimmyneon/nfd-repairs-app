@@ -4,6 +4,7 @@ import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { invoiceHeaders } from '@/lib/invoice-service'
 
 export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
 
 // Short invoice link: nfdr.uk/i/<code> where the code is a prefix of the
 // invoice's public_token. Same pattern as /t/ for tracking — the short code
@@ -25,7 +26,7 @@ export async function GET(
         { error: 'Invalid invoice link.' },
         { status: 404, headers: invoiceHeaders },
       )
-    const supabase = createServiceClient()
+    const supabase = createServiceClient({ noStore: true })
     const { data, error } = await supabase
       .from('billing_invoices')
       .select('public_token')
@@ -45,6 +46,8 @@ export async function GET(
       request.url,
     )
     target.searchParams.set('format', 'html')
+    // A new navigation URL prevents previously opened invoice documents from being restored.
+    target.searchParams.set('fresh', Date.now().toString())
     return NextResponse.redirect(target, { headers: invoiceHeaders })
   } catch {
     return NextResponse.json(
