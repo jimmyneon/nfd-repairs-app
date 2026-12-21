@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 const m = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, calls: [] as any[], errorTable: '', allowed: true, client: vi.fn(), send: vi.fn(), rpc: vi.fn(), auth: vi.fn(), hours: true }))
-vi.mock('@/lib/resilience', async () => ({ ...await vi.importActual<any>('@/lib/resilience'), createServiceClient: m.client, sendSms: m.send, isWithinUKSendingHours: () => m.hours }))
+vi.mock('@/lib/resilience', async () => ({ ...await vi.importActual<any>('@/lib/resilience'), createServiceClient: m.client, sendSms: m.send, isWithinShopSendingHours: async () => m.hours }))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: async () => ({ allowed: m.allowed }), getClientIP: () => 'test' }))
 vi.mock('@/lib/api-auth', () => ({ requireStaffUser: m.auth }))
 import { GET as aftercare, POST as report } from '@/app/api/tracking/[token]/aftercare/route'

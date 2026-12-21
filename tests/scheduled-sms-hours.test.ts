@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isWithinShopSendingHours } from './resilience'
-import { isQuoteFollowupDue, isShopOpenOnDate } from './quote-followup'
-import { FALLBACK_HOURS, parseSpecialDates } from './opening-hours'
+import { isWithinShopSendingHours } from '@/lib/resilience'
+import { isQuoteFollowupDue, isShopOpenOnDate } from '@/lib/quote-followup'
+import { FALLBACK_HOURS, parseSpecialDates } from '@/lib/opening-hours'
 
 describe('scheduled customer SMS hours', () => {
   it.each([true, false, null])('honours the live database result %s', async data => {

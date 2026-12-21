@@ -13,7 +13,7 @@ vi.mock('@/lib/resilience', () => ({
   createServiceClient: mocks.createClient,
   supabaseRetry: (operation: () => unknown) => operation(),
   sendViaMacroDroid: mocks.sendSms,
-  isWithinUKSendingHours: () => true,
+  isWithinShopSendingHours: async () => true,
 }))
 
 import { GET, POST } from '@/app/api/jobs/send-collection-sms/route'

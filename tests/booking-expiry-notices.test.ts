@@ -4,7 +4,7 @@ const transport = vi.hoisted(() => ({
   sms: vi.fn(), email: vi.fn(),
 }))
 vi.mock('@/lib/resilience', () => ({
-  isWithinUKSendingHours: () => true,
+  isWithinShopSendingHours: async () => true,
   sendSms: transport.sms,
 }))
 vi.mock('@/lib/email', () => ({ sendEmail: transport.email }))
