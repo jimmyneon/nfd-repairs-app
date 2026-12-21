@@ -1,7 +1,7 @@
 'use client'
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronDown, Shield } from 'lucide-react'
+import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronRight, Shield } from 'lucide-react'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import LandlineConsent from '@/components/LandlineConsent'
 import { bookingPhoneError, isUkLandline, isForeignContactNumber, normaliseUkContactNumber, landlineConsentMessage } from '@/lib/landline-contact'
@@ -14,8 +14,6 @@ function CustomerConfirmContent() {
   const [customerPhone, setCustomerPhone] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
   const [devicePassword, setDevicePassword] = useState('')
-  const [passwordNA, setPasswordNA] = useState(false)
-  const [passcodeMethod, setPasscodeMethod] = useState('provided')
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [repairAgreementAccepted, setRepairAgreementAccepted] = useState(false)
   const [marketingOptIn, setMarketingOptIn] = useState(false)
@@ -31,6 +29,26 @@ function CustomerConfirmContent() {
   const [showValidationSummary, setShowValidationSummary] = useState(false)
   const [currentStep, setCurrentStep] = useState(0)
   const [editingField, setEditingField] = useState<string | null>(null)
+  const [keyboardInset, setKeyboardInset] = useState(0)
+
+  // Mobile keyboards can shrink the visual viewport without resizing the layout.
+  // Keep navigation above the keyboard rather than below the visible screen.
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const update = () => {
+      setKeyboardInset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop))
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
 
   // Get job data from URL params
   const jobId = searchParams.get('jobId') // For completing onboarding on existing job
@@ -63,8 +81,7 @@ function CustomerConfirmContent() {
           if (saved.customerName) setCustomerName(saved.customerName)
           if (saved.customerPhone) setCustomerPhone(saved.customerPhone)
           if (saved.customerEmail) setCustomerEmail(saved.customerEmail)
-          if (saved.devicePassword) setDevicePassword(saved.devicePassword)
-          if (saved.passcodeMethod) setPasscodeMethod(saved.passcodeMethod)
+          if (saved.devicePassword && (!saved.passcodeMethod || saved.passcodeMethod === 'provided')) setDevicePassword(saved.devicePassword)
           if (saved.currentStep !== undefined) setCurrentStep(saved.currentStep)
         } catch (e) {
           // Ignore parse errors
@@ -98,11 +115,10 @@ function CustomerConfirmContent() {
         customerPhone,
         customerEmail,
         devicePassword,
-        passcodeMethod,
         currentStep,
       }))
     }
-  }, [customerName, customerPhone, customerEmail, devicePassword, passcodeMethod, currentStep])
+  }, [customerName, customerPhone, customerEmail, devicePassword, currentStep])
 
   const isSmallDevice = ['phone', 'tablet', 'watch'].includes(jobData.device_type)
   const diagnosticFee = isSmallDevice ? '£20' : '£40'
@@ -243,10 +259,10 @@ function CustomerConfirmContent() {
         quoted_price: jobData.is_warranty ? 0 : finalPrice,
         requires_parts_order: jobData.requires_parts_order,
         source: 'staff_manual',
-        device_password: (passwordNA || passcodeMethod !== 'provided') ? null : devicePassword.trim(),
-        password_not_applicable: passwordNA || passcodeMethod === 'not_applicable',
+        device_password: passcodeRequired ? devicePassword.trim() || null : null,
+        password_not_applicable: false,
         passcode_requirement: jobData.passcode_requirement,
-        passcode_method: passcodeMethod,
+        passcode_method: passcodeRequired && devicePassword.trim() ? 'provided' : null,
         customer_signature: null,
         terms_accepted: true,
         marketing_opt_in: marketingOptIn,
@@ -260,7 +276,6 @@ function CustomerConfirmContent() {
         skip_sms: overrideOptions?.skip_initial_sms || false,
       }
 
-      console.log('🔍 Submitting job with payload:', payload)
       console.log('🔍 Required fields check:', {
         customer_name: payload.customer_name,
         customer_phone: payload.customer_phone,
@@ -410,11 +425,11 @@ function CustomerConfirmContent() {
 
         {/* Step 0: Full Name */}
         {currentStep === 0 && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-4 sm:p-6">
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
               What's your full name?
             </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">
               We need this for your repair booking
             </p>
             <input
@@ -434,6 +449,7 @@ function CustomerConfirmContent() {
                 nameStepError ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 dark:border-gray-600 focus:ring-primary'
               }`}
               placeholder="Enter your full name"
+              enterKeyHint="next"
               autoFocus
             />
             {nameStepError && (
@@ -442,23 +458,16 @@ function CustomerConfirmContent() {
                 {nameStepError}
               </p>
             )}
-            <button
-              onClick={goNext}
-              className="w-full mt-6 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2"
-            >
-              Next
-              <ChevronDown className="h-5 w-5" />
-            </button>
           </div>
         )}
 
         {/* Step 1: Phone Number */}
         {currentStep === 1 && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-4 sm:p-6">
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
               What's your mobile or home phone number?
             </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">
               Mobile numbers receive text updates; home phones receive essential calls only.
             </p>
             <input
@@ -475,6 +484,7 @@ function CustomerConfirmContent() {
                 validationErrors.customerPhone ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 dark:border-gray-600 focus:ring-primary'
               }`}
               placeholder="07410 123 456"
+              enterKeyHint="next"
               autoFocus
             />
             {validationErrors.customerPhone && (
@@ -490,16 +500,12 @@ function CustomerConfirmContent() {
               </div>
             )}
             {isLandline && <LandlineConsent checked={landlineAccepted} onChange={setLandlineAccepted} error={validationErrors.landline} />}
-            <div className="flex gap-3 mt-6">
-              <button onClick={goBack} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
-              <button onClick={goNext} className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2">Next <ChevronDown className="h-5 w-5" /></button>
-            </div>
           </div>
         )}
 
         {/* Step 2: Email */}
         {currentStep === 2 && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-4 sm:p-6">
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-1">
               {isForeignNumber ? "Email address" : "Email (optional)"}
             </h2>
@@ -513,53 +519,55 @@ function CustomerConfirmContent() {
               onKeyDown={(e) => { if (e.key === 'Enter') goNext() }}
               className={`w-full px-4 py-4 text-xl border-2 rounded-xl focus:outline-none focus:ring-2 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white ${validationErrors.customerEmail ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 dark:border-gray-600 focus:ring-primary'}`}
               placeholder="your@email.com"
+              enterKeyHint="next"
               autoFocus
             />
             {validationErrors.customerEmail && (
               <p className="mt-2 text-sm text-red-600 dark:text-red-400 flex items-center gap-1"><AlertCircle className="h-4 w-4" />{validationErrors.customerEmail}</p>
             )}
-            <div className="flex gap-3 mt-6">
-              <button onClick={goBack} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
-              {!isForeignNumber && <button onClick={() => { setCustomerEmail(''); goNext() }} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Skip</button>}
-              <button onClick={goNext} className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2">Next <ChevronDown className="h-5 w-5" /></button>
-            </div>
           </div>
         )}
 
         {/* Step 3: Passcode */}
         {currentStep === 3 && passcodeRequired && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Device Passcode</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">We need this to test your device after repair</p>
-            <div className="bg-blue-50 dark:bg-blue-900/20 border-2 border-blue-200 dark:border-blue-800 rounded-xl p-3 mb-4">
-              <p className="text-xs text-blue-800 dark:text-blue-200">Stored securely, deleted 7 days after repair.</p>
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-4 sm:p-6">
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Device password or passcode</h2>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">We use this to test your device after repair.</p>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                aria-label="Device password or passcode"
+                value={devicePassword}
+                onChange={(e) => setDevicePassword(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') goNext() }}
+                autoComplete="off"
+                className="w-full px-4 py-3 pr-12 border-2 border-gray-300 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-lg font-mono"
+                placeholder="Enter password or passcode"
+                enterKeyHint="next"
+                autoFocus
+              />
+              <button type="button" aria-label={showPassword ? 'Hide passcode' : 'Show passcode'} onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 dark:text-gray-400">{showPassword ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}</button>
             </div>
-            <div className="space-y-3">
-              <label className={`flex items-start space-x-3 p-4 border-2 rounded-xl cursor-pointer transition-colors ${passcodeMethod === 'provided' ? 'border-primary bg-primary/5' : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>
-                <input type="radio" name="passcode_method" value="provided" checked={passcodeMethod === 'provided'} onChange={(e) => { setPasscodeMethod(e.target.value); setPasswordNA(false) }} className="w-5 h-5 text-primary focus:ring-primary mt-0.5" />
-                <div className="flex-1">
-                  <div className="font-semibold text-gray-900 dark:text-white flex items-center gap-2"><Lock className="h-5 w-5" /> Provide passcode now</div>
-                  {passcodeMethod === 'provided' && (
-                    <div className="mt-3 relative">
-                      <input type={showPassword ? "text" : "password"} value={devicePassword} onChange={(e) => setDevicePassword(e.target.value)} className="w-full px-4 py-3 pr-12 border-2 border-gray-300 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-lg font-mono" placeholder="Enter passcode" autoFocus />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 dark:text-gray-400">{showPassword ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}</button>
-                    </div>
-                  )}
-                </div>
-              </label>
-              <label className={`flex items-start space-x-3 p-4 border-2 rounded-xl cursor-pointer transition-colors ${passcodeMethod === 'send_link' ? 'border-primary bg-primary/5' : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>
-                <input type="radio" name="passcode_method" value="send_link" checked={passcodeMethod === 'send_link'} onChange={(e) => { setPasscodeMethod(e.target.value); setPasswordNA(false) }} className="w-5 h-5 text-primary focus:ring-primary mt-0.5" />
-                <div>
-                  <div className="font-semibold text-gray-900 dark:text-white">Send me a link later</div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">We will text a secure link to enter it</div>
-                </div>
-              </label>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={goBack} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
-              <button onClick={goNext} className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2">Next <ChevronDown className="h-5 w-5" /></button>
-            </div>
+            <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">Can't provide it now? Leave this blank and continue.</p>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Stored securely, deleted 7 days after repair.</p>
           </div>
+        )}
+
+        {currentStep < summaryStep && (
+          <>
+            <div aria-hidden="true" className={keyboardInset > 0 ? 'h-24' : 'h-24 md:hidden [@media(max-height:600px)]:!block'} />
+            <div
+              data-testid="wizard-navigation"
+              style={{ bottom: keyboardInset }}
+              className={`fixed inset-x-0 z-40 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 shadow-lg ${keyboardInset > 0 ? '' : 'md:static md:mt-3 md:rounded-xl md:border [@media(max-height:600px)]:!fixed'}`}
+            >
+              <div className="flex gap-2 max-w-2xl mx-auto">
+                {currentStep > 0 && <button type="button" onClick={goBack} className="px-4 py-3 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl active:scale-95">Back</button>}
+                {currentStep === 2 && !isForeignNumber && <button type="button" onClick={() => { setCustomerEmail(''); goNext() }} className="px-4 py-3 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl active:scale-95">Skip</button>}
+                <button type="button" onClick={goNext} className="flex-1 min-h-[48px] bg-primary hover:bg-primary-dark text-white font-bold px-3 py-3 rounded-xl text-lg active:scale-95 flex items-center justify-center gap-2">Continue <ChevronRight className="h-5 w-5" /></button>
+              </div>
+            </div>
+          </>
         )}
 
         {/* Final Step: Summary + Terms + Confirm */}
@@ -596,25 +604,16 @@ function CustomerConfirmContent() {
                 <div className="px-4 py-3 border-2 border-gray-200 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-700">
                   <div className="flex items-center justify-between">
                     <span className="text-lg text-gray-900 dark:text-white">
-                      {passcodeMethod === 'send_link' ? 'Passcode: link to be sent' : devicePassword ? 'Passcode: provided' : 'Passcode: not set'}
+                      {devicePassword.trim() ? 'Passcode: provided' : 'Passcode: not provided'}
                     </span>
                     <button onClick={() => setEditingField(editingField === 'passcode' ? null : 'passcode')} className="text-sm text-primary font-semibold">
                       {editingField === 'passcode' ? 'Done' : 'Change'}
                     </button>
                   </div>
                   {editingField === 'passcode' && (
-                    <div className="mt-3 space-y-2">
-                      <label className="flex items-center gap-2 text-sm cursor-pointer">
-                        <input type="radio" name="passcode_summary" checked={passcodeMethod === 'provided'} onChange={() => { setPasscodeMethod('provided'); setPasswordNA(false) }} className="w-4 h-4 text-primary" />
-                        <span>Provide now</span>
-                      </label>
-                      {passcodeMethod === 'provided' && (
-                        <input type={showPassword ? "text" : "password"} value={devicePassword} onChange={(e) => setDevicePassword(e.target.value)} className="w-full px-3 py-2 border-2 border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono" placeholder="Enter passcode" autoFocus />
-                      )}
-                      <label className="flex items-center gap-2 text-sm cursor-pointer">
-                        <input type="radio" name="passcode_summary" checked={passcodeMethod === 'send_link'} onChange={() => { setPasscodeMethod('send_link'); setPasswordNA(false) }} className="w-4 h-4 text-primary" />
-                        <span>Send link later</span>
-                      </label>
+                    <div className="mt-3">
+                      <input type="password" aria-label="Device password or passcode" value={devicePassword} onChange={(e) => setDevicePassword(e.target.value)} autoComplete="off" className="w-full px-3 py-2 border-2 border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono" placeholder="Enter password or passcode" />
+                      <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">Leave blank if you can't provide it now.</p>
                     </div>
                   )}
                 </div>
@@ -719,9 +718,9 @@ function CustomerConfirmContent() {
                     <span className="truncate">{customerEmail || 'Email (optional)'}</span>
                   </div>
                   {passcodeRequired && (
-                    <div className={`flex items-center gap-2 text-sm ${devicePassword || passcodeMethod === 'send_link' ? 'text-gray-900 dark:text-white' : 'text-gray-300 dark:text-gray-600'}`}>
-                      <CheckCircle className={`h-4 w-4 flex-shrink-0 ${devicePassword || passcodeMethod === 'send_link' ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`} />
-                      <span className="truncate">{devicePassword ? 'Passcode set' : passcodeMethod === 'send_link' ? 'Link to be sent' : 'Passcode'}</span>
+                    <div className={`flex items-center gap-2 text-sm ${devicePassword.trim() ? 'text-gray-900 dark:text-white' : 'text-gray-300 dark:text-gray-600'}`}>
+                      <CheckCircle className={`h-4 w-4 flex-shrink-0 ${devicePassword.trim() ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`} />
+                      <span className="truncate">{devicePassword.trim() ? 'Passcode set' : 'Passcode not provided'}</span>
                     </div>
                   )}
                 </div>

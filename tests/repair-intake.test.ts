@@ -33,7 +33,7 @@ const storage = (map: Map<string, string>) => ({
 })
 const text = (node: any): string => typeof node === 'string' ? node : (node?.children || []).map(text).join('')
 const button = (label: string) => {
-  const result = root!.root.findAllByType('button').find(node => text(node) === label || node.props['aria-label'] === label)
+  const result = root!.root.findAllByType('button').find(node => text(node).trim() === label || node.props['aria-label'] === label)
   if (!result) throw Error('Missing button: ' + label)
   return result
 }
@@ -293,6 +293,63 @@ describe('customer-screen handover', () => {
     const agreement = root!.root.findAllByType('input').filter(node => node.props.type === 'checkbox')
     expect(agreement.length).toBeGreaterThan(0)
     expect(agreement.every(node => !node.props.checked)).toBe(true)
+  })
+})
+
+describe('customer passcode step', () => {
+  const mountPasscode = async (saved: Record<string, unknown> = {}) => {
+    mocks.query = 'passcode_requirement=required&device_type=phone'
+    session.set('customer_confirm_wizard', JSON.stringify({
+      customerName: 'Test Customer', customerPhone: '07123456789', currentStep: 3, ...saved,
+    }))
+    await act(async () => { root = TestRenderer.create(React.createElement(CustomerConfirmPage)) })
+  }
+
+  it('allows leaving a passcode blank without sending a link or marking it N/A', async () => {
+    const fetchJob = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ job_ref: 'TEST' }) })
+    vi.stubGlobal('fetch', fetchJob)
+    await mountPasscode()
+    expect(root!.root.findAllByType('input').filter(node => node.props.type === 'radio')).toHaveLength(0)
+    expect(text(root!.toJSON())).toContain('Leave this blank and continue.')
+    await click('Continue')
+    expect(text(root!.toJSON())).toContain('Passcode: not provided')
+    await click('Change')
+    expect(root!.root.findAllByType('input').filter(node => node.props.type === 'radio')).toHaveLength(0)
+    const agreement = root!.root.findAllByType('input').find(node => node.props.type === 'checkbox')!
+    await act(async () => agreement.props.onChange({ target: { checked: true } }))
+    await click('Confirm Booking')
+    expect(fetchJob).toHaveBeenCalledTimes(1)
+    const [url, options] = fetchJob.mock.calls[0]
+    expect(url).toBe('/api/jobs/create-v3')
+    expect(JSON.parse(options.body)).toMatchObject({ device_password: null, password_not_applicable: false, passcode_method: null })
+  })
+
+  it('saves an entered passcode and discards obsolete send-link selections', async () => {
+    const fetchJob = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ job_ref: 'TEST' }) })
+    vi.stubGlobal('fetch', fetchJob)
+    await mountPasscode({ passcodeMethod: 'send_link', devicePassword: 'old' })
+    const input = root!.root.findByProps({ 'aria-label': 'Device password or passcode' })
+    expect(input.props.value).toBe('')
+    await act(async () => input.props.onChange({ target: { value: '1234' } }))
+    await click('Continue')
+    expect(text(root!.toJSON())).toContain('Passcode: provided')
+    const agreement = root!.root.findAllByType('input').find(node => node.props.type === 'checkbox')!
+    await act(async () => agreement.props.onChange({ target: { checked: true } }))
+    await click('Confirm Booking')
+    expect(JSON.parse(fetchJob.mock.calls[0][1].body)).toMatchObject({ device_password: '1234', password_not_applicable: false, passcode_method: 'provided' })
+  })
+
+  it('moves the Continue control above the keyboard and restores its position on close', async () => {
+    const callbacks: Record<string, () => void> = {}
+    const viewport = { height: 450, offsetTop: 20, addEventListener: (name: string, cb: () => void) => { callbacks[name] = cb }, removeEventListener: vi.fn() }
+    Object.assign(window, { innerHeight: 800, visualViewport: viewport })
+    await mountPasscode()
+    const nav = () => root!.root.findByProps({ 'data-testid': 'wizard-navigation' })
+    expect(nav().props.style.bottom).toBe(330)
+    expect(nav().props.className).not.toContain('md:static')
+    viewport.height = 800; viewport.offsetTop = 0
+    await act(async () => callbacks.resize())
+    expect(nav().props.style.bottom).toBe(0)
   })
 })
 
