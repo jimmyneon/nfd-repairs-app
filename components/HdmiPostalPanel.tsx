@@ -1,4 +1,5 @@
 'use client'
+import PostalReviewModeration from './PostalReviewModeration'
 
 import { useEffect, useState } from 'react'
 import { PoundSterling, RotateCcw, AlertTriangle, Package, Truck, ExternalLink, Printer } from 'lucide-react'
@@ -428,6 +429,8 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
           </p>
         )}
       </div>
+
+      {info.dispatched_at && <PostalReviewModeration jobId={jobId} />}
 
       {message && (
         <p className={`text-xs text-center font-semibold ${message.ok ? 'text-green-600' : 'text-red-600'}`}>
