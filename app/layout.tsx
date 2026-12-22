@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { Providers } from './providers'
 import PwaInstallPrompt from '@/components/PwaInstallPrompt'
+import RepairPhotoUploadQueue from '@/components/RepairPhotoUploadQueue'
 import AppUpdateBanner from '@/components/AppUpdateBanner'
 
 export const metadata: Metadata = {
@@ -34,6 +35,7 @@ export default function RootLayout({
         <Providers>{children}</Providers>
         <PwaInstallPrompt />
         <AppUpdateBanner />
+        <RepairPhotoUploadQueue />
       </body>
     </html>
   )

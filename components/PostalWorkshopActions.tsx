@@ -5,6 +5,7 @@ import { ChevronRight, ClipboardCheck, Wrench, CheckCircle, Truck, Package } fro
 import type { JobStatus } from '@/lib/types-v3'
 import PostalIncomingInspection from './PostalIncomingInspection'
 import PostalStagePhotos from './PostalStagePhotos'
+import {subscribeRepairPhotoQueue} from '@/lib/repair-photo-queue'
 import SlideUpPanel from './SlideUpPanel'
 import { postalWorkshopNextAction, type PostalEvidence } from '@/lib/postal-repair'
 
@@ -43,6 +44,8 @@ export default function PostalWorkshopActions({jobId, refreshKey, status, action
     const poll = status === 'READY_TO_COLLECT' ? setInterval(load, 20000) : null
     return () => { controller.abort(); if (poll) clearInterval(poll) }
   }, [jobId, status, refreshKey, retry])
+
+  useEffect(()=>subscribeRepairPhotoQueue(event=>{if(event.detail.jobId===jobId&&event.detail.saved)setRetry(x=>x+1)}),[jobId])
 
   // After the existing status confirmation, open the inspection automatically.
   // Dismissing a sheet keeps its in-progress form and queued photos mounted.

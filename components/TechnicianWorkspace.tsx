@@ -11,6 +11,7 @@ import CustomerNotesEditor from './CustomerNotesEditor'
 import WorkEntryView from './WorkEntryView'
 import { isPostalRepair } from '@/lib/postal-repair'
 import { prepareRepairPhoto } from '@/lib/repair-photo'
+import { queueRepairPhotos, subscribeRepairPhotoQueue } from '@/lib/repair-photo-queue'
 type StaffEntry = WorkEntry & { photoPath: string | null }
 export default function TechnicianWorkspace({
   job,
@@ -65,6 +66,12 @@ export default function TechnicianWorkspace({
       live = false
     }
   }, [load])
+  useEffect(() => {
+    if (!postal) return
+    return subscribeRepairPhotoQueue(event => {
+      if (event.detail.jobId === job.id && event.detail.saved) void load().catch(e => setError(e.message))
+    })
+  }, [postal, job.id, load])
   const reset = () => {
     if (photoInput.current) photoInput.current.value = ''
     setBody('')
@@ -81,6 +88,12 @@ export default function TechnicianWorkspace({
     setError('')
     setMessage('')
     try {
+      if (postal && photo && !editing) {
+        await queueRepairPhotos(job.id, category, [photo], body)
+        reset()
+        setMessage('Photo saved locally. Uploading privately in the background; you can leave this screen.')
+        return
+      }
       if (photo && !photoPath.current) {
         const form = new FormData()
         form.set('photo', await prepareRepairPhoto(photo))
@@ -345,7 +358,7 @@ export default function TechnicianWorkspace({
                 onClick={() => visibility(entry)}
                 className="rounded-lg border border-primary px-3 py-3 text-sm font-bold text-primary disabled:opacity-50"
               >
-                {entry.published_at ? 'Keep private' : postal ? 'Select as customer proof photo' : 'Share with customer'}
+                {entry.published_at ? 'Keep private' : postal ? 'Show to customer — select proof photo' : 'Share with customer'}
               </button>}
               <button
                 type="button"
