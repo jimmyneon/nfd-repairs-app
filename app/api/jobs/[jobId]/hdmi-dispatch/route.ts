@@ -34,6 +34,15 @@ export async function POST(
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
+  if (body?.recordConfirmedAddress === true) {
+    const {address,town,postcode,evidence,confirmed}=body
+    if(confirmed!==true||![address,town,postcode,evidence].every(x=>typeof x==='string'&&x.trim()))return NextResponse.json({error:'Enter the address and written authorisation evidence'},{status:400})
+    const {data,error}=await supabase.rpc('hdmi_staff_confirm_return_address',{
+      p_booking:booking.id,p_address:address.trim(),p_town:town.trim(),p_postcode:postcode.toUpperCase().replace(/\s/g,'').replace(/(.{3})$/,' $1'),p_actor:user.email,p_evidence:evidence.trim()
+    })
+    if(error||!data)return NextResponse.json({error:'Address not saved — check the address, evidence and whether postage is already locked'},{status:409})
+    return NextResponse.json({saved:true})
+  }
   if (body?.lockReturnAddress === true) {
     // Freeze the address before a staff member buys an external label.
     const { data: locked, error: lockError } = await supabase.from('hdmi_bookings')
