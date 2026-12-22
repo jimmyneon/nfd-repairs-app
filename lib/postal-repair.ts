@@ -22,7 +22,8 @@ export function postalCustomerTrackingUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null
   try {
     const url = new URL(value)
-    return url.origin === 'https://ps5hdmirepair.co.uk' && /^\\/track\\/[^/]+$/.test(url.pathname) && !url.username && !url.password ? value : null
+    const path = url.pathname.split('/')
+    return url.origin === 'https://ps5hdmirepair.co.uk' && path.length === 3 && path[1] === 'track' && !!path[2] && !url.username && !url.password ? value : null
   } catch { return null }
 }
 
