@@ -22,7 +22,7 @@ export async function GET(
   if (staffError || !staff) return NextResponse.json({error:'Staff access required'},{status:403})
   const { data: booking, error } = await supabase
     .from('hdmi_bookings')
-    .select('id,reference,model,shipping,return_service,name,phone,email,address,town,postcode,total_pence,paid_pence,cancelled_at,dispatched_at,testing_completed_at,carrier,carrier_tracking,carrier_url,inbound_label,inbound_slug,inbound_service_name,return_service_name,early_start,created_at')
+    .select('id,reference,model,shipping,return_service,name,phone,email,address,town,postcode,total_pence,paid_pence,cancelled_at,dispatched_at,testing_completed_at,carrier,carrier_tracking,carrier_url,inbound_label,inbound_slug,inbound_service_name,return_service_name,early_start,created_at,return_address_locked_at')
     .eq('job_id', params.jobId)
     .maybeSingle()
 
@@ -76,6 +76,7 @@ export async function GET(
     address: booking.address,
     town: booking.town,
     postcode: booking.postcode,
+    return_address_locked_at: booking.return_address_locked_at,
     total_pence: booking.total_pence,
     paid_pence: booking.paid_pence,
     refundable_pence: refundable,
