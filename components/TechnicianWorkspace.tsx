@@ -10,34 +10,8 @@ import DiagnosticReportEditor from './DiagnosticReportEditor'
 import CustomerNotesEditor from './CustomerNotesEditor'
 import WorkEntryView from './WorkEntryView'
 import { isPostalRepair } from '@/lib/postal-repair'
+import { prepareRepairPhoto } from '@/lib/repair-photo'
 type StaffEntry = WorkEntry & { photoPath: string | null }
-async function preparePhoto(file: File) {
-  if (
-    !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
-    file.size > 15000000
-  )
-    throw new Error(
-      'Please choose a JPEG, PNG or WebP photo smaller than 15 MB.',
-    )
-  const image = await createImageBitmap(file),
-    scale = Math.min(1, 1600 / Math.max(image.width, image.height)),
-    canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(image.width * scale))
-  canvas.height = Math.max(1, Math.round(image.height * scale))
-  const context = canvas.getContext('2d')
-  if (!context) {
-    image.close()
-    throw new Error('Photo could not be prepared. Please try a smaller image.')
-  }
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  image.close()
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/jpeg', 0.82),
-  )
-  if (!blob || blob.size > 3145728)
-    throw new Error('Please try a smaller photo.')
-  return new File([blob], 'repair-photo.jpg', { type: 'image/jpeg' })
-}
 export default function TechnicianWorkspace({
   job,
   onUpdate,
@@ -108,7 +82,7 @@ export default function TechnicianWorkspace({
     try {
       if (photo && !photoPath.current) {
         const form = new FormData()
-        form.set('photo', await preparePhoto(photo))
+        form.set('photo', await prepareRepairPhoto(photo))
         const upload = await fetch(endpoint, { method: 'POST', body: form }),
           data = await upload.json()
         if (!upload.ok)
@@ -309,7 +283,7 @@ export default function TechnicianWorkspace({
           </label>
           {photo && (
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {photo.name} — resized before upload.
+              {photo.name} — automatically compressed before upload, preserving close-up detail.
             </p>
           )}
           {editing?.hasPhoto && !photo && (
