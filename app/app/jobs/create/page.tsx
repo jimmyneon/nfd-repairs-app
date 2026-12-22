@@ -13,7 +13,7 @@ import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import RepairPriceSuggestions from '@/components/RepairPriceSuggestions'
 import LandlineConsent from '@/components/LandlineConsent'
 import { isUkLandline, normaliseUkContactNumber } from '@/lib/landline-contact'
-import { applyQuickRepair, QuickRepair, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
+import { applyQuickRepair, QuickRepair, isIncompleteIntakeModel, normaliseIntakeModel, isPs5HdmiRepair, PS5_HDMI_COOLING_SERVICE, ps5HdmiCombinedPrice } from '@/lib/quick-repairs'
 import { getIssuesForDeviceType, saveCustomIssue, getCustomIssues } from '@/lib/device-issues'
 
 function CreateJobContent() {
@@ -62,12 +62,18 @@ function CreateJobContent() {
     description: '',
     repair_type: '',
     technician_notes: '',
-    price_total: '',
+    price_total: '', cooling_service: false,
     requires_parts_order: false,
     device_left_with_us: true,
     passcode_requirement: 'not_required' as 'not_required' | 'recommended' | 'required',
     linked_quote_id: null as string | null,
   })
+
+  const canOfferCooling = !jobId && !isWarranty && !superQuickMode && isPs5HdmiRepair(formData)
+  const coolingSelected = canOfferCooling && formData.cooling_service
+  useEffect(() => {
+    if (!canOfferCooling) setFormData(current => current.cooling_service && (jobId || isWarranty || superQuickMode || !isPs5HdmiRepair(current)) ? { ...current, cooling_service: false } : current)
+  }, [canOfferCooling])
 
   useEffect(() => {
     // Warm the customer route while staff enter the repair, rather than first
@@ -114,7 +120,7 @@ function CreateJobContent() {
       if (savedForm) {
         try {
           const saved = JSON.parse(savedForm)
-          if (saved.formData) setFormData(saved.formData)
+          if (saved.formData) setFormData({ ...saved.formData, cooling_service: saved.formData.cooling_service === true })
           if (saved.customerName) setCustomerName(saved.customerName)
           if (saved.customerPhone) setCustomerPhone(saved.customerPhone)
           if (saved.quickWalkInMode !== undefined) setQuickWalkInMode(saved.quickWalkInMode)
@@ -175,6 +181,7 @@ function CreateJobContent() {
         repair_type: job.repair_type || '',
         technician_notes: job.technician_notes || '',
         price_total: job.price_total?.toString() || '',
+        cooling_service: false,
         requires_parts_order: job.parts_required || false,
         device_left_with_us: true, // They're completing onboarding in-shop
         passcode_requirement: 'not_required',
@@ -271,7 +278,7 @@ function CreateJobContent() {
   const handleQuickRepair = (repair: QuickRepair) => {
     setSuperQuickMode(false)
     setQuickWalkInMode(false)
-    setFormData(current => applyQuickRepair(current, repair))
+    setFormData(current => ({ ...applyQuickRepair(current, repair), cooling_service: false }))
     setShowMakeOther(false)
     setShowIssueOther(!getIssuesForDeviceType(repair.device_type).includes(repair.issue))
     setShowQuickRepairs(false)
@@ -326,6 +333,9 @@ function CreateJobContent() {
         errors.device_model = 'Device model is required'
       }
       
+      if (coolingSelected && (!String(formData.price_total).trim() || !Number.isFinite(Number(formData.price_total)) || Number(formData.price_total) <= 0)) {
+        errors.price_total = 'Enter the agreed HDMI repair price before adding the cooling service.'
+      }
       if (!formData.issue) {
         errors.issue = 'Issue is required'
       }
@@ -411,7 +421,7 @@ function CreateJobContent() {
             description: '',
             repair_type: '',
             technician_notes: '',
-            price_total: '',
+            price_total: '', cooling_service: false,
             requires_parts_order: false,
             device_left_with_us: true,
             passcode_requirement: 'not_required',
@@ -474,13 +484,15 @@ function CreateJobContent() {
         device_model: normaliseIntakeModel(formData.device_type, formData.device_make, formData.device_model).trim(),
         issue: formData.issue,
         description: formData.description || '',
-        price_total: isWarranty ? '0' : (formData.price_total || '0'),
+        price_total: isWarranty ? '0' : (coolingSelected ? ps5HdmiCombinedPrice(formData.price_total) : formData.price_total || '0'),
         requires_parts_order: String(formData.requires_parts_order),
         device_left_with_us: String(formData.device_left_with_us),
         passcode_requirement: formData.passcode_requirement,
         linked_quote_id: formData.linked_quote_id || '',
         is_warranty: String(isWarranty),
       })
+
+      if (coolingSelected) params.set('ps5_cooling_service', 'true')
 
       const warrantyTicketId = searchParams.get('warranty_ticket_id')
       if (warrantyTicketId) {
@@ -600,6 +612,7 @@ function CreateJobContent() {
       ...formData,
       device_type: inferredDeviceType,
       device_make: matchedMake || inferredMake,
+      cooling_service: false,
       device_model: quote.device_model || '',
       issue: matchedIssue || quote.issue || '',
       description: quote.description || '',
@@ -639,6 +652,7 @@ function CreateJobContent() {
       ...formData,
       device_type: inferredDeviceType || formData.device_type,
       device_make: matchedMake || inferredMake || formData.device_make,
+      cooling_service: false,
       device_model: customerData.device_model || formData.device_model,
       issue: matchedIssue || customerData.issue || formData.issue,
       description: customerData.description || formData.description,
@@ -741,7 +755,7 @@ function CreateJobContent() {
               className="flex items-center justify-center gap-1.5 rounded-xl border border-primary px-3 py-3 text-sm font-bold text-primary hover:bg-green-50 dark:hover:bg-gray-700">
               <Zap className="h-4 w-4 shrink-0" />Quick repairs
             </button>
-            <button type="button" onClick={() => { if (confirm('Clear all form data?')) { setFormData({ device_type: '', device_make: '', device_model: '', issue: '', description: '', repair_type: '', technician_notes: '', price_total: '', requires_parts_order: false, device_left_with_us: true, passcode_requirement: 'not_required', linked_quote_id: null }); setCustomerName(''); setCustomerPhone(''); setConsentedPhone(''); setValidationErrors({}); setShowValidationSummary(false); if (typeof window !== 'undefined') { sessionStorage.removeItem('job_create_form_state'); sessionStorage.removeItem('quote_customer_data'); sessionStorage.removeItem('job_creation_overrides'); sessionStorage.removeItem('customer_confirm_wizard') } } }} className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors active:scale-90 ml-auto" title="Clear Form">
+            <button type="button" onClick={() => { if (confirm('Clear all form data?')) { setFormData({ device_type: '', device_make: '', device_model: '', issue: '', description: '', repair_type: '', technician_notes: '', price_total: '', cooling_service: false, requires_parts_order: false, device_left_with_us: true, passcode_requirement: 'not_required', linked_quote_id: null }); setCustomerName(''); setCustomerPhone(''); setConsentedPhone(''); setValidationErrors({}); setShowValidationSummary(false); if (typeof window !== 'undefined') { sessionStorage.removeItem('job_create_form_state'); sessionStorage.removeItem('quote_customer_data'); sessionStorage.removeItem('job_creation_overrides'); sessionStorage.removeItem('customer_confirm_wizard') } } }} className="w-14 h-14 flex items-center justify-center rounded-xl bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-100 dark:hover:bg-red-900/30 hover:text-red-600 transition-colors active:scale-90 ml-auto" title="Clear Form">
               <Trash2 className="h-6 w-6" />
             </button>
           </div>
@@ -1177,7 +1191,7 @@ function CreateJobContent() {
                 {!isWarranty && (
                   <div>
                     <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                      {quickWalkInMode ? 'Price (£)' : 'Total Price (£)'}
+                      {coolingSelected ? 'HDMI repair price (£)' : quickWalkInMode ? 'Price (£)' : 'Total Price (£)'}
                     </label>
                     <input
                       type="number"
@@ -1197,6 +1211,20 @@ function CreateJobContent() {
                       issue={formData.issue}
                       onAccept={price => setFormData(prev => ({ ...prev, price_total: price }))}
                     />
+                    {canOfferCooling && (
+                      <div className="mt-3 rounded-xl border border-primary/30 bg-gray-50 dark:bg-gray-700 p-3">
+                        <label className="flex cursor-pointer items-start gap-3">
+                          <input type="checkbox" name="cooling_service" checked={coolingSelected}
+                            onChange={e => { const checked = e.target.checked; setFormData(prev => ({ ...prev, cooling_service: checked, price_total: checked && !prev.price_total ? '85' : prev.price_total })) }}
+                            className="mt-1 h-5 w-5 accent-primary" />
+                          <span className="flex-1">
+                            <span className="block font-semibold text-sm text-gray-900 dark:text-white">Add cooling system service +£{PS5_HDMI_COOLING_SERVICE.price}</span>
+                            <span className="block mt-1 text-xs text-gray-600 dark:text-gray-300">{PS5_HDMI_COOLING_SERVICE.description}</span>
+                          </span>
+                        </label>
+                        {coolingSelected && <p className="mt-3 text-sm font-bold text-primary" role="status">Combined total: {Number(formData.price_total) > 0 ? '£' + Number(ps5HdmiCombinedPrice(formData.price_total)).toFixed(2) : 'Enter HDMI repair price'}</p>}
+                      </div>
+                    )}
                   </div>
                 )}
 
