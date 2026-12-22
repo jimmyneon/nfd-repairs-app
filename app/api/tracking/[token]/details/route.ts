@@ -1,3 +1,4 @@
+import { isPostalRepair, HDMI_REPLY_ADDRESS } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { createServiceClient, isSafeSmsDestination, sendSms } from '@/lib/resilience'
@@ -18,9 +19,10 @@ export async function POST(request: NextRequest, { params }: { params: { token: 
     const body = await request.json().catch(() => null)
     if (!['request-code','verify'].includes(body?.action)) return reply({ error: 'Please choose what you would like to change.' }, 400)
     const db = createServiceClient()
-    const { data: job, error } = await db.from('jobs').select('id, customer_name, customer_phone, customer_email').eq('tracking_token', params.token).maybeSingle()
+    const { data: job, error } = await db.from('jobs').select('id, source, customer_name, customer_phone, customer_email').eq('tracking_token', params.token).maybeSingle()
     if (error) throw error
     if (!job) return reply({ error: 'This link has ended or changed. Please use your latest link or message us.' }, 404)
+    if (isPostalRepair(job)) return reply({ error: `Please email ${HDMI_REPLY_ADDRESS} to change postal repair details.` }, 409)
     if (body.action === 'verify') {
       if (typeof body.changeId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.changeId) || typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) return reply({ error: 'Please enter the six-digit code.' }, 400)
       const { data: change, error: lookupError } = await db.from('job_booking_changes').select('salt, owner_verified_at, recipient_salt').eq('id', body.changeId).eq('job_id', job.id).maybeSingle()

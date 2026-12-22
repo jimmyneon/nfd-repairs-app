@@ -1,3 +1,4 @@
+import { isPostalRepair } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/resilience'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
@@ -26,12 +27,13 @@ export async function GET(
     const db = createServiceClient(),
       { data: job, error } = await db
         .from('jobs')
-        .select('id')
+        .select('id,source')
         .eq('tracking_token', params.token)
         .maybeSingle()
     if (error) throw error
     if (!job) return reply({ error: 'Tracking link not found' }, 404)
     const photo = request.nextUrl.searchParams.get('photo')
+    if (isPostalRepair(job)) return photo ? reply({ error: 'Photo not found' }, 404) : reply({ entries: [] })
     let query = db
       .from('job_work_entries')
       .select(WORK_FIELDS)

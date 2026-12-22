@@ -185,6 +185,14 @@ describe('sms/reply routing', () => {
     },
   )
 
+  it('logs an inbound postal message without replying or modifying a local enquiry', async () => {
+    setup({ enquiries: [openEnquiry({ customer_phone: PHONE })], jobs: [{...realJob(),source:'hdmi_repair_uk', status:'IN_REPAIR'}] })
+    const res = await post(PHONE, 'UPDATE')
+    expect(await res.json()).toMatchObject({routed_to:'postal_email_only',sms_sent:false})
+    expect(mocks.sendSms).not.toHaveBeenCalled()
+    expect(caps.job_events_inserts[0].type).toBe('CUSTOMER_SMS')
+    expect(caps.enquiries_updates).toBeUndefined()
+  })
   it('routes a formatted enquiry reply instead of treating it as a new customer', async () => {
     setup({ enquiries: [openEnquiry({ customer_phone: '07700 900123' })], jobs: [] })
     const res = await post('+447700900123', 'The glass is cracked on both sides')

@@ -9,6 +9,7 @@ import {
 import DiagnosticReportEditor from './DiagnosticReportEditor'
 import CustomerNotesEditor from './CustomerNotesEditor'
 import WorkEntryView from './WorkEntryView'
+import { isPostalRepair } from '@/lib/postal-repair'
 type StaffEntry = WorkEntry & { photoPath: string | null }
 async function preparePhoto(file: File) {
   if (
@@ -46,6 +47,15 @@ export default function TechnicianWorkspace({
   onUpdate: () => void
   onSendReport: (report: string) => void
 }) {
+  const postal = isPostalRepair(job)
+  const categories = postal ? {
+    note: 'Arrival · packaging, serial & condition',
+    diagnosis: 'Before repair · fault and existing damage',
+    work_done: 'After repair · repair performed',
+    tests: 'Functionality · test results',
+    aftercare: 'Dispatch · packing and tracking',
+    warranty: 'Warranty return',
+  } : WORK_CATEGORIES
   const [tab, setTab] = useState<'log' | 'reports' | 'preview'>('log'),
     [entries, setEntries] = useState<StaffEntry[]>([]),
     [loading, setLoading] = useState(true),
@@ -128,7 +138,7 @@ export default function TechnicianWorkspace({
         throw new Error(data.error || 'Entry could not be saved.')
       reset()
       setMessage(
-        'Saved privately. Use Share with customer only when you want it on tracking.',
+        postal ? 'Evidence saved privately.' : 'Saved privately. Use Share with customer only when you want it on tracking.',
       )
       await load()
       onUpdate()
@@ -139,7 +149,7 @@ export default function TechnicianWorkspace({
     }
   }
   async function visibility(entry: StaffEntry) {
-    if (busy) return
+    if (busy || postal) return
     setBusy(true)
     setError('')
     setMessage('')
@@ -173,13 +183,22 @@ export default function TechnicianWorkspace({
     <div className="space-y-4">
       <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
         <p className="font-bold text-gray-900 dark:text-white">
-          Your workshop record
+          {postal ? 'Private postal repair evidence' : 'Your workshop record'}
         </p>
         <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Notes and photos start private. You choose which entries or reports
-          the customer can see.
+          {postal ? 'Staff only. These photos and notes never appear on customer tracking.' : 'Notes and photos start private. You choose which entries or reports the customer can see.'}
         </p>
       </div>
+      {postal && <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+        <p className="font-bold">Evidence checklist</p>
+        {(Object.entries(categories) as [WorkCategory, string][]).filter(([key]) => key !== 'warranty').map(([key, label]) => {
+          const records = entries.filter(e => e.category === key)
+          return <button key={key} type="button" disabled={busy || !!editing} onClick={() => setCategory(key)} className="w-full flex items-center justify-between gap-2 text-left text-sm py-1">
+            <span>{label}</span><span className={records.length ? 'text-green-700 dark:text-green-300' : 'text-gray-500'}>{records.length ? records.length + ' recorded' : 'Add'}</span>
+          </button>
+        })}
+        <p className="text-xs text-gray-500">Add one or more entries per stage. Include photographs of the serial number, old and new port, working display and packed console.</p>
+      </div>}
       {job.is_warranty && (
         <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
           <p className="font-bold">Warranty return</p>
@@ -196,7 +215,7 @@ export default function TechnicianWorkspace({
           )}
         </div>
       )}
-      <div
+      {!postal && <div
         className="grid grid-cols-3 gap-2"
         aria-label="Technician workspace views"
       >
@@ -216,6 +235,7 @@ export default function TechnicianWorkspace({
           </button>
         ))}
       </div>
+      }
       {error && (
         <div role="alert" className="text-sm text-red-700 dark:text-red-300">
           {error}
@@ -251,7 +271,7 @@ export default function TechnicianWorkspace({
               onChange={(e) => setCategory(e.target.value as WorkCategory)}
               className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-3"
             >
-              {Object.entries(WORK_CATEGORIES).map(([key, label]) => (
+              {Object.entries(categories).map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
                 </option>
@@ -267,7 +287,7 @@ export default function TechnicianWorkspace({
               onChange={(e) => setBody(e.target.value)}
               maxLength={10000}
               rows={5}
-              placeholder="Findings, work done, test results or advice for this repair…"
+              placeholder={postal ? "Record serial number, existing damage, contamination, work done, test result or tracking reference…" : "Findings, work done, test results or advice for this repair…"}
               className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-3"
             />
           </label>
@@ -298,9 +318,7 @@ export default function TechnicianWorkspace({
             </p>
           )}
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Saving edits keeps the entry private until you share it again.
-            Please check photos for passwords, messages or personal information
-            before sharing.
+            {postal ? 'Evidence is staff-only. Include only information needed for the repair and potential disputes.' : 'Saving edits keeps the entry private until you share it again. Please check photos for passwords, messages or personal information before sharing.'}
           </p>
           <div className="flex gap-2">
             <button
@@ -340,20 +358,20 @@ export default function TechnicianWorkspace({
             <p
               className={`text-xs font-bold ${entry.published_at ? 'text-green-700 dark:text-green-300' : 'text-gray-500 dark:text-gray-400'}`}
             >
-              {entry.published_at
+              {entry.published_at && !postal
                 ? 'Visible to customer'
                 : 'Private — staff only'}
             </p>
-            <WorkEntryView entry={entry} />
+            <WorkEntryView entry={entry} categoryLabel={categories[entry.category]} />
             <div className="flex flex-wrap gap-2">
-              <button
+              {!postal && <button
                 type="button"
                 disabled={busy}
                 onClick={() => visibility(entry)}
                 className="rounded-lg border border-primary px-3 py-3 text-sm font-bold text-primary disabled:opacity-50"
               >
                 {entry.published_at ? 'Keep private' : 'Share with customer'}
-              </button>
+              </button>}
               <button
                 type="button"
                 disabled={busy}
@@ -383,12 +401,12 @@ export default function TechnicianWorkspace({
               {job.diagnosis_notes}
             </p>
           )}
-          <div className="mt-3">
+          {!postal && <div className="mt-3">
             <CustomerNotesEditor job={job} onUpdate={onUpdate} />
-          </div>
+          </div>}
         </details>
       </div>
-      <div hidden={tab !== 'reports'}>
+      {!postal && <><div hidden={tab !== 'reports'}>
         <DiagnosticReportEditor
           job={job}
           onUpdate={onUpdate}
@@ -414,7 +432,7 @@ export default function TechnicianWorkspace({
             No workshop entries have been shared yet.
           </p>
         )}
-      </div>
+      </div></>}
     </div>
   )
 }

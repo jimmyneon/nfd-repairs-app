@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { randomBytes } from 'crypto'
@@ -35,13 +36,15 @@ export async function POST(request: NextRequest) {
     // Get job details
     const { data: job, error: jobError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_name, customer_phone, customer_email, device_make, device_model')
+      .select('id, job_ref, customer_name, customer_phone, customer_email, device_make, device_model, source')
       .eq('id', jobId)
       .single()
 
     if (jobError || !job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
+    if (isPostalRepair(job)) return NextResponse.json({ error: POSTAL_CONTACT_MESSAGE }, { status: 409 })
+
 
     const phone = String(job.customer_phone || '').trim()
     const hasPhone = !!phone && !isUkLandline(phone) && !isForeignContactNumber(phone)

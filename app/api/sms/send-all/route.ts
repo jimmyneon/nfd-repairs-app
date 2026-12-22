@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry, sendSms, isWithinShopSendingHours } from '@/lib/resilience'
 import { requireCronSecret } from '@/lib/api-auth'
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
 
     const { data: pendingRows, error: pendingError } = await supabase
       .from('sms_logs')
-      .select('*, jobs(customer_phone)')
+      .select('*, jobs(customer_phone,source)')
       .eq('status', 'PENDING')
       .lt('retry_count', 10)
       .order('created_at', { ascending: true })
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
 
     const { data: failedRows, error: failedError } = await supabase
       .from('sms_logs')
-      .select('*, jobs(customer_phone)')
+      .select('*, jobs(customer_phone,source)')
       .eq('status', 'FAILED')
       .lt('created_at', oneHourAgo)
       .lt('retry_count', 10)
@@ -102,6 +103,11 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < pendingSms.length; i++) {
       if (!(await isWithinShopSendingHours(supabase))) break
       const smsLog = pendingSms[i]
+      if (isPostalRepair(smsLog.jobs)) {
+        await supabase.from('sms_logs').update({ status: 'FAILED', retry_count: 10, error_message: POSTAL_CONTACT_MESSAGE }).eq('id', smsLog.id)
+        results.push({ id: smsLog.id, status: 'SKIPPED_POSTAL' })
+        continue
+      }
 
       // Dead-letter: if retry_count >= 10, mark as permanently failed
       if ((smsLog.retry_count || 0) >= 10) {

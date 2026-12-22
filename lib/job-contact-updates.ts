@@ -1,3 +1,4 @@
+import { isPostalRepair } from './postal-repair'
 import { createServiceClient, isWithinShopSendingHours, sendSms } from './resilience'
 import { JOB_STATUS_LABELS } from './constants'
 import { getAppUrl } from './utils'
@@ -24,10 +25,10 @@ export async function deliverJobContactUpdates(db: ReturnType<typeof createServi
     try {
       const [{ data: contact, error: contactError }, { data: job, error: jobError }] = await Promise.all([
         db.from('job_authorised_contacts').select('phone, receive_updates, revoked_at, unsubscribe_token, job_id').eq('id', update.contact_id).maybeSingle(),
-        db.from('jobs').select('status, status_changed_at, device_make, device_model').eq('id', update.job_id).maybeSingle(),
+        db.from('jobs').select('status, status_changed_at, device_make, device_model, source').eq('id', update.job_id).maybeSingle(),
       ])
       if (contactError || jobError) throw contactError || jobError
-      const obsolete = !contact || contact.job_id !== update.job_id || !contact.receive_updates || contact.revoked_at || !job || job.status !== update.job_status || (job.status_changed_at && Date.parse(job.status_changed_at) !== Date.parse(update.status_at))
+      const obsolete = !contact || contact.job_id !== update.job_id || !contact.receive_updates || contact.revoked_at || !job || isPostalRepair(job) || job.status !== update.job_status || (job.status_changed_at && Date.parse(job.status_changed_at) !== Date.parse(update.status_at))
       if (obsolete) {
         const { error } = await db.from('job_contact_updates').update({ state: 'skipped' }).eq('id', update.id)
         if (error) throw error

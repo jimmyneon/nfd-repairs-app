@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Phone, Mail, MessageSquare, X, Send } from 'lucide-react'
 import { Job } from '@/lib/types-v3'
 import CustomSmsComposer from './CustomSmsComposer'
+import { isPostalRepair } from '@/lib/postal-repair'
 
 interface ContactActionsProps {
   phone?: string | null
@@ -32,6 +33,12 @@ export default function ContactActions({ phone, email, name, job, onMessageSent 
       window.location.href = `mailto:${email}`
     }
   }
+
+  if (job && isPostalRepair(job)) return <div className="space-y-2">
+    <button type="button" onClick={() => setShowComposer(true)} className="w-full rounded-xl bg-primary text-white font-bold py-3 flex justify-center items-center gap-2"><Mail className="h-5 w-5"/>Email via PS5 HDMI service</button>
+    <p className="text-xs text-gray-500">The phone number is for courier information, not customer messaging.</p>
+    {showComposer && <CustomSmsComposer job={job} onClose={() => setShowComposer(false)} onSent={onMessageSent} />}
+  </div>
 
   return (
     <div className="space-y-3">

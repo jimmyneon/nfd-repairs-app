@@ -8,6 +8,7 @@ import { ArrowLeft, Home, Clock, Package, CheckCircle, Wrench, AlertCircle, Refr
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import ContactActions from '@/components/ContactActions'
+import { isPostalRepair } from '@/lib/postal-repair'
 import { repairPaymentLink, shortTrackingLink, shortHoursLink } from '@/lib/utils'
 import { getFirstName } from '@/lib/sms-template'
 import { buildStatusUpdateMessage } from '@/lib/status-messages'
@@ -416,8 +417,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     
     // Only offer channels the customer actually has. If this status is
     // normally SMS-only but the customer has no phone, offer email instead.
-    const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
-    const hasEmail = !!String(job?.customer_email || '').trim()
+    const hasPhone = !isPostalRepair(job) && !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
+    const hasEmail = !isPostalRepair(job) && !!String(job?.customer_email || '').trim()
     let shouldSendSMS = !!(config?.send_sms && config?.is_active && hasPhone)
     if (status === 'PARTS_ARRIVED' && job?.device_in_shop) {
       shouldSendSMS = false
@@ -573,8 +574,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     
     // Only offer channels the customer actually has. If this status is
     // normally SMS-only but the customer has no phone, offer email instead.
-    const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
-    const hasEmail = !!String(job?.customer_email || '').trim()
+    const hasPhone = !isPostalRepair(job) && !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
+    const hasEmail = !isPostalRepair(job) && !!String(job?.customer_email || '').trim()
     let shouldSendSMS = !!(config?.send_sms && config?.is_active && hasPhone)
     if (status === 'PARTS_ARRIVED' && job?.device_in_shop) {
       shouldSendSMS = false
@@ -736,8 +737,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       .single()
     
     {
-      const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
-      const hasEmail = !!String(job?.customer_email || '').trim()
+      const hasPhone = !isPostalRepair(job) && !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
+      const hasEmail = !isPostalRepair(job) && !!String(job?.customer_email || '').trim()
       setWillSendSMS(!!(config?.send_sms && config?.is_active && hasPhone))
       setWillSendEmail(!!(
         config?.is_active &&
@@ -837,8 +838,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       .single()
     
     {
-      const hasPhone = !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
-      const hasEmail = !!String(job?.customer_email || '').trim()
+      const hasPhone = !isPostalRepair(job) && !!String(job?.customer_phone || '').trim() && !isUkLandline(job?.customer_phone)
+      const hasEmail = !isPostalRepair(job) && !!String(job?.customer_email || '').trim()
       setWillSendSMS(!!(config?.send_sms && config?.is_active && hasPhone))
       setWillSendEmail(!!(
         config?.is_active &&
@@ -1458,7 +1459,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         )}
 
         {/* HDMI postal booking — address, postage and refund controls */}
-        {job!.source === 'hdmi_repair_uk' && <HdmiPostalPanel jobId={job!.id} />}
+        {isPostalRepair(job) && <>
+          <HdmiPostalPanel jobId={job!.id} />
+          <button onClick={() => setActivePanel('notes')} className="w-full rounded-xl border-2 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-3 text-left flex items-center gap-3"><StickyNote className="h-5 w-5 text-blue-600" /><span><span className="block font-bold">Postal repair evidence</span><span className="block text-xs text-gray-500">Private photos, condition, repair, tests and packing</span></span><ChevronRight className="ml-auto h-5 w-5" /></button>
+        </>}
 
         {/* Mini Action Buttons Row 1 - info panels (square) */}
         <div className="grid grid-cols-5 gap-2">
@@ -1545,7 +1549,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             className="aspect-square flex flex-col items-center justify-center gap-1 bg-primary text-white font-bold rounded-xl hover:bg-primary-dark transition-colors active:scale-95"
           >
             <Send className="h-5 w-5" />
-            <span className="text-[10px]">Message</span>
+            <span className="text-[10px]">{isPostalRepair(job) ? 'Email' : 'Message'}</span>
           </button>
           {job.is_warranty ? (
             <div className="aspect-square flex flex-col items-center justify-center gap-1 bg-green-50 dark:bg-green-900/20 border-2 border-green-200 dark:border-green-800 rounded-xl">
@@ -3019,7 +3023,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             ) : (
               <div className="flex items-center gap-2">
                 {job!.customer_phone ? (
-                  <a
+                  isPostalRepair(job) ? <span className="text-base font-medium">{job!.customer_phone} (courier)</span> : <a
                     href={`${landline ? 'tel' : 'sms'}:${job!.customer_phone}`}
                     className="text-base text-gray-900 dark:text-white font-medium hover:text-primary transition-colors"
                   >
@@ -3072,7 +3076,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 {job!.customer_email ? (
                   <>
                     <a
-                      href={`mailto:${job!.customer_email}`}
+                      href={isPostalRepair(job) ? undefined : `mailto:${job!.customer_email}`}
+                      onClick={isPostalRepair(job) ? () => { setActivePanel(null); setShowSmsComposer(true) } : undefined}
                       className="text-base text-gray-900 dark:text-white font-medium hover:text-primary transition-colors break-all"
                     >
                       {job!.customer_email}
@@ -3098,7 +3103,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             )}
           </div>
 
-          <p className="text-sm text-gray-600 dark:text-gray-400">Tap to call, text, or message</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400">{isPostalRepair(job) ? 'Postal repair — dedicated email only' : 'Tap to call, text, or message'}</p>
           <ContactActions
             phone={job!.customer_phone}
             email={job!.customer_email || undefined}
@@ -3106,7 +3111,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             job={job}
             onMessageSent={loadJobData}
           />
-          {activePanel === 'customer' && <AuthorisedRepairContacts jobId={params.id} />}
+          {activePanel === 'customer' && !isPostalRepair(job) && <AuthorisedRepairContacts jobId={params.id} />}
         </div>
       </SlideUpPanel>
 
@@ -3152,10 +3157,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           smsLogs={smsLogs}
           emailLogs={emailLogs}
           actionLoading={actionLoading}
-          activeTab={historyTab}
+          activeTab={isPostalRepair(job) && historyTab === 'conversation' ? 'emails' : historyTab}
           onTabChange={setHistoryTab}
           jobId={job?.id}
-          customerPhone={job?.customer_phone || undefined}
+          customerPhone={isPostalRepair(job) ? undefined : job?.customer_phone || undefined}
+          postal={isPostalRepair(job)}
           onRetrySms={async () => {
             setActionLoading(true)
             try {
@@ -3284,13 +3290,13 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             <MessageSquare className="h-5 w-5" />
             <span>Write Custom Message</span>
           </button>
-          <a
+          {!isPostalRepair(job) && <a
             href={`sms:${job!.customer_phone}`}
             className="w-full bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-900 dark:text-white font-bold py-4 px-6 rounded-xl text-lg transition-all shadow-md active:scale-95 flex items-center justify-center gap-3"
           >
             <Smartphone className="h-5 w-5" />
             <span>Open in Messages App</span>
-          </a>
+          </a>}
         </div>
       </SlideUpPanel>
 

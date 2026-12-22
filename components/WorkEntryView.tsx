@@ -1,13 +1,13 @@
 'use client'
 import { useState } from 'react'
 import { WORK_CATEGORIES, type WorkEntry } from '@/lib/job-work-log'
-export default function WorkEntryView({ entry }: { entry: WorkEntry }) {
+export default function WorkEntryView({ entry, categoryLabel }: { entry: WorkEntry; categoryLabel?: string }) {
   const [photoOpen, setPhotoOpen] = useState(false)
   return (
     <article className="space-y-2 break-words">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold text-sm text-gray-900 dark:text-white">
-          {WORK_CATEGORIES[entry.category]}
+          {categoryLabel || WORK_CATEGORIES[entry.category]}
         </h3>
         <time
           className="text-xs text-gray-500 dark:text-gray-400"

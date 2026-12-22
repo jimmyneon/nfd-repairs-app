@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from './postal-repair'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffUser } from './api-auth'
@@ -162,6 +163,11 @@ export async function sendInvoice(
   if (!process.env.RESEND_API_KEY)
     throw Error('Email service is not configured.')
   const initial = await loadInvoice(db, id)
+  if (initial.job_id) {
+    const { data: job, error } = await db.from('jobs').select('source').eq('id', initial.job_id).maybeSingle()
+    if (error || !job) throw Error('Could not verify the invoice repair channel.')
+    if (isPostalRepair(job)) throw Error(POSTAL_CONTACT_MESSAGE)
+  }
   if (!initial.payload.customer_email)
     throw Error('Add a customer email address before sending.')
   if (initial.status !== 'issued')
@@ -230,13 +236,15 @@ export async function sendInvoiceSms(
   if (!i.public_token) throw Error('This invoice has no public link yet.')
 
   let raw = typeof phone === 'string' ? phone.trim() : ''
-  if (!raw && i.job_id) {
-    const { data } = await db
+  if (i.job_id) {
+    const { data, error } = await db
       .from('jobs')
-      .select('customer_phone')
+      .select('customer_phone,source')
       .eq('id', i.job_id)
       .maybeSingle()
-    raw = data?.customer_phone || ''
+    if (error || !data) throw Error('Could not verify the invoice repair channel.')
+    if (isPostalRepair(data)) throw Error(POSTAL_CONTACT_MESSAGE)
+    if (!raw) raw = data.customer_phone || ''
   }
   if (!raw)
     throw Error("Type the customer's mobile number to text them the link.")

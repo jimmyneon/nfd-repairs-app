@@ -1,3 +1,4 @@
+import { isPostalRepair } from '@/lib/postal-repair'
 import { jobPaymentState } from '@/lib/job-payment-state'
 import { shortTrackingLink } from '@/lib/utils'
 import { NextRequest, NextResponse } from 'next/server'
@@ -443,10 +444,10 @@ async function sendDepositReceivedSms(
   try {
     const { data: job } = await supabase
       .from('jobs')
-      .select('customer_name, customer_phone, device_make, device_model, tracking_token, short_token')
+      .select('customer_name, customer_phone, device_make, device_model, tracking_token, short_token, source')
       .eq('id', jobId)
       .single()
-    if (!job?.customer_phone || !String(job.customer_phone).trim()) return
+    if (isPostalRepair(job) || !job?.customer_phone || !String(job.customer_phone).trim()) return
 
     const firstName = getFirstName(job.customer_name)
     const amount = (amountPence / 100).toFixed(2)

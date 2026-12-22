@@ -17,6 +17,7 @@ interface HistoryTabsProps {
   jobId?: string
   /** Optional: customer phone for conversation thread */
   customerPhone?: string
+  postal?: boolean
 }
 
 const fmt = (d: string) => new Date(d).toLocaleString('en-GB')
@@ -45,15 +46,16 @@ const TABS: { key: 'all' | 'status' | 'messages' | 'notes' | 'emails' | 'convers
   { key: 'emails', label: 'Emails' },
 ]
 
-export default function HistoryTabs({ events, smsLogs, emailLogs, actionLoading, activeTab, onTabChange, onRetrySms, jobId, customerPhone }: HistoryTabsProps) {
+export default function HistoryTabs({ events, smsLogs, emailLogs, actionLoading, activeTab, onTabChange, onRetrySms, jobId, customerPhone, postal }: HistoryTabsProps) {
   const [expanded, setExpanded] = useState<string | null>(null)
 
+  const tabs = postal ? TABS.filter(tab => tab.key !== 'conversation') : TABS
   // Conversation tab: render the chat-bubble thread
-  if (activeTab === 'conversation') {
+  if (!postal && activeTab === 'conversation') {
     return (
       <div className="space-y-3">
         <div className="flex gap-1.5 overflow-x-auto pb-1">
-          {TABS.map((tab) => (
+          {tabs.map((tab) => (
             <button
               key={tab.key}
               onClick={() => onTabChange(tab.key)}
@@ -96,7 +98,7 @@ export default function HistoryTabs({ events, smsLogs, emailLogs, actionLoading,
       title: s.template_key || 'Custom SMS',
       detail: s.body_rendered,
       status: s.status,
-      retryFn: (s.status === 'FAILED' || s.status === 'PENDING') ? onRetrySms : undefined,
+      retryFn: !postal && (s.status === 'FAILED' || s.status === 'PENDING') ? onRetrySms : undefined,
     })),
     ...emailLogs.map((em) => ({
       id: `em-${em.id}`,
@@ -105,7 +107,7 @@ export default function HistoryTabs({ events, smsLogs, emailLogs, actionLoading,
       icon: Mail,
       iconColor: 'text-indigo-500',
       title: em.subject || em.template_key || 'Email',
-      detail: `To: ${em.recipient_email}`,
+      detail: `To: ${em.recipient_email}${em.body_text ? `\n\n${em.body_text}` : ''}`,
       status: em.status,
       extra: em.error_message,
     })),
@@ -128,7 +130,7 @@ export default function HistoryTabs({ events, smsLogs, emailLogs, actionLoading,
   return (
     <div className="space-y-3">
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => onTabChange(tab.key)}

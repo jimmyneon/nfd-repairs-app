@@ -1,3 +1,4 @@
+import { isPostalRepair, HDMI_REPLY_ADDRESS } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { createServiceClient, sendSms, isSafeSmsDestination } from '@/lib/resilience'
@@ -17,9 +18,10 @@ export async function POST(request: NextRequest, { params }: { params: { token: 
     const body = await request.json().catch(() => null)
     if (!['request-code', 'verify'].includes(body?.action)) return reply({ error: 'Invalid request' }, 400)
     const db = createServiceClient()
-    const { data: job, error } = await db.from('jobs').select('id, customer_phone, status, tracking_link_expires_at').eq('tracking_token', params.token).maybeSingle()
+    const { data: job, error } = await db.from('jobs').select('id, source, customer_phone, status, tracking_link_expires_at').eq('tracking_token', params.token).maybeSingle()
     if (error) throw error
     if (!job) return reply({ error: 'Tracking link not found' }, 404)
+    if (isPostalRepair(job)) return reply({ error: `Please email ${HDMI_REPLY_ADDRESS} to change postal repair details.` }, 409)
     if (body.action === 'verify') {
       if (typeof body.challengeId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.challengeId) || typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) return reply({ error: 'Enter the six-digit code.' }, 400)
       const { data: challenge, error: challengeError } = await db.from('job_contact_challenges').select('salt, operation').eq('id', body.challengeId).eq('job_id', job.id).maybeSingle()

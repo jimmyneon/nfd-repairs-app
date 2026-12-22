@@ -149,7 +149,7 @@ const change = (updatedAt: string, action: string, extra = {}) =>
 beforeAll(async () => {
   db = new PGlite()
   await db.exec(`create role anon;create role authenticated;create role service_role;
-    create table jobs(id uuid primary key,tracking_token text);create table staff_allowlist(email text);
+    create table jobs(id uuid primary key,tracking_token text,source text);create table staff_allowlist(email text);
     create table job_events(job_id uuid,type text,message text);create schema storage;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
     create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text);
@@ -176,7 +176,7 @@ beforeEach(async () => {
   await db.exec(
     'reset role;truncate jobs,job_work_entries,job_events,storage.objects cascade',
   )
-  await db.query('insert into jobs values($1,$2),($3,$4)', [
+  await db.query('insert into jobs(id,tracking_token) values($1,$2),($3,$4)', [
     job,
     token,
     other,
@@ -202,6 +202,16 @@ describe('private technician records and explicit customer publication', () => {
     expect(
       (await (await staffGet(req(), context)).json()).entries[0].body,
     ).toContain('Private board')
+  })
+  it('never publishes or exposes any postal evidence, including a previously published photo', async () => {
+    await db.query("update jobs set source='hdmi_repair_uk' where id=$1", [job])
+    expect((await add()).status).toBe(201)
+    const entry = (await (await staffGet(req(), context)).json()).entries[0]
+    expect((await change(entry.updated_at, 'publish')).status).toBe(403)
+    await db.query("update job_work_entries set published_at=now() where job_id=$1", [job])
+    expect((await (await customer()).json()).entries).toEqual([])
+    expect((await customer(token, '?photo=' + id)).status).toBe(404)
+    expect((await staffGet(req(undefined, '?photo=' + id), context)).status).toBe(200)
   })
   it('publishes only selected content and photo access, without personal or storage fields', async () => {
     await add()

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email'
 import { requireStaffUser } from '@/lib/api-auth'
+import { isPostalRepair } from '@/lib/postal-repair'
 import { sendSms, isSmsConfigured } from '@/lib/resilience'
 
 /**
@@ -25,9 +26,9 @@ export async function POST(request: NextRequest) {
       }
     )
 
-    const { jobId, message, sendEmail: shouldSendEmail } = await request.json()
+    const { jobId, message, sendEmail: shouldSendEmail, requestId } = await request.json()
 
-    if (!jobId || !message?.trim()) {
+    if (!jobId || typeof message !== 'string' || !message.trim()) {
       return NextResponse.json(
         { error: 'jobId and message are required' },
         { status: 400 }
@@ -37,12 +38,33 @@ export async function POST(request: NextRequest) {
     // Get job details
     const { data: job, error: jobError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_phone, customer_email, customer_name')
+      .select('id, job_ref, customer_phone, customer_email, customer_name, source')
       .eq('id', jobId)
       .single()
 
     if (jobError || !job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
+    }
+
+    // Staff messages for postal jobs are queued in the same branded outbox as
+    // booking/dispatch emails. Never fall back to the shop's SMS or email.
+    if (isPostalRepair(job)) {
+      if (typeof message !== 'string' || message.trim().length > 4000) {
+        return NextResponse.json({ error: 'Please enter a message of up to 4,000 characters.' }, { status: 400 })
+      }
+      const { data: booking, error: bookingError } = await supabase.from('hdmi_bookings')
+        .select('id,email').eq('job_id', job.id).maybeSingle()
+      if (bookingError || !booking?.email) {
+        return NextResponse.json({ error: 'Postal booking or email unavailable. No message sent.' }, { status: 409 })
+      }
+      const key = `staff-message:${booking.id}:${typeof requestId === 'string' && /^[a-f0-9-]{36}$/i.test(requestId) ? requestId : crypto.randomUUID()}`
+      const { error: queueError } = await supabase.from('hdmi_outbox').insert({
+        booking_id: booking.id, kind: 'update', key, payload: { label: message.trim() },
+      })
+      if (queueError && queueError.code !== '23505') {
+        return NextResponse.json({ error: 'Could not queue postal email. No SMS sent.' }, { status: 503 })
+      }
+      return NextResponse.json({ success: true, queued: true, smsDeliveryStatus: 'SKIPPED', emailDeliveryStatus: 'PENDING' })
     }
 
     const smsBody = message.trim()

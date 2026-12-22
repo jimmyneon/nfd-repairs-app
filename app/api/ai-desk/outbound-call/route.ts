@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/resilience'
@@ -28,8 +29,9 @@ export async function POST(request: NextRequest) {
   // Keep existing pre-booking enquiry callbacks separate from repair-job contact.
   if (typeof body.jobId === 'string') {
     const supabase = createServiceClient() as any
-    const { data: job, error } = await supabase.from('jobs').select('customer_phone,status').eq('id', body.jobId).maybeSingle()
+    const { data: job, error } = await supabase.from('jobs').select('customer_phone,status,source').eq('id', body.jobId).maybeSingle()
     if (error || !job) return NextResponse.json({ error: 'Repair job not found' }, { status: 404 })
+    if (isPostalRepair(job)) return NextResponse.json({ error: POSTAL_CONTACT_MESSAGE }, { status: 409 })
     if (isUkLandline(job.customer_phone) || isUkLandline(typeof body.to === 'string' ? body.to : null)) {
       if (typeof body.to !== 'string' || normaliseUkContactNumber(body.to) !== normaliseUkContactNumber(job.customer_phone)) {
         return NextResponse.json({ error: 'Call destination must match the booked home phone' }, { status: 400 })
