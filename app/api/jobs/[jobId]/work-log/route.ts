@@ -159,6 +159,15 @@ export async function PATCH(
     if (error) throw error
     if (!entry) return reply({ error: 'Entry not found' }, 404)
     if (auth.postal && body.action === 'publish' && (entry.category !== 'tests' || !entry.photo_path)) return reply({ error: 'Only a selected functionality-test photo can be shared on postal tracking.' }, 403)
+    if (auth.postal && body.action === 'publish') {
+      const selected = await auth.db!.rpc('postal_select_test_photo', {
+        p_job_id: params.jobId, p_entry_id: entry.id, p_updated_at: body.updatedAt,
+      })
+      if (selected.error) throw selected.error
+      if (!selected.data) return reply({error:'Photo changed or upload is missing. Refresh and try again.'},409)
+      await auth.db!.from('job_events').insert({job_id:params.jobId,type:'NOTE',message:'Selected one functionality-test photo for customer tracking'})
+      return reply({success:true})
+    }
     const now = new Date().toISOString()
     let changes: Record<string, unknown> = {
       updated_at: now,

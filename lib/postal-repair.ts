@@ -39,3 +39,10 @@ export function postalWorkshopNextAction(status: JobStatus): { status: JobStatus
     default: return null
   }
 }
+
+export type PostalEvidence = { inspectionPhoto: boolean; inspectionReport: boolean; testPhotos: number; selectedTestPhotos: number }
+export function postalEvidenceCanContinue(status: JobStatus, evidence: PostalEvidence | null) {
+  if (status === 'DIAGNOSTIC') return !!evidence?.inspectionPhoto && !!evidence?.inspectionReport
+  if (status === 'IN_REPAIR') return evidence?.selectedTestPhotos === 1
+  return true
+}

@@ -581,9 +581,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   }
 
   // For workflow status changes - use single confirmation with notification check
-  const handleWorkflowStatusChange = async (status: JobStatus) => {
+  const handleWorkflowStatusChange = async (status: JobStatus, outcome?: 'repaired' | 'unrepaired') => {
     setPendingWorkflowStatus(status)
-    setCompletionDraft(emptyCompletionDraft(job || {}))
+    const draft = emptyCompletionDraft(job || {})
+    setCompletionDraft(outcome && isPostalRepair(job) ? {...draft, outcome} : draft)
     setCompletionError('')
     
     // Check notification config for this status
@@ -1880,9 +1881,12 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           <div className="space-y-4">
             {isPostalRepair(job) ? (
               <PostalWorkshopActions
+                jobId={job.id}
+                refreshKey={activePanel}
                 status={job.status}
                 actionLoading={actionLoading}
                 onStatus={status => void handleWorkflowStatusChange(status)}
+                onUnrepaired={() => void handleWorkflowStatusChange('READY_TO_COLLECT', 'unrepaired')}
                 onNotes={() => setActivePanel('notes')}
                 onInspection={() => setActivePanel('diagnostic')}
                 onEmail={() => setShowSmsComposer(true)}
@@ -3169,7 +3173,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       <SlideUpPanel
         isOpen={activePanel === 'diagnostic'}
         onClose={() => setActivePanel(null)}
-        title="Diagnostic Report"
+        title={isPostalRepair(job) ? "Postal inspection report" : "Diagnostic Report"}
         icon={<FileText className="h-5 w-5 text-primary" />}
         minHeight="60vh"
       >
