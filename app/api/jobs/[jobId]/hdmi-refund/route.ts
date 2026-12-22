@@ -13,10 +13,12 @@ export async function GET(
   request: NextRequest,
   { params }: { params: { jobId: string } }
 ) {
-  const { response: authResponse } = await requireStaffUser(request)
-  if (authResponse) return authResponse
+  const { user, response: authResponse } = await requireStaffUser(request)
+  if (authResponse || !user) return authResponse || NextResponse.json({error:'Sign in required'},{status:401})
 
-  const supabase = createServiceClient()
+  const supabase = createServiceClient({noStore:true})
+  const { data: staff, error: staffError } = await supabase.from('staff_allowlist').select('email').eq('email',(user.email || '').toLowerCase()).maybeSingle()
+  if (staffError || !staff) return NextResponse.json({error:'Staff access required'},{status:403})
   const { data: booking, error } = await supabase
     .from('hdmi_bookings')
     .select('id,reference,model,shipping,return_service,name,phone,email,address,town,postcode,total_pence,paid_pence,cancelled_at,dispatched_at,testing_completed_at,carrier,carrier_tracking,carrier_url,inbound_label,inbound_slug,inbound_service_name,return_service_name,early_start,created_at')
@@ -44,18 +46,12 @@ export async function GET(
 
   // The postal page requires an HMAC-signed booking capability, not the shop job token.
   let trackingUrl: string | null = null
-  const staffSecret = process.env.HDMI_STAFF_SECRET
-  if (staffSecret) {
-    try {
-      const response = await fetch(`${HDMI_FUNCTIONS_BASE}/hdmi-tracking`, {
-        method: 'POST', headers: { Authorization: `Bearer ${staffSecret}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId: booking.id }),
-        cache: 'no-store', signal: AbortSignal.timeout(8000),
-      })
-      const payload = await response.json()
-      if (response.ok && typeof payload.url === 'string' && payload.url.startsWith('https://ps5hdmirepair.co.uk/track/')) trackingUrl = payload.url
-    } catch { /* Tracking link unavailable; booking and shipment information remain usable. */ }
-  }
+  try {
+    // Invoke against the configured Supabase project with its existing
+    // server-only service-role identity; do not expose the key or use a local token.
+    const { data: payload, error: trackingError } = await supabase.functions.invoke('hdmi-tracking', {body:{bookingId:booking.id}})
+    if (!trackingError && typeof payload?.url === 'string' && payload.url.startsWith('https://ps5hdmirepair.co.uk/track/')) trackingUrl = payload.url
+  } catch { /* Booking and shipment information remain usable. */ }
   const refundable = (payments || []).reduce(
     (sum, p) => sum + (p.amount_pence - (p.refunded_pence || 0)),
     0
