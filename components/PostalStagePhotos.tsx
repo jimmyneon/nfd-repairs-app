@@ -45,8 +45,8 @@ export default function PostalStagePhotos({jobId,category,onChanged}:{jobId:stri
   }
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
-      <label className="border rounded-xl p-3 font-bold cursor-pointer text-sm">Choose multiple photos<input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{setFiles(f=>[...f,...Array.from(e.target.files||[])]);e.target.value=''}} /></label>
-      <label className="border rounded-xl p-3 font-bold cursor-pointer text-sm">Take photo<input className="sr-only" type="file" accept="image/*" capture="environment" disabled={busy} onChange={e=>{setFiles(f=>[...f,...Array.from(e.target.files||[])]);e.target.value=''}} /></label>
+      <label className="border rounded-xl p-3 font-bold cursor-pointer text-sm">Choose multiple photos<input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const selected=Array.from(e.target.files||[]);setFiles(f=>[...f,...selected]);e.target.value=''}} /></label>
+      <label className="border rounded-xl p-3 font-bold cursor-pointer text-sm">Take photo<input className="sr-only" type="file" accept="image/*" capture="environment" disabled={busy} onChange={e=>{const selected=Array.from(e.target.files||[]);setFiles(f=>[...f,...selected]);e.target.value=''}} /></label>
     </div>
     {files.length>0&&<div className="space-y-2"><p className="text-sm">{files.length} photo(s) queued</p><button type="button" disabled={busy} onClick={upload} className="w-full bg-primary text-white font-bold rounded-xl py-3 disabled:opacity-50">{progress||'Upload photos'}</button>{!busy&&<button type="button" onClick={()=>setFiles([])} className="text-sm underline">Clear selection</button>}</div>}
     {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
