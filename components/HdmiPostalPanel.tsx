@@ -70,6 +70,7 @@ const MODEL_LABELS: Record<string, string> = {
 export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairType, repairOutcome }: { jobId: string; jobStatus?: string; onChanged?: () => void; repairType?: string | null; repairOutcome?: 'repaired' | 'unrepaired' | null }) {
   const [info, setInfo] = useState<BookingInfo | null>(null)
   const [missing, setMissing] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [amount, setAmount] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
@@ -110,15 +111,17 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       const data = await res.json()
       if (res.ok) {
         setInfo(data)
+        setLoadError(false)
         if (updateAmount) setAmount(gbp(data.refundable_pence).replace('£', ''))
-      }
-    } catch { /* panel stays hidden on error */ }
+      } else { setLoadError(true) }
+    } catch { setLoadError(true) }
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); if(jobStatus==='READY_TO_COLLECT'){const timer=setInterval(()=>void load(false),20000);return()=>clearInterval(timer)} }, [jobId, jobStatus])
 
-  if (missing || !info) return null
+  if (missing) return <p className="text-sm text-gray-500">Postal booking not found.</p>
+  if (!info) return <div className="py-6 text-center text-sm text-gray-500">{loadError ? <><p>Could not load booking details.</p><button type="button" onClick={() => void load()} className="mt-3 font-bold text-primary underline">Try again</button></> : 'Loading postal booking…'}</div>
 
   const issue = async () => {
     setBusy(true); setMessage(null)

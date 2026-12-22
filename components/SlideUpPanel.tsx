@@ -10,6 +10,7 @@ interface SlideUpPanelProps {
   icon?: React.ReactNode
   children: React.ReactNode
   minHeight?: string
+  keepMounted?: boolean
 }
 
 export default function SlideUpPanel({
@@ -19,6 +20,7 @@ export default function SlideUpPanel({
   icon,
   children,
   minHeight = '60vh',
+  keepMounted = false,
 }: SlideUpPanelProps) {
   const [visible, setVisible] = useState(false)
   const [mounted, setMounted] = useState(false)
@@ -79,10 +81,10 @@ export default function SlideUpPanel({
     setDragY(0)
   }, [dragY, onClose])
 
-  if (!visible && !isOpen) return null
+  if (!visible && !isOpen && !keepMounted) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center">
+    <div className="fixed inset-0 z-50 flex items-end justify-center" style={keepMounted && !visible && !isOpen ? { display: 'none' } : undefined}>
       {/* Backdrop */}
       <div
         className={`absolute inset-0 bg-black transition-opacity duration-300 ${
