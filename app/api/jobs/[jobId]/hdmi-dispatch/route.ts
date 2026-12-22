@@ -34,6 +34,19 @@ export async function POST(
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
+  if (body?.lockReturnAddress === true) {
+    // Freeze the address before a staff member buys an external label.
+    const { data: locked, error: lockError } = await supabase.from('hdmi_bookings')
+      .update({return_address_locked_at:new Date().toISOString()})
+      .eq('id',booking.id).is('cancelled_at',null).is('dispatched_at',null)
+      .not('testing_completed_at','is',null)
+      .is('return_address_locked_at',null).select('address,town,postcode,return_address_locked_at').maybeSingle()
+    if(lockError)return NextResponse.json({error:'Unable to lock return address'},{status:500})
+    if(locked)return NextResponse.json(locked)
+    const {data:existing,error:readError}=await supabase.from('hdmi_bookings').select('address,town,postcode,return_address_locked_at').eq('id',booking.id).is('cancelled_at',null).is('dispatched_at',null).not('return_address_locked_at','is',null).maybeSingle()
+    if(readError||!existing)return NextResponse.json({error:'Return address cannot be locked for this booking'},{status:409})
+    return NextResponse.json(existing)
+  }
   if (['carrier','tracking','url'].some(k=>k in body) && !['carrier','tracking','url'].every(k=>typeof body[k]==='string' && body[k].trim())) return NextResponse.json({error:'Enter all manual tracking details'},{status:400})
   const manual =
     typeof body.carrier === 'string' && typeof body.tracking === 'string' && typeof body.url === 'string'
