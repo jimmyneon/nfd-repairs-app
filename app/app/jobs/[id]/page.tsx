@@ -1476,6 +1476,22 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
 
+        {isPostalRepair(job) && <div className="card space-y-3"><h2 className="text-xl font-black">Postal repair — next step</h2>
+          <PostalWorkshopActions
+                jobId={job.id}
+                refreshKey={activePanel}
+                status={job.status}
+                actionLoading={actionLoading}
+                onStatus={status => void handleWorkflowStatusChange(status)}
+                onUnrepaired={() => void handleWorkflowStatusChange('READY_TO_COLLECT', 'unrepaired')}
+                onNotes={() => setActivePanel('notes')}
+                onInspection={() => setActivePanel('diagnostic')}
+                onEmail={() => setShowSmsComposer(true)}
+                onReturn={() => document.getElementById('postal-booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onTracking={() => setShowTrackingLinkModal(true)}
+              />
+        </div>}
+
         {/* HDMI postal booking — address, postage and refund controls */}
         {isPostalRepair(job) && <>
           <div id="postal-booking-panel" className="scroll-mt-28"><HdmiPostalPanel jobStatus={job!.status} onChanged={loadJobData} jobId={job!.id} repairType={job!.repair_type} repairOutcome={job!.repair_outcome} /></div>
@@ -1870,7 +1886,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         )}
 
         <div className="card">
-          <h2 className="text-xl font-black text-gray-900 mb-5">{isPostalRepair(job) ? "Postal repair — next step" : "Update Status"}</h2>
+          <h2 className="text-xl font-black text-gray-900 mb-5">{isPostalRepair(job) ? "Other postal actions" : "Update Status"}</h2>
           {!isPostalRepair(job) && jobNeedsIntake(job) && (
             <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3 mb-4">
               <p className="text-sm text-yellow-800 font-semibold">
@@ -1879,21 +1895,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             </div>
           )}
           <div className="space-y-4">
-            {isPostalRepair(job) ? (
-              <PostalWorkshopActions
-                jobId={job.id}
-                refreshKey={activePanel}
-                status={job.status}
-                actionLoading={actionLoading}
-                onStatus={status => void handleWorkflowStatusChange(status)}
-                onUnrepaired={() => void handleWorkflowStatusChange('READY_TO_COLLECT', 'unrepaired')}
-                onNotes={() => setActivePanel('notes')}
-                onInspection={() => setActivePanel('diagnostic')}
-                onEmail={() => setShowSmsComposer(true)}
-                onReturn={() => document.getElementById('postal-booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                onTracking={() => setShowTrackingLinkModal(true)}
-              />
-            ) : <>
+            {!isPostalRepair(job) && <>
             {job!.status === 'QUOTE_REQUESTED' && (
               <div className="bg-blue-50 border-2 border-blue-200 rounded-xl p-4">
                 {job.quoted_at && (

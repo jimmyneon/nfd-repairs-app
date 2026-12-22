@@ -33,6 +33,7 @@ const videoConstraints = (deviceId?: string | null): MediaStreamConstraints => (
 
 interface StockScannerProps {
   onClose: () => void
+  purpose?: 'stock' | 'serial'
   /** Called for every decoded barcode. mode tells the parent whether to add, use or recount stock. */
   onScan: (barcode: string, mode: ScanMode) => void
   /** Add `extra` more of the last-scanned barcode in one go (scan one box, tap ×10). */
@@ -58,7 +59,7 @@ export type ScanMode = 'in' | 'out' | 'count'
  * handful of parcels can be scanned back-to-back; the same code is ignored
  * for 3 seconds to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50' }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50', purpose = 'stock' }: StockScannerProps) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
   const [error, setError] = useState('')
@@ -274,7 +275,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       {/* Header */}
       <div className="bg-gray-900 p-4 flex items-center justify-between">
         <div>
-          <h2 className="text-white text-lg font-bold">Scan Barcode</h2>
+          <h2 className="text-white text-lg font-bold">{purpose === 'serial' ? 'Scan console serial number' : 'Scan Barcode'}</h2>
           {engine && (
             <p className={`text-[11px] font-semibold ${engine === 'native' ? 'text-green-400' : 'text-amber-400'}`}>
               {engine === 'native' ? 'Fast scanner (built-in)' : 'Compatibility scanner'}
@@ -312,7 +313,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       </div>
 
       {/* In / Out / Count toggle */}
-      <div className="bg-gray-900 px-4 pb-3 flex gap-2">
+      {purpose === "stock" && <div className="bg-gray-900 px-4 pb-3 flex gap-2">
         <button
           onClick={() => setMode('in')}
           className={`flex-1 py-2 rounded-xl font-bold text-sm ${mode === 'in' ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-300'}`}
@@ -331,7 +332,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
         >
           Count
         </button>
-      </div>
+      </div>}
 
       {/* Camera view */}
       <div className="flex-1 relative flex items-center justify-center min-h-0">
@@ -395,7 +396,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       <div className="bg-gray-900 p-4 space-y-2">
         <p className="text-white text-center text-sm">
           <ScanBarcode className="inline h-4 w-4 mr-1 -mt-0.5" />
-          {mode === 'count'
+          {purpose === 'serial' ? 'Point the camera at the serial-number barcode' : mode === 'count'
             ? 'Count mode — scan every item on the shelf, then close to review'
             : 'Point at the barcode — keep scanning for multiple items'}
         </p>
@@ -410,7 +411,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             <input
               type="text"
               inputMode="text"
-              placeholder="Or type the code…"
+              placeholder={purpose === 'serial' ? 'Or type the serial number…' : 'Or type the code…'}
               value={manual}
               onChange={(e) => setManual(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && submitManual()}
@@ -421,7 +422,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             onClick={submitManual}
             className="px-5 py-3 rounded-xl bg-primary text-white font-bold"
           >
-            Add
+            {purpose === 'serial' ? 'Use serial' : 'Add'}
           </button>
         </div>
       </div>
