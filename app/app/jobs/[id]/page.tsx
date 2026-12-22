@@ -559,6 +559,25 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     }
   }
 
+  // Postal job status triggers touch server-only booking/outbox tables. Keep
+  // the browser role away from those tables; use the staff-verified endpoint.
+  const persistJobStatus = async (patch: Record<string, unknown>): Promise<{error: {message: string} | null}> => {
+    if (!job) return {error: {message: 'Repair not loaded'}}
+    if (!isPostalRepair(job)) {
+      const {error} = await supabase.from('jobs').update(patch).eq('id', job.id)
+      return {error}
+    }
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/postal-status`, {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch),
+      })
+      const result = await response.json()
+      return { error: response.ok ? null : {message: result.error || 'Postal status update failed'} }
+    } catch {
+      return {error: {message: 'Could not reach the repair server. Please try again.'}}
+    }
+  }
+
   // For workflow status changes - use single confirmation with notification check
   const handleWorkflowStatusChange = async (status: JobStatus) => {
     setPendingWorkflowStatus(status)
@@ -616,17 +635,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
     }
 
-    let { error: updateError } = await supabase
-      .from('jobs')
-      .update(updateData)
-      .eq('id', job!.id)
+    let { error: updateError } = await persistJobStatus(updateData)
 
     if (updateError) {
       console.error('Failed to update job:', updateError)
       // If repair_outcome column doesn't exist yet, retry without it
       if (updateError.message.includes('repair_outcome') || updateError.message.includes('Could not find')) {
         const { repair_outcome, ...dataWithoutOutcome } = updateData
-        const { error: retryError } = await supabase.from('jobs').update(dataWithoutOutcome).eq('id', job!.id)
+        const { error: retryError } = await persistJobStatus(dataWithoutOutcome)
         updateError = retryError
       }
     }
@@ -760,14 +776,15 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setShowDelayConfirm(false)
 
     // Update job with DELAYED status and delay reason/notes
-    await supabase
-      .from('jobs')
-      .update({
-        status: 'DELAYED' as JobStatus,
-        delay_reason: pendingDelayReason,
-        delay_notes: pendingDelayNotes,
-      } as any)
-      .eq('id', job!.id)
+    const {error: updateError} = await persistJobStatus({
+      status: 'DELAYED', delay_reason: pendingDelayReason, delay_notes: pendingDelayNotes,
+    })
+    if (updateError) {
+      alert(`Failed to update status: ${updateError.message}`)
+      await loadJobData()
+      setActionLoading(false)
+      return
+    }
 
     await supabase.from('job_events').insert({
       job_id: job!.id,
@@ -861,14 +878,15 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setShowCancellationConfirm(false)
 
     // Update job with CANCELLED status and cancellation reason/notes
-    await supabase
-      .from('jobs')
-      .update({
-        status: 'CANCELLED' as JobStatus,
-        cancellation_reason: pendingCancellationReason,
-        cancellation_notes: pendingCancellationNotes,
-      } as any)
-      .eq('id', job!.id)
+    const {error: updateError} = await persistJobStatus({
+      status: 'CANCELLED', cancellation_reason: pendingCancellationReason, cancellation_notes: pendingCancellationNotes,
+    })
+    if (updateError) {
+      alert(`Failed to update status: ${updateError.message}`)
+      await loadJobData()
+      setActionLoading(false)
+      return
+    }
 
     await supabase.from('job_events').insert({
       job_id: job!.id,
@@ -947,10 +965,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       updateData.device_in_shop = true  // Device must be in shop for any workshop status
     }
 
-    const { error: updateError } = await supabase
-      .from('jobs')
-      .update(updateData)
-      .eq('id', job!.id)
+    const { error: updateError } = await persistJobStatus(updateData)
 
     if (updateError) {
       console.error('Status update failed, aborting:', updateError)

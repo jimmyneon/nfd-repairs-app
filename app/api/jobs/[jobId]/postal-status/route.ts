@@ -1,0 +1,47 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireStaffUser } from '@/lib/api-auth'
+import { createServiceClient } from '@/lib/resilience'
+import { JOB_STATUS_LABELS } from '@/lib/constants'
+
+// Only postal jobs use this endpoint. The database's existing BEFORE/AFTER
+// triggers still enforce cancellation, testing, payment and dispatch, and
+// enqueue postal notifications in the same transaction as the status change.
+export async function PATCH(request: NextRequest, { params }: { params: { jobId: string } }) {
+  const {user,response} = await requireStaffUser(request)
+  if (response || !user) return response || NextResponse.json({error:'Sign in required'}, {status:401})
+  const db = createServiceClient({noStore:true})
+  // The app's actual staff allowlist, not merely a signed-in customer.
+  const {data:staff,error:staffError} = await db.from('staff_allowlist').select('email').eq('email',(user.email || '').toLowerCase()).maybeSingle()
+  if (staffError || !staff) return NextResponse.json({error:'Staff access required'}, {status:403})
+  const body = await request.json().catch(()=>null)
+  if (!body || typeof body.status !== 'string' || !Object.prototype.hasOwnProperty.call(JOB_STATUS_LABELS,body.status))
+    return NextResponse.json({error:'Invalid repair status'}, {status:400})
+  const {data:job,error:jobError} = await db.from('jobs').select('id,source,status').eq('id',params.jobId).eq('source','hdmi_repair_uk').maybeSingle()
+  if (jobError || !job) return NextResponse.json({error:'Postal repair not found'}, {status:404})
+  const patch:Record<string,unknown> = {status:body.status,status_changed_at:new Date().toISOString()}
+  if (['RECEIVED','DIAGNOSTIC','IN_REPAIR','READY_TO_COLLECT','IN_STORAGE','DELAYED'].includes(body.status)) patch.device_in_shop=true
+  if (body.status==='COLLECTED'||body.status==='COMPLETED') {patch.device_in_shop=false;patch.customer_arrived_at=null}
+  if (['READY_TO_COLLECT','COLLECTED'].includes(body.status)) {
+    if (typeof body.price_total !== 'number'||!Number.isFinite(body.price_total)||body.price_total<0||body.price_total>100000||!['repaired','unrepaired'].includes(body.repair_outcome))
+      return NextResponse.json({error:'Confirm the repair total and outcome first'}, {status:400})
+    patch.price_total=body.price_total;patch.repair_outcome=body.repair_outcome
+    if(body.repair_outcome==='unrepaired')patch.skip_review_request=true
+    // Never allow a browser request to invent a postal payment.
+    if(body.status==='COLLECTED') {
+      const {data:booking} = await db.from('hdmi_bookings').select('paid_pence,total_pence,testing_completed_at,dispatched_at').eq('job_id',job.id).maybeSingle()
+      if(!booking||booking.paid_pence<booking.total_pence||!booking.testing_completed_at||!booking.dispatched_at)
+        return NextResponse.json({error:'Postal dispatch requires testing, cleared balance and carrier tracking'}, {status:409})
+      patch.payment_received=true
+    }
+  }
+  if(body.status==='DELAYED'||body.status==='CANCELLED'){
+    const prefix=body.status==='DELAYED'?'delay':'cancellation'
+    for(const key of [prefix+'_reason',prefix+'_notes']){
+      if(typeof body[key]==='string')patch[key]=body[key].slice(0,2000)
+    }
+  }
+  const {data:updated,error} = await db.from('jobs').update(patch).eq('id',job.id).eq('source','hdmi_repair_uk').eq('status',job.status).select('id').maybeSingle()
+  if(error) return NextResponse.json({error:error.message},{status:409})
+  if(!updated)return NextResponse.json({error:'Repair status changed elsewhere. Refresh and try again.'},{status:409})
+  return NextResponse.json({ok:true})
+}
