@@ -1,6 +1,7 @@
 import { getEnquiryQueue, enquiryNextStep, enquiryActionLabel, enquiryChannel, isEnquiryAccepted, latestCustomerActivity } from './enquiry-inbox'
 import { hasCustomerArrived } from './job-utils'
 import type { Job } from './types-v3'
+import { diagnosticReview } from './advanced-diagnostics'
 
 export interface RepairListAlert {
   id: string
@@ -21,7 +22,7 @@ export function isAlertDismissalId(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 1000) return false
   try {
     const parts = JSON.parse(decodeURIComponent(value))
-    return Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string' && /^(enquiry|arrival|awaiting|postal|profitability):[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) && typeof parts[1] === 'string' && parts[1].length > 0 && value === encodeURIComponent(JSON.stringify(parts))
+    return Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string' && /^(enquiry|arrival|awaiting|postal|profitability|diagnostic-stop|diagnostic-review):[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) && typeof parts[1] === 'string' && parts[1].length > 0 && value === encodeURIComponent(JSON.stringify(parts))
   } catch { return false }
 }
 
@@ -45,6 +46,23 @@ export function buildRepairListAlerts({ jobs, enquiries, reminder }: {
     })
   }
   for (const job of jobs) {
+    if (job.diagnostic_stop_requested_at) {
+      alerts.push({
+        id: `diagnostic-stop:${job.id}`, revision: job.diagnostic_stop_requested_at,
+        title: `Discontinue diagnostics requested · ${job.customer_name}`,
+        detail: `${job.device_make} ${job.device_model} · ${job.job_ref} · Contact customer before proceeding`,
+        href: `/app/jobs/${job.id}`, tone: 'amber', order: 0,
+      })
+    }
+    const review = diagnosticReview(job)
+    if (review && review.state !== 'in_progress' && !job.diagnostic_stop_requested_at) {
+      alerts.push({
+        id: `diagnostic-review:${job.id}`, revision: `${job.advanced_diagnostic_started_at}:${review.latest.toISOString()}:${review.state}`,
+        title: `${review.state === 'decision_due' ? 'Diagnostic decision due' : 'Diagnostic review due'} · ${job.customer_name}`,
+        detail: `${job.device_make} ${job.device_model} · ${job.job_ref} · Review repair viability`,
+        href: `/app/jobs/${job.id}`, tone: 'amber', order: 1,
+      })
+    }
     if (hasCustomerArrived(job)) {
       alerts.push({
       id: `arrival:${job.id}`, revision: job.customer_arrived_at!,

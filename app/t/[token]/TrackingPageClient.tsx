@@ -28,6 +28,8 @@ import CustomerPaymentSummary, {
   type TrackingPayment,
 } from '@/components/CustomerPaymentSummary'
 import CustomerWorkUpdates from '@/components/CustomerWorkUpdates'
+import CustomerDiagnosticProgress from '@/components/CustomerDiagnosticProgress'
+import { isActiveDiagnostic } from '@/lib/advanced-diagnostics'
 import TrackingShopContact from '@/components/TrackingShopContact'
 import { trackingStageTools } from '@/lib/tracking-presentation'
 import {
@@ -574,6 +576,7 @@ export default function TrackingPageClient({
       new Date(job.status_changed_at || job.created_at).getTime()
   const diagnosticFinished =
     job.status === 'DIAGNOSTIC' && (repairAgreed || reportForCurrentCheck)
+  const advancedDiagnostic = isActiveDiagnostic(job) && !!job.advanced_diagnostic_started_at && !diagnosticFinished
   const stage = trackingStageTools(job.status)
   const localCollection = stage.collection && job.source !== 'hdmi_repair_uk'
   const returnedForCheck = !!job.tracking_visit_started_at || !!job.is_warranty
@@ -625,6 +628,8 @@ export default function TrackingPageClient({
     reassuranceMessage =
       'Your diagnostic report is ready below. It explains what we found and any recommended next steps. Your device is not ready to collect unless we confirm it here.'
   }
+  if (advancedDiagnostic)
+    reassuranceMessage = 'We are investigating a complex fault. We will update the tracking page whenever there is meaningful progress and contact you if we need a decision.'
   if (job.status === 'IN_STORAGE')
     reassuranceMessage =
       'Your device is still with us and ready to collect. Please check the opening hours below, or send us a message if you need to arrange collection.'
@@ -724,12 +729,12 @@ export default function TrackingPageClient({
 
   // Show progress bar only for active repair stages (not when diagnostics are complete)
   const showProgressBar =
-    ['IN_REPAIR', 'PARTS_ARRIVED'].includes(job.status) ||
-    (job.status === 'DIAGNOSTIC' && !diagnosticFinished)
+    !advancedDiagnostic && (['IN_REPAIR', 'PARTS_ARRIVED'].includes(job.status) ||
+    (job.status === 'DIAGNOSTIC' && !diagnosticFinished))
 
   // Show turnaround time for active stages
   const showTurnaround =
-    !diagnosticFinished &&
+    !advancedDiagnostic && !diagnosticFinished &&
     ['RECEIVED', 'IN_REPAIR', 'PARTS_ARRIVED', 'DIAGNOSTIC'].includes(
       job.status,
     )
@@ -877,7 +882,7 @@ export default function TrackingPageClient({
                       ]
                 } shadow-md`}
               >
-                {job.status === 'DIAGNOSTIC' && repairAgreed
+                {advancedDiagnostic ? 'Advanced diagnostics' : job.status === 'DIAGNOSTIC' && repairAgreed
                   ? 'Starting Soon'
                   : diagnosticFinished
                     ? 'Diagnostic report ready'
@@ -900,6 +905,10 @@ export default function TrackingPageClient({
                 {reassuranceMessage}
               </p>
             </div>
+
+            {isActiveDiagnostic(job) && (
+              <CustomerDiagnosticProgress key={`${resolvedToken}-${job.tracking_visit_started_at || ''}-${job.status_changed_at || ''}`} job={job} token={resolvedToken} onUpdate={() => void loadJob()} />
+            )}
 
             {showPrimaryPayment && (
               <CustomerPaymentSummary

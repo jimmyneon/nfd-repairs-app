@@ -65,6 +65,7 @@ export async function GET(
           closed_at, show_tracking_to_customer,
           parts_tracking_status,
           repair_agreed_at, repair_outcome,
+          advanced_diagnostic_started_at, advanced_diagnostic_stage, advanced_diagnostic_review_by, diagnostic_stop_requested_at,
           tracking_visit_started_at, is_warranty,
           device_in_shop,
           terms_accepted

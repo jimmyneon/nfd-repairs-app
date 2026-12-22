@@ -25,6 +25,7 @@ import JobCompletionChecks from '@/components/JobCompletionChecks'
 import { completionChanges, emptyCompletionDraft, type CompletionDraft } from '@/lib/job-completion-checks'
 import { jobPaymentState } from '@/lib/job-payment-state'
 import TechnicianWorkspace from '@/components/TechnicianWorkspace'
+import AdvancedDiagnosticPanel from '@/components/AdvancedDiagnosticPanel'
 import EditCustomerDetails from '@/components/EditCustomerDetails'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import DiagnosticReportEditor from '@/components/DiagnosticReportEditor'
@@ -1407,6 +1408,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         </div>
 
+        <AdvancedDiagnosticPanel key={job.id} job={job} onUpdate={loadJobData} />
+
         {!job.device_in_shop && ['AWAITING_DEVICE','QUOTE_APPROVED','AWAITING_DEPOSIT','PARTS_ARRIVED'].includes(job.status) && (
           <div className="card space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -2223,7 +2226,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 {/* Start repair — separate from diagnostic section */}
                 <button
                   onClick={() => handleWorkflowStatusChange('IN_REPAIR')}
-                  disabled={actionLoading}
+                  disabled={actionLoading || !!job.diagnostic_stop_requested_at}
                   className="w-full bg-primary hover:bg-primary-dark text-white font-black py-6 px-6 rounded-2xl text-xl disabled:opacity-50 transition-all shadow-lg active:scale-95 flex items-center justify-center space-x-3"
                 >
                   <Wrench className="h-7 w-7" />
