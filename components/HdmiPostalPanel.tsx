@@ -15,6 +15,9 @@ type BookingInfo = {
   address: string | null
   town: string | null
   postcode: string | null
+  return_address_locked_at?: string | null
+  return_address_verified_at?: string | null
+  original_return_address?: {address:string|null;town:string|null;postcode:string|null}|null
   total_pence: number
   paid_pence: number
   refundable_pence: number
@@ -172,6 +175,20 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
     setDispatching(false)
   }
 
+  const beginManualPostage = async () => {
+    if (!window.confirm('Lock the customer’s current return address before buying postage? Any further address changes must be handled by the workshop.')) return
+    setDispatching(true); setMessage(null)
+    try {
+      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lockReturnAddress:true})})
+      const data=await res.json()
+      if(!res.ok)throw new Error(data.error||'Could not lock the return address')
+      setInfo(old=>old?{...old,address:data.address,town:data.town,postcode:data.postcode,return_address_locked_at:data.return_address_locked_at}:old)
+      setManual({carrier:'Royal Mail',tracking:'',url:''})
+      await load(false)
+    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Could not lock address — do not buy postage yet.'})}
+    finally{setDispatching(false)}
+  }
+
   const printReturnSlip = () => {
     const summary = (returnSummary ?? (repairOutcome === 'unrepaired' ? '' : repairType || 'HDMI port replacement')).trim()
     if (!summary) { setMessage({ok:false,text:'Enter the work carried out before printing.'}); return }
@@ -244,6 +261,9 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       {/* Return address — where the console goes back to */}
       <div className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-1">
         <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">Return address</p>
+        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">Customer verified a change by email on {new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p>}
+        {info.original_return_address&&<details className="text-xs text-gray-500"><summary>Previous delivery address</summary>{[info.original_return_address.address,info.original_return_address.town,info.original_return_address.postcode].filter(Boolean).join(', ')}</details>}
+        {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Locked for return postage</p>}
         <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
         {info.address && <p className="text-sm text-gray-700 dark:text-gray-300">{info.address}</p>}
         <p className="text-sm text-gray-700 dark:text-gray-300">{[info.town, info.postcode].filter(Boolean).join(', ')}</p>
@@ -340,6 +360,8 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
           </button>
           {manual ? (
             <div className="space-y-2 bg-white dark:bg-gray-900 rounded-xl p-3">
+              <p className="text-xs font-bold">Use this locked delivery address when buying postage:</p>
+              <p className="text-sm">{info.name}<br/>{info.address}<br/>{info.town}<br/>{info.postcode}</p>
               {(['carrier', 'tracking', 'url'] as const).map((k) => (
                 <input key={k} value={manual[k]} onChange={(e) => setManual({ ...manual, [k]: e.target.value, ...(k==='tracking' && /^[A-Z]{2}\d{9}GB$/i.test(e.target.value.trim()) ? {url:`https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(e.target.value.trim())}`} : {}) })} placeholder={k === 'carrier' ? 'Carrier (e.g. Royal Mail)' : k === 'tracking' ? 'Tracking number' : 'https:// tracking link'} className="w-full px-3 py-2 rounded-lg border-2 border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm" />
               ))}
@@ -349,8 +371,8 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
               </div>
             </div>
           ) : (
-            <button onClick={() => setManual({ carrier: 'Royal Mail', tracking: '', url: '' })} className="w-full text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
-              Post Office drop-off / buy postage yourself — record tracking
+            <button onClick={beginManualPostage} disabled={dispatching} className="w-full text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
+              Post Office drop-off / buy postage yourself — lock address
             </button>
           )}
         </div>
