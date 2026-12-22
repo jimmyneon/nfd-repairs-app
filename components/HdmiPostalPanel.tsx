@@ -103,20 +103,20 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   const dayLabel = (d: string) =>
     new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
 
-  const load = async () => {
+  const load = async (updateAmount = true) => {
     try {
-      const res = await fetch(`/api/jobs/${jobId}/hdmi-refund`)
+      const res = await fetch(`/api/jobs/${jobId}/hdmi-refund`,{cache:'no-store'})
       if (res.status === 404) { setMissing(true); return }
       const data = await res.json()
       if (res.ok) {
         setInfo(data)
-        setAmount(gbp(data.refundable_pence).replace('£', ''))
+        if (updateAmount) setAmount(gbp(data.refundable_pence).replace('£', ''))
       }
     } catch { /* panel stays hidden on error */ }
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load() }, [jobId, jobStatus])
+  useEffect(() => { void load(); if(jobStatus==='READY_TO_COLLECT'){const timer=setInterval(()=>void load(false),20000);return()=>clearInterval(timer)} }, [jobId, jobStatus])
 
   if (missing || !info) return null
 
@@ -144,12 +144,14 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   }
 
   const dispatch = async () => {
+    if (manual && (!manual.carrier.trim() || !manual.tracking.trim() || !manual.url.startsWith('https://'))) return
+    if (!manual && !window.confirm('Book and pay for the selected courier collection now?')) return
     setDispatching(true); setMessage(null)
     try {
       const res = await fetch(`/api/jobs/${jobId}/hdmi-dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(manual && manual.carrier && manual.tracking && manual.url ? manual : { collectionDate: collectDay || undefined }),
+        body: JSON.stringify(manual ? manual : { collectionDate: collectDay || collectionDays()[0] }),
       })
       const data = await res.json()
       if (res.ok) {
@@ -291,10 +293,10 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       {!info.cancelled && !info.dispatched_at && (
         <div className={`rounded-xl p-3 text-sm font-semibold ${balanceDue > 0 && info.testing_completed_at ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200' : 'bg-white text-gray-800 dark:bg-gray-900 dark:text-gray-200'}`}>
           {!info.testing_completed_at
-            ? 'When the repair is tested, set the job to Ready — the customer is emailed to pay any balance.'
+            ? 'Complete the guided final testing step — the customer is then emailed to pay any balance.'
             : balanceDue > 0
               ? `Waiting for the customer to pay ${gbp(balanceDue)} — they have the link. Do not post until it clears.`
-              : 'Paid in full and tested — book the return below.'}
+              : 'Paid in full and tested — choose return postage below. Nothing is purchased automatically.'}
         </div>
       )}
 
@@ -315,7 +317,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       {canDispatch && (
         <div className="space-y-2">
           <label className="flex items-center justify-between gap-2 text-xs font-bold text-gray-700 dark:text-gray-300">
-            Courier collects on
+            If booking collection, choose day
             <select
               value={collectDay || collectionDays()[0]}
               onChange={(e) => setCollectDay(e.target.value)}
@@ -326,16 +328,16 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
           </label>
           <button
             onClick={dispatch}
-            disabled={dispatching}
+            disabled={dispatching || !!manual}
             className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center space-x-2 disabled:opacity-50"
           >
             <Truck className="h-4 w-4" />
-            <span>{dispatching ? 'Booking return…' : `Book return — ${info.return_service_name || 'chosen courier'}`}</span>
+            <span>{dispatching ? 'Booking return…' : `Book courier collection — ${info.return_service_name || 'chosen courier'}`}</span>
           </button>
           {manual ? (
             <div className="space-y-2 bg-white dark:bg-gray-900 rounded-xl p-3">
               {(['carrier', 'tracking', 'url'] as const).map((k) => (
-                <input key={k} value={manual[k]} onChange={(e) => setManual({ ...manual, [k]: e.target.value })} placeholder={k === 'carrier' ? 'Carrier (e.g. Royal Mail)' : k === 'tracking' ? 'Tracking number' : 'https:// tracking link'} className="w-full px-3 py-2 rounded-lg border-2 border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm" />
+                <input key={k} value={manual[k]} onChange={(e) => setManual({ ...manual, [k]: e.target.value, ...(k==='tracking' && /^[A-Z]{2}\d{9}GB$/i.test(e.target.value.trim()) ? {url:`https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(e.target.value.trim())}`} : {}) })} placeholder={k === 'carrier' ? 'Carrier (e.g. Royal Mail)' : k === 'tracking' ? 'Tracking number' : 'https:// tracking link'} className="w-full px-3 py-2 rounded-lg border-2 border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm" />
               ))}
               <div className="flex space-x-2">
                 <button onClick={dispatch} disabled={dispatching || !manual.carrier || !manual.tracking || !manual.url.startsWith('https://')} className="flex-1 bg-gray-900 text-white font-bold py-2 rounded-lg text-sm disabled:opacity-50">Record manual dispatch</button>
@@ -343,8 +345,8 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
               </div>
             </div>
           ) : (
-            <button onClick={() => setManual({ carrier: '', tracking: '', url: '' })} className="w-full text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
-              Posted it another way? Enter tracking manually
+            <button onClick={() => setManual({ carrier: 'Royal Mail', tracking: '', url: '' })} className="w-full text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
+              Post Office drop-off / buy postage yourself — record tracking
             </button>
           )}
         </div>

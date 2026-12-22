@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffUser } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/resilience'
 import { JOB_STATUS_LABELS } from '@/lib/constants'
+import { validateIncomingInspection } from '@/lib/postal-guidance'
 
 // Read-only checklist for the postal workshop; the database trigger also
 // enforces evidence on actual status changes, including manual changes.
@@ -58,4 +59,34 @@ export async function PATCH(request: NextRequest, { params }: { params: { jobId:
   if(error) return NextResponse.json({error:error.message},{status:409})
   if(!updated)return NextResponse.json({error:'Repair status changed elsewhere. Refresh and try again.'},{status:409})
   return NextResponse.json({ok:true})
+}
+
+export async function POST(request:NextRequest,{params}:{params:{jobId:string}}) {
+  const {user,response}=await requireStaffUser(request)
+  if(response||!user) return response||NextResponse.json({error:'Sign in required'},{status:401})
+  const db=createServiceClient({noStore:true})
+  const {data:staff,error:staffError}=await db.from('staff_allowlist').select('email').eq('email',(user.email||'').toLowerCase()).maybeSingle()
+  if(staffError||!staff) return NextResponse.json({error:'Staff access required'},{status:403})
+  const {data:job}=await db.from('jobs').select('id,status').eq('source','hdmi_repair_uk').eq('id',params.jobId).maybeSingle()
+  if(!job) return NextResponse.json({error:'Postal repair not found'},{status:404})
+  const body=await request.json().catch(()=>null)
+  if(body?.action==='save_inspection'){
+    if(job.status!=='DIAGNOSTIC') return NextResponse.json({error:'Open incoming inspection first'},{status:409})
+    const validated=validateIncomingInspection(body)
+    if(!validated) return NextResponse.json({error:'Capture the serial or record why it is unavailable, and select each condition.'},{status:400})
+    const {data:evidence,error:readError}=await db.rpc('postal_repair_evidence',{p_job_id:job.id})
+    if(readError||!evidence?.inspectionPhoto) return NextResponse.json({error:'Upload at least one incoming inspection photo first.'},{status:409})
+    const report=await db.rpc('save_job_diagnostic_report',{p_job_id:job.id,p_report:{title:'Incoming postal inspection',report_text:validated.reportText,conclusion:'',recommendations:'',outcome:''},p_publish:false})
+    if(report.error) return NextResponse.json({error:'Could not save inspection report'},{status:503})
+    const updated=await db.from('hdmi_bookings').update({console_serial:validated.serial,inspection_checklist:validated.checklist}).eq('job_id',job.id).select('id').maybeSingle()
+    if(updated.error||!updated.data) return NextResponse.json({error:'Could not save inspection checklist'},{status:503})
+    return NextResponse.json({ok:true})
+  }
+  if(body?.action==='start_testing'){
+    if(job.status!=='IN_REPAIR') return NextResponse.json({error:'Start repair first'},{status:409})
+    const update=await db.from('hdmi_bookings').update({testing_started_at:new Date().toISOString()}).eq('job_id',job.id).is('testing_started_at',null)
+    if(update.error) return NextResponse.json({error:'Could not start final testing'},{status:503})
+    return NextResponse.json({ok:true})
+  }
+  return NextResponse.json({error:'Unknown postal action'},{status:400})
 }

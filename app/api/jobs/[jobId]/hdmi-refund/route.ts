@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
+import { createServerClient } from '@supabase/ssr'
 
 // Refund endpoint for HDMI-site (ps5hdmirepair.co.uk) bookings.
 // Proxies to the hdmi-refund edge function; recording + customer email
@@ -49,7 +50,10 @@ export async function GET(
   try {
     // Invoke against the configured Supabase project with its existing
     // server-only service-role identity; do not expose the key or use a local token.
-    const { data: payload, error: trackingError } = await supabase.functions.invoke('hdmi-tracking', {body:{bookingId:booking.id}})
+    const staffSession = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{cookies:{getAll:()=>request.cookies.getAll(),setAll:()=>{}}})
+    const {data:{session}}=await staffSession.auth.getSession()
+    const token=session?.access_token
+    const { data: payload, error: trackingError } = await supabase.functions.invoke('hdmi-tracking', {body:{bookingId:booking.id},...(token?{headers:{Authorization:`Bearer ${token}`}}:{})})
     if (!trackingError && typeof payload?.url === 'string' && payload.url.startsWith('https://ps5hdmirepair.co.uk/track/')) trackingUrl = payload.url
   } catch { /* Booking and shipment information remain usable. */ }
   const refundable = (payments || []).reduce(
