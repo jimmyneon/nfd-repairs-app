@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
+import { createServerClient } from '@supabase/ssr'
 
 // Dispatch endpoint for HDMI-site postal bookings. Proxies to the
 // hdmi-dispatch edge function, which books the return courier (or records
@@ -14,15 +15,15 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { jobId: string } }
 ) {
-  const { response: authResponse } = await requireStaffUser(request)
-  if (authResponse) return authResponse
-
-  const secret = process.env.HDMI_STAFF_SECRET
-  if (!secret) {
-    return NextResponse.json({ error: 'HDMI dispatch not configured' }, { status: 503 })
-  }
-
+  const { user, response: authResponse } = await requireStaffUser(request)
+  if (authResponse || !user) return authResponse || NextResponse.json({error:'Sign in required'},{status:401})
   const supabase = createServiceClient()
+  const {data:staff,error:staffError}=await supabase.from('staff_allowlist').select('email').eq('email',(user.email||'').toLowerCase()).maybeSingle()
+  if(staffError||!staff)return NextResponse.json({error:'Staff access required'},{status:403})
+  const sessionClient = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{cookies:{getAll:()=>request.cookies.getAll(),setAll:()=>{}}})
+  const {data:{session}}=await sessionClient.auth.getSession()
+  const secret = session?.access_token || process.env.HDMI_STAFF_SECRET
+  if(!secret)return NextResponse.json({error:'Sign in again before dispatching'},{status:401})
   const { data: booking, error } = await supabase
     .from('hdmi_bookings')
     .select('id,reference')
@@ -33,6 +34,7 @@ export async function POST(
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
+  if (['carrier','tracking','url'].some(k=>k in body) && !['carrier','tracking','url'].every(k=>typeof body[k]==='string' && body[k].trim())) return NextResponse.json({error:'Enter all manual tracking details'},{status:400})
   const manual =
     typeof body.carrier === 'string' && typeof body.tracking === 'string' && typeof body.url === 'string'
       ? { carrier: body.carrier.trim(), tracking: body.tracking.trim(), url: body.url.trim() }
