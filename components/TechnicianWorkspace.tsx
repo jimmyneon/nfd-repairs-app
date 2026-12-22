@@ -36,7 +36,8 @@ export default function TechnicianWorkspace({
     [error, setError] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false)
-  const [category, setCategory] = useState<WorkCategory>('note'),
+  const defaultCategory: WorkCategory = postal && job.status === 'DIAGNOSTIC' ? 'diagnosis' : postal && job.status === 'IN_REPAIR' ? 'tests' : 'note'
+  const [category, setCategory] = useState<WorkCategory>(defaultCategory),
     [body, setBody] = useState(''),
     [photo, setPhoto] = useState<File | null>(null),
     [editing, setEditing] = useState<StaffEntry | null>(null)
@@ -69,7 +70,7 @@ export default function TechnicianWorkspace({
     setBody('')
     setPhoto(null)
     setEditing(null)
-    setCategory('note')
+    setCategory(defaultCategory)
     requestId.current = ''
     photoPath.current = null
   }
@@ -143,7 +144,7 @@ export default function TechnicianWorkspace({
       setMessage(
         entry.published_at
           ? 'Kept private. It is no longer available on tracking.'
-          : 'Shared on tracking. No text message has been sent.',
+          : postal ? 'Selected as the customer proof photo. Any previous selection is now private.' : 'Shared on tracking. No text message has been sent.',
       )
       await load()
       onUpdate()
@@ -160,7 +161,7 @@ export default function TechnicianWorkspace({
           {postal ? 'Private postal repair evidence' : 'Your workshop record'}
         </p>
         <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          {postal ? 'Notes and evidence start private. You can explicitly share a functionality-test photo on the private postal tracking page; notes stay private.' : 'Notes and photos start private. You choose which entries or reports the customer can see.'}
+          {postal ? 'Notes and evidence stay private. For a successful repair, upload a working-display photo and select one for the customer; selecting another replaces the previous proof.' : 'Notes and photos start private. You choose which entries or reports the customer can see.'}
         </p>
       </div>
       {postal && <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
@@ -266,7 +267,7 @@ export default function TechnicianWorkspace({
             />
           </label>
           <label className="block text-sm font-semibold text-gray-900 dark:text-white">
-            Add a photo (optional)
+            {postal && category === 'diagnosis' ? 'Inspection photo (required to finish inspection)' : postal && category === 'tests' ? 'Functionality-test photo (required for a successful repair)' : 'Add a photo (optional)'}
             <input
               aria-label="Add repair photo"
               ref={photoInput}
@@ -333,7 +334,7 @@ export default function TechnicianWorkspace({
               className={`text-xs font-bold ${entry.published_at ? 'text-green-700 dark:text-green-300' : 'text-gray-500 dark:text-gray-400'}`}
             >
               {entry.published_at
-                ? (postal ? 'Test photo shared with customer' : 'Visible to customer')
+                ? (postal ? 'Selected customer proof photo' : 'Visible to customer')
                 : 'Private — staff only'}
             </p>
             <WorkEntryView entry={entry} categoryLabel={categories[entry.category]} />
@@ -344,7 +345,7 @@ export default function TechnicianWorkspace({
                 onClick={() => visibility(entry)}
                 className="rounded-lg border border-primary px-3 py-3 text-sm font-bold text-primary disabled:opacity-50"
               >
-                {entry.published_at ? 'Keep private' : postal ? 'Share test photo with customer' : 'Share with customer'}
+                {entry.published_at ? 'Keep private' : postal ? 'Select as customer proof photo' : 'Share with customer'}
               </button>}
               <button
                 type="button"

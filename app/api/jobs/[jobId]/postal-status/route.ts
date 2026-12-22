@@ -3,6 +3,20 @@ import { requireStaffUser } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/resilience'
 import { JOB_STATUS_LABELS } from '@/lib/constants'
 
+// Read-only checklist for the postal workshop; the database trigger also
+// enforces evidence on actual status changes, including manual changes.
+export async function GET(request: NextRequest, { params }: { params: { jobId: string } }) {
+  const { user, response } = await requireStaffUser(request)
+  if (response || !user) return response || NextResponse.json({error:'Sign in required'},{status:401})
+  const db = createServiceClient({noStore:true})
+  const {data:staff,error:staffError} = await db.from('staff_allowlist').select('email').eq('email',(user.email || '').toLowerCase()).maybeSingle()
+  if (staffError || !staff) return NextResponse.json({error:'Staff access required'},{status:403})
+  const {data,error} = await db.rpc('postal_repair_evidence',{p_job_id:params.jobId})
+  if(error) return NextResponse.json({error:'Could not check repair evidence'},{status:503})
+  if(!data) return NextResponse.json({error:'Postal repair not found'},{status:404})
+  return NextResponse.json(data,{headers:{'Cache-Control':'private, no-store'}})
+}
+
 // Only postal jobs use this endpoint. The database's existing BEFORE/AFTER
 // triggers still enforce cancellation, testing, payment and dispatch, and
 // enqueue postal notifications in the same transaction as the status change.
