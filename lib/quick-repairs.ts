@@ -77,7 +77,7 @@ export const PS5_HDMI_COOLING_SERVICE = {
 } as const
 
 export function isPs5HdmiRepair(form: { device_type: string; device_model: string; issue: string }): boolean {
-  return form.device_type === 'console' && /\\b(?:ps\\s*5|playstation\\s*5)\\b/i.test(form.device_model) && /\\bhdmi\\b/i.test(form.issue)
+  return form.device_type === 'console' && /\b(?:ps\s*5|playstation\s*5)\b/i.test(form.device_model) && /\bhdmi\b.*\b(?:port|repair|replacement)\b/i.test(form.issue)
 }
 
 export function ps5HdmiCombinedPrice(base: string): string {
