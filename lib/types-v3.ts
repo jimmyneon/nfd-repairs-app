@@ -1,4 +1,5 @@
 // Updated types to match aligned schema with quote_requests
+import type { DiagnosticStage } from './advanced-diagnostics'
 
 export type JobStatus =
   | 'QUOTE_REQUESTED'
@@ -72,6 +73,10 @@ export interface Job {
   diagnostic_report?: string | null
   diagnosis_notes?: string | null
   diagnosis_sent_at?: string | null
+  advanced_diagnostic_started_at?: string | null
+  advanced_diagnostic_stage?: DiagnosticStage | null
+  advanced_diagnostic_review_by?: string | null
+  diagnostic_stop_requested_at?: string | null
   repair_agreed_at?: string | null
   repair_declined_at?: string | null
   repair_declined_reason?: string | null
