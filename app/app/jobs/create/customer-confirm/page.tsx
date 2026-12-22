@@ -6,6 +6,8 @@ import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import LandlineConsent from '@/components/LandlineConsent'
 import { bookingPhoneError, isUkLandline, isForeignContactNumber, normaliseUkContactNumber, landlineConsentMessage } from '@/lib/landline-contact'
 
+import { isPs5HdmiRepair, PS5_HDMI_COOLING_SERVICE } from '@/lib/quick-repairs'
+
 function CustomerConfirmContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -67,6 +69,7 @@ function CustomerConfirmContent() {
     linked_warranty_ticket_id: searchParams.get('linked_warranty_ticket_id') || null,
   }
 
+  const coolingSelected = !jobId && !jobData.is_warranty && isPs5HdmiRepair(jobData) && searchParams.get('ps5_cooling_service') === 'true'
   const passcodeRequired = jobData.passcode_requirement !== 'not_required'
   const totalSteps = passcodeRequired ? 5 : 4 // name, phone, email, [passcode], summary
   const summaryStep = passcodeRequired ? 4 : 3
@@ -255,6 +258,7 @@ function CustomerConfirmContent() {
         device_model: jobData.device_model || 'Unknown',
         issue: jobData.issue || 'Repair needed',
         description: jobData.description || null,
+        ...(coolingSelected ? { additional_issues: [PS5_HDMI_COOLING_SERVICE] } : {}),
         price_total: jobData.is_warranty ? 0 : finalPrice,
         quoted_price: jobData.is_warranty ? 0 : finalPrice,
         requires_parts_order: jobData.requires_parts_order,
@@ -410,6 +414,7 @@ function CustomerConfirmContent() {
               {jobData.device_make} {jobData.device_model}
             </p>
             <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{jobData.issue}</p>
+            {coolingSelected && <p className="text-xs text-gray-500 dark:text-gray-400">+ Cooling system service</p>}
           </div>
           {jobData.price_total && parseFloat(jobData.price_total) > 0 && !jobData.is_warranty && (
             <p className="font-bold text-primary text-base flex-shrink-0">£{parseFloat(jobData.price_total).toFixed(2)}</p>
@@ -686,6 +691,7 @@ function CustomerConfirmContent() {
                   {jobData.device_make} {jobData.device_model}
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{jobData.issue}</p>
+                {coolingSelected && <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">+ Cooling system service (£{PS5_HDMI_COOLING_SERVICE.price})</p>}
               </div>
 
               {/* Price or Warranty badge */}

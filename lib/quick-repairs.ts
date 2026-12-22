@@ -66,3 +66,20 @@ export function applyQuickRepair<T extends {
     linked_quote_id: null,
   }
 }
+
+// Discounted cooling service while the console is already open for HDMI repair.
+export const PS5_HDMI_COOLING_SERVICE = {
+  issue: 'Cleaning / Thermal Service',
+  repair: 'ps5_hdmi_cooling_service',
+  display_name: 'PS5 cooling system service',
+  description: 'Internal dust and heatsink cleaning, liquid metal inspection, redistribution and replenishment where needed.',
+  price: 25,
+} as const
+
+export function isPs5HdmiRepair(form: { device_type: string; device_model: string; issue: string }): boolean {
+  return form.device_type === 'console' && /\b(?:ps\s*5|playstation\s*5)\b/i.test(form.device_model) && /\bhdmi\b.*\b(?:port|repair|replacement)\b/i.test(form.issue)
+}
+
+export function ps5HdmiCombinedPrice(base: string): string {
+  return String((Math.round(Number(base) * 100) + PS5_HDMI_COOLING_SERVICE.price * 100) / 100)
+}

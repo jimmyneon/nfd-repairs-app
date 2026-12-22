@@ -99,6 +99,32 @@ describe('quick repair intake', () => {
     expect(field('price_total').props.value).toBe('50')
   })
 
+  it('offers the cooling service on PS5 HDMI and sends the combined price and opt-in', async () => {
+    await mount(); await choose('PS5 HDMI port replacement')
+    expect(field('cooling_service').props.checked).toBe(false)
+    await act(async () => field('cooling_service').props.onChange({ target: { checked: true } }))
+    expect(field('price_total').props.value).toBe('85')
+    expect(text(root!.toJSON())).toContain('110.00')
+    await change('price_total', '89')
+    expect(text(root!.toJSON())).toContain('114.00')
+    await submit()
+    const params = new URL(mocks.push.mock.calls[0][0], 'https://example.test').searchParams
+    expect(params.get('price_total')).toBe('114')
+    expect(params.get('issue')).toBe('HDMI Port Repair')
+    expect(params.get('ps5_cooling_service')).toBe('true')
+  })
+
+  it('removes the opt-in when changing to an unrelated repair', async () => {
+    await mount(); await choose('PS5 HDMI port replacement')
+    await act(async () => field('cooling_service').props.onChange({ target: { checked: true } }))
+    await choose('iPhone battery'); await change('device_model', 'iPhone 12'); await change('price_total', '50')
+    expect(field('cooling_service')).toBeUndefined()
+    await submit()
+    const params = new URL(mocks.push.mock.calls[0][0], 'https://example.test').searchParams
+    expect(params.get('price_total')).toBe('50')
+    expect(params.has('ps5_cooling_service')).toBe(false)
+  })
+
   it('keeps the ten shortcuts behind one button and closing changes nothing', async () => {
     await mount()
     expect(root!.root.findAllByType('aside')).toHaveLength(0)
