@@ -2,20 +2,24 @@
 
 import { X } from 'lucide-react'
 import { JobStatus } from '@/lib/types-v3'
-import { JOB_STATUS_LABELS } from '@/lib/constants'
+import { jobStatusLabel } from '@/lib/constants'
+import { isPostalRepair, POSTAL_MANUAL_STATUSES } from '@/lib/postal-repair'
 
 interface StatusSelectorModalProps {
+  source?: string | null
   currentStatus: JobStatus
   onSelect: (status: JobStatus) => void
   onClose: () => void
 }
 
 export default function StatusSelectorModal({
+  source,
   currentStatus,
   onSelect,
   onClose
 }: StatusSelectorModalProps) {
-  const statuses: JobStatus[] = [
+  const postal = isPostalRepair({ source })
+  const statuses: readonly JobStatus[] = postal ? POSTAL_MANUAL_STATUSES : [
     'QUOTE_APPROVED',
     'AWAITING_DEVICE',
     'RECEIVED',
@@ -66,7 +70,7 @@ export default function StatusSelectorModal({
           <div>
             <h2 className="text-xl font-black text-gray-900">Change Status</h2>
             <p className="text-xs text-gray-600 mt-1">
-              Current: <span className="font-bold">{JOB_STATUS_LABELS[currentStatus]}</span>
+              Current: <span className="font-bold">{jobStatusLabel(currentStatus, source)}</span>
             </p>
           </div>
           <button
@@ -86,7 +90,7 @@ export default function StatusSelectorModal({
               disabled={status === currentStatus}
               className={`${getStatusColor(status)} text-white font-bold py-3 px-2 rounded-lg text-xs disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-md active:scale-95 h-16 flex items-center justify-center text-center leading-tight`}
             >
-              {JOB_STATUS_LABELS[status]}
+              {jobStatusLabel(status, source)}
             </button>
           ))}
         </div>
