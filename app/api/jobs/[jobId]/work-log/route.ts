@@ -87,11 +87,18 @@ export async function POST(
         image = sniffWorkPhoto(bytes)
       if (!image)
         return reply({ error: 'Please use a JPEG, PNG or WebP photo.' }, 400)
-      const path = `${params.jobId}/${crypto.randomUUID()}.${image.ext}`
+      const uploadId = form.get('uploadId')
+      if (uploadId !== null && !validWorkId(uploadId)) return reply({error:'Invalid upload ID'},400)
+      const path = `${params.jobId}/${uploadId || crypto.randomUUID()}.${image.ext}`
       const { error } = await auth
         .db!.storage.from('job-work-photos')
         .upload(path, bytes, { contentType: image.type, upsert: false })
-      if (error) throw error
+      if (error) {
+        // A previous upload may have succeeded before the connection was interrupted.
+        // Keep the original object immutable; a stable queue ID makes retries idempotent.
+        const status = String((error as {statusCode?: string | number}).statusCode || '')
+        if (!uploadId || !(status === '409' || /already exists|duplicate/i.test(error.message))) throw error
+      }
       return reply({ photoPath: path }, 201)
     }
     const body = await request.json(),
