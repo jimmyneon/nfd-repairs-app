@@ -681,13 +681,13 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     await supabase.from('job_events').insert({
       job_id: job!.id,
       type: 'STATUS_CHANGE',
-      message: `Status changed to ${JOB_STATUS_LABELS[pendingWorkflowStatus]}`,
+      message: `Status changed to ${jobStatusLabel(pendingWorkflowStatus, job.source)}`,
     })
 
     await supabase.from('notifications').insert({
       type: 'STATUS_UPDATE',
       title: `Job ${job!.job_ref} updated`,
-      body: `Status changed to ${JOB_STATUS_LABELS[pendingWorkflowStatus]}`,
+      body: `Status changed to ${jobStatusLabel(pendingWorkflowStatus, job.source)}`,
       job_id: job!.id,
     })
 
@@ -955,7 +955,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     setActionLoading(true)
     setShowStatusModal(false)
 
-    const message = `Status changed to ${JOB_STATUS_LABELS[newStatus]}`
+    const message = `Status changed to ${jobStatusLabel(newStatus, job?.source)}`
 
     // Prepare update object with status and device_in_shop
     const updateData: any = { status: newStatus, status_changed_at: new Date().toISOString() }
@@ -1475,7 +1475,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
         {/* HDMI postal booking — address, postage and refund controls */}
         {isPostalRepair(job) && <>
-          <HdmiPostalPanel jobId={job!.id} repairType={job!.repair_type} repairOutcome={job!.repair_outcome} />
+          <HdmiPostalPanel jobStatus={job!.status} onChanged={loadJobData} jobId={job!.id} repairType={job!.repair_type} repairOutcome={job!.repair_outcome} />
           <button onClick={() => setActivePanel('notes')} className="w-full rounded-xl border-2 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-3 text-left flex items-center gap-3"><StickyNote className="h-5 w-5 text-blue-600" /><span><span className="block font-bold">Postal repair evidence</span><span className="block text-xs text-gray-500">Private photos, condition, repair, tests and packing</span></span><ChevronRight className="ml-auto h-5 w-5" /></button>
         </>}
 
@@ -1876,6 +1876,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             </div>
           )}
           <div className="space-y-4">
+            {isPostalRepair(job) && (job.status === 'AWAITING_DEVICE' || job.status === 'DROPPED_OFF') && (
+              <button onClick={() => handleWorkflowStatusChange('RECEIVED')} disabled={actionLoading} className="w-full bg-blue-700 hover:bg-blue-800 text-white font-black py-6 px-6 rounded-2xl text-xl disabled:opacity-50">
+                Check console in — Received
+              </button>
+            )}
             {job!.status === 'QUOTE_REQUESTED' && (
               <div className="bg-blue-50 border-2 border-blue-200 rounded-xl p-4">
                 {job.quoted_at && (
@@ -2068,7 +2073,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               </>
             )}
             
-            {job!.status === 'RECEIVED' && !job!.parts_required && (
+            {job!.status === 'RECEIVED' && (!job!.parts_required || isPostalRepair(job)) && (
               <>
                 <button
                   onClick={() => handleWorkflowStatusChange('DIAGNOSTIC')}
@@ -2089,7 +2094,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               </>
             )}
             
-            {job!.status === 'RECEIVED' && job!.parts_required && (
+            {job!.status === 'RECEIVED' && job!.parts_required && !isPostalRepair(job) && (
               <button
                 onClick={() => handleWorkflowStatusChange('AWAITING_DEPOSIT')}
                 disabled={actionLoading}
@@ -2198,7 +2203,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                         <CheckCircle className="h-5 w-5" />
                         <span>Customer Responded</span>
                       </button>
-                      {(job!.diagnosis_notes || job.diagnostic_report) && (
+                      {!isPostalRepair(job) && (job!.diagnosis_notes || job.diagnostic_report) && (
                         <button
                           onClick={() => void triggerAiOutboundCall('diagnostic_results')}
                           disabled={aiCalling || actionLoading || (landline && !landlineConsentRecorded)}
@@ -2258,11 +2263,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 className="w-full bg-green-600 hover:bg-green-700 text-white font-black py-6 px-6 rounded-2xl text-xl disabled:opacity-50 transition-all shadow-lg active:scale-95 flex items-center justify-center space-x-3"
               >
                 <CheckCircle className="h-8 w-8" />
-                <span>Ready to Collect</span>
+                <span>{isPostalRepair(job) ? 'Testing complete — ready for return' : 'Ready to Collect'}</span>
               </button>
             )}
 
-            {job!.status === 'READY_TO_COLLECT' && (
+            {job!.status === 'READY_TO_COLLECT' && isPostalRepair(job) && (
+              <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">Use the postal booking panel to arrange the return once the balance has been paid.</p>
+            )}
+            {job!.status === 'READY_TO_COLLECT' && !isPostalRepair(job) && (
               <>
                 <button
                   onClick={() => handleWorkflowStatusChange('COLLECTED')}
@@ -2333,7 +2341,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               </>
             )}
             
-            {job!.status === 'COLLECTED' && (
+            {job!.status === 'COLLECTED' && !isPostalRepair(job) && (
               <button
                 onClick={() => handleWorkflowStatusChange('COMPLETED')}
                 disabled={actionLoading}
@@ -2370,6 +2378,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         {/* Status Selector Modal */}
         {showStatusSelector && (
           <StatusSelectorModal
+            source={job?.source}
             currentStatus={job!.status}
             onSelect={handleManualStatusChange}
             onClose={() => setShowStatusSelector(false)}
@@ -2381,7 +2390,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
               <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-4">Confirm Status Change</h2>
               <p className="text-gray-700 dark:text-gray-300 mb-4">
-                Change status to <span className="font-bold text-primary">{JOB_STATUS_LABELS[pendingWorkflowStatus]}</span>?
+                Change status to <span className="font-bold text-primary">{jobStatusLabel(pendingWorkflowStatus, job.source)}</span>?
               </p>
               
               <JobCompletionChecks status={pendingWorkflowStatus} value={completionDraft} onChange={value => { setCompletionDraft(value); setCompletionError('') }} alreadyPaid={job.payment_received} priceSet={Number(job.price_total) > 0 || Number(job.quoted_price) > 0} paidSoFar={paidSoFar} balanceDue={balanceDue} error={completionError} />
@@ -2702,6 +2711,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         {/* Triple Confirmation Modal (for manual status changes) */}
         {showStatusModal && newStatus && (
           <StatusChangeModal
+            source={job?.source}
             currentStatus={job!.status}
             newStatus={newStatus}
             deviceInfo={`${job!.device_make} ${job!.device_model}`}
@@ -3410,12 +3420,14 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       {/* Quick Actions Modal (status changes) */}
       {showQuickActions && (
         <QuickActionsModal
+            source={job?.source}
           jobRef={job!.job_ref}
           deviceInfo={`${job!.device_make} ${job!.device_model}`}
           currentStatus={job!.status}
           onSelectStatus={(status) => {
             setShowQuickActions(false)
-            handleWorkflowStatusChange(status)
+            if (isPostalRepair(job) && status === 'DELAYED') void handleManualStatusChange(status)
+            else void handleWorkflowStatusChange(status)
           }}
           onDelete={async () => {
             setShowQuickActions(false)

@@ -67,7 +67,7 @@ const MODEL_LABELS: Record<string, string> = {
 // Displays the postal info staff need (return address, postage choices,
 // dispatch tracking) plus the refund controls — refunds go through the
 // hdmi-refund edge function and the customer is emailed by the webhook.
-export default function HdmiPostalPanel({ jobId, repairType, repairOutcome }: { jobId: string; repairType?: string | null; repairOutcome?: 'repaired' | 'unrepaired' | null }) {
+export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairType, repairOutcome }: { jobId: string; jobStatus?: string; onChanged?: () => void; repairType?: string | null; repairOutcome?: 'repaired' | 'unrepaired' | null }) {
   const [info, setInfo] = useState<BookingInfo | null>(null)
   const [missing, setMissing] = useState(false)
   const [amount, setAmount] = useState('')
@@ -116,7 +116,7 @@ export default function HdmiPostalPanel({ jobId, repairType, repairOutcome }: { 
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load() }, [jobId])
+  useEffect(() => { load() }, [jobId, jobStatus])
 
   if (missing || !info) return null
 
@@ -133,6 +133,7 @@ export default function HdmiPostalPanel({ jobId, repairType, repairOutcome }: { 
       if (res.ok) {
         setMessage({ ok: true, text: `Refunded ${gbp(data.refunded_pence)} — customer is being emailed.` })
         await load()
+        onChanged?.()
       } else {
         setMessage({ ok: false, text: data.error || 'Refund failed' })
       }
@@ -155,6 +156,7 @@ export default function HdmiPostalPanel({ jobId, repairType, repairOutcome }: { 
         setMessage({ ok: true, text: `Return booked — ${data.carrier || 'courier'} ${data.tracking || ''}. Customer is being emailed.` })
         setManual(null)
         await load()
+        onChanged?.()
       } else {
         setMessage({ ok: false, text: data.error || 'Dispatch failed' })
       }

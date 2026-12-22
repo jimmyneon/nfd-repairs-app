@@ -2,12 +2,14 @@
 
 import { X, Trash2, CheckCircle, Package, Clock, Wrench, AlertTriangle, Bell, UserCheck, Archive, Ban, FileText, MessageSquare } from 'lucide-react'
 import { JobStatus } from '@/lib/types-v3'
-import { JOB_STATUS_LABELS } from '@/lib/constants'
+import { jobStatusLabel } from '@/lib/constants'
+import { isPostalRepair, POSTAL_MANUAL_STATUSES } from '@/lib/postal-repair'
 import { useState } from 'react'
 
 interface QuickActionsModalProps {
   jobRef: string
   deviceInfo: string
+  source?: string | null
   currentStatus: JobStatus
   onSelectStatus: (status: JobStatus) => void
   onDelete: () => void
@@ -17,6 +19,7 @@ interface QuickActionsModalProps {
 export default function QuickActionsModal({
   jobRef,
   deviceInfo,
+  source,
   currentStatus,
   onSelectStatus,
   onDelete,
@@ -24,7 +27,8 @@ export default function QuickActionsModal({
 }: QuickActionsModalProps) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
-  const statuses: JobStatus[] = [
+  const postal = isPostalRepair({ source })
+  const statuses: readonly JobStatus[] = postal ? POSTAL_MANUAL_STATUSES : [
     'QUOTE_APPROVED',
     'AWAITING_DEVICE',
     'RECEIVED',
@@ -137,7 +141,7 @@ export default function QuickActionsModal({
         {/* Current Status */}
         <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 mb-4">
           <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">Current Status</p>
-          <p className="text-sm font-bold text-gray-900 dark:text-white">{JOB_STATUS_LABELS[currentStatus]}</p>
+          <p className="text-sm font-bold text-gray-900 dark:text-white">{jobStatusLabel(currentStatus, source)}</p>
         </div>
 
         {!showDeleteConfirm ? (
@@ -156,20 +160,19 @@ export default function QuickActionsModal({
                     className={`${getStatusColor(status)} text-white font-bold rounded-xl text-xs disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-md active:scale-95 aspect-square flex flex-col items-center justify-center gap-1.5`}
                   >
                     <Icon className="h-6 w-6" />
-                    <span className="leading-tight text-center">{getShortLabel(status)}</span>
+                    <span className="leading-tight text-center">{postal ? jobStatusLabel(status, source, true) : getShortLabel(status)}</span>
                   </button>
                 )
               })}
             </div>
 
-            {/* Delete Button */}
-            <button
+            {postal ? <p className="text-xs text-gray-600 dark:text-gray-300">Use the postal booking panel for return postage or refunds. Courier updates are automatic.</p> : <button
               onClick={() => setShowDeleteConfirm(true)}
               className="w-full bg-red-50 hover:bg-red-100 dark:bg-red-900/20 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 font-bold py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2 border-2 border-red-200 dark:border-red-800"
             >
               <Trash2 className="h-4 w-4" />
               <span>Delete Job</span>
-            </button>
+            </button>}
           </>
         ) : (
           <>

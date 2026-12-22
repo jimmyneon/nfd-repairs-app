@@ -122,14 +122,16 @@ export const SMS_TEMPLATE_VARIABLES = [
 // Postal (ps5hdmirepair.co.uk) jobs never get collected in person — the
 // same statuses read differently for staff.
 export const POSTAL_STATUS_OVERRIDES: Partial<Record<JobStatus, string>> = {
-  AWAITING_DEVICE: 'Being posted in',
-  READY_TO_COLLECT: 'Tested — awaiting balance / dispatch',
+  AWAITING_DEVICE: 'Awaiting console / posting in',
+  DIAGNOSTIC: 'Inspection underway',
+  READY_TO_COLLECT: 'Tested — awaiting balance / return',
   COLLECTED: 'Dispatched',
   COMPLETED: 'Dispatched',
 }
 export const POSTAL_STATUS_SHORT_OVERRIDES: Partial<Record<JobStatus, string>> = {
   AWAITING_DEVICE: 'Posting in',
-  READY_TO_COLLECT: 'Dispatch',
+  DIAGNOSTIC: 'Inspect',
+  READY_TO_COLLECT: 'Tested',
   COLLECTED: 'Sent',
   COMPLETED: 'Sent',
 }

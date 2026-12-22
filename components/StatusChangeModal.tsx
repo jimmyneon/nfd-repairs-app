@@ -3,9 +3,10 @@
 import { useState } from 'react'
 import { X, AlertTriangle, MessageSquare } from 'lucide-react'
 import { JobStatus } from '@/lib/types-v3'
-import { JOB_STATUS_LABELS } from '@/lib/constants'
+import { jobStatusLabel } from '@/lib/constants'
 
 interface StatusChangeModalProps {
+  source?: string | null
   currentStatus: JobStatus
   newStatus: JobStatus
   deviceInfo: string
@@ -20,6 +21,7 @@ interface StatusChangeModalProps {
 }
 
 export default function StatusChangeModal({
+  source,
   currentStatus,
   newStatus,
   deviceInfo,
@@ -65,14 +67,14 @@ export default function StatusChangeModal({
         <div className="bg-gray-50 rounded-xl p-4 mb-4">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium text-gray-600">Current Status</span>
-            <span className="text-sm font-bold text-gray-900">{JOB_STATUS_LABELS[currentStatus]}</span>
+            <span className="text-sm font-bold text-gray-900">{jobStatusLabel(currentStatus, source)}</span>
           </div>
           <div className="flex items-center justify-center my-2">
             <div className="text-2xl text-primary">↓</div>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-gray-600">New Status</span>
-            <span className="text-sm font-bold text-primary">{JOB_STATUS_LABELS[newStatus]}</span>
+            <span className="text-sm font-bold text-primary">{jobStatusLabel(newStatus, source)}</span>
           </div>
         </div>
 
@@ -133,7 +135,7 @@ export default function StatusChangeModal({
 
         {/* Single Confirm */}
         <p className="text-gray-700 mb-6">
-          Change status to <span className="font-bold text-primary">{JOB_STATUS_LABELS[newStatus]}</span>?
+          Change status to <span className="font-bold text-primary">{jobStatusLabel(newStatus, source)}</span>?
         </p>
         <div className="flex space-x-3">
           <button
