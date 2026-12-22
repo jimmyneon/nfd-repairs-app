@@ -16,3 +16,12 @@ export const POSTAL_MANUAL_STATUSES: readonly JobStatus[] = [
   'PARTS_ORDERED', 'PARTS_ARRIVED', 'IN_REPAIR',
   'DELAYED', 'READY_TO_COLLECT',
 ]
+
+// Never fall back to the local repair token for a postal tracking link.
+export function postalCustomerTrackingUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    return url.origin === 'https://ps5hdmirepair.co.uk' && /^\\/track\\/[^/]+$/.test(url.pathname) && !url.username && !url.password ? value : null
+  } catch { return null }
+}

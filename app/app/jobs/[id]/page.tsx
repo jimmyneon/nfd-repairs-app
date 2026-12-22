@@ -36,6 +36,7 @@ import QuickActionsModal from '@/components/QuickActionsModal'
 import ConversationThread from '@/components/ConversationThread'
 import HdmiPostalPanel from '@/components/HdmiPostalPanel'
 import TrackingActivity from '@/components/TrackingActivity'
+import PostalTrackingModal from '@/components/PostalTrackingModal'
 import AuthorisedRepairContacts from '@/components/AuthorisedRepairContacts'
 
 const isIncompleteIntakeValue = (value?: string | null) =>
@@ -2749,7 +2750,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         )}
 
         {/* Tracking Link Modal */}
-        {showTrackingLinkModal && (
+        {showTrackingLinkModal && isPostalRepair(job) && (
+          <PostalTrackingModal jobId={job.id} onClose={() => setShowTrackingLinkModal(false)} onEmail={() => { setShowTrackingLinkModal(false); setShowSmsComposer(true) }} />
+        )}
+        {showTrackingLinkModal && !isPostalRepair(job) && (
           <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
             <div role="dialog" aria-modal="true" aria-label="Customer tracking" className="bg-white dark:bg-gray-800 rounded-lg max-w-lg w-full p-6 shadow-xl max-h-[90dvh] overflow-y-auto">
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Customer Tracking Link</h3>
