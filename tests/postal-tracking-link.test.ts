@@ -10,3 +10,13 @@ describe('postal customer tracking link', () => {
     for (const link of [null, '', 'https://nfdr.uk/t/123', 'https://ps5hdmirepair.co.uk.evil.test/track/token', 'https://ps5hdmirepair.co.uk/track/', 'http://ps5hdmirepair.co.uk/track/token']) expect(postalCustomerTrackingUrl(link)).toBeNull()
   })
 })
+
+import { postalWorkshopNextAction } from '@/lib/postal-repair'
+describe('postal next steps', () => {
+  it('starts the agreed repair directly after check-in and then confirms testing', () => {
+    expect(postalWorkshopNextAction('RECEIVED')).toEqual({status:'IN_REPAIR',label:'Start repair'})
+    expect(postalWorkshopNextAction('IN_REPAIR')?.status).toBe('READY_TO_COLLECT')
+    expect(postalWorkshopNextAction('READY_TO_COLLECT')).toBeNull()
+    expect(postalWorkshopNextAction('COLLECTED')).toBeNull()
+  })
+})

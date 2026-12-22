@@ -25,3 +25,16 @@ export function postalCustomerTrackingUrl(value: unknown): string | null {
     return url.origin === 'https://ps5hdmirepair.co.uk' && /^\\/track\\/[^/]+$/.test(url.pathname) && !url.username && !url.password ? value : null
   } catch { return null }
 }
+
+// Postal jobs have already been booked and agreed on the PS5 site. A normal
+// HDMI repair can go straight into repair after physical check-in.
+export function postalWorkshopNextAction(status: JobStatus): { status: JobStatus; label: string } | null {
+  switch (status) {
+    case 'QUOTE_APPROVED': case 'AWAITING_DEVICE': case 'DROPPED_OFF': return {status: 'RECEIVED', label: 'Check console in — Received'}
+    case 'RECEIVED': case 'DIAGNOSTIC': case 'PARTS_ARRIVED': return {status: 'IN_REPAIR', label: 'Start repair'}
+    case 'AWAITING_CUSTOMER': case 'DELAYED': case 'AWAITING_WORKSHOP': return {status: 'IN_REPAIR', label: 'Resume repair'}
+    case 'PARTS_ORDERED': return {status: 'PARTS_ARRIVED', label: 'Mark parts arrived'}
+    case 'IN_REPAIR': return {status: 'READY_TO_COLLECT', label: 'Repair assessment & testing complete'}
+    default: return null
+  }
+}
