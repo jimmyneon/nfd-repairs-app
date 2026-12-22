@@ -17,6 +17,9 @@ type BookingInfo = {
   postcode: string | null
   return_address_locked_at?: string | null
   return_address_verified_at?: string | null
+  return_address_verification_method?: string | null
+  return_address_verified_by?: string | null
+  return_address_evidence?: string | null
   original_return_address?: {address:string|null;town:string|null;postcode:string|null}|null
   total_pence: number
   paid_pence: number
@@ -84,6 +87,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   const [collectDay, setCollectDay] = useState('')
   const [returnSummary, setReturnSummary] = useState<string | null>(null)
   const [returnNotes, setReturnNotes] = useState('')
+  const [addressEdit,setAddressEdit]=useState<{address:string;town:string;postcode:string;evidence:string;confirmed:boolean}|null>(null)
 
   const gbp = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
@@ -175,6 +179,17 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
     setDispatching(false)
   }
 
+  const saveConfirmedAddress = async () => {
+    if(!addressEdit?.confirmed)return
+    setDispatching(true);setMessage(null)
+    try{
+      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordConfirmedAddress:true,...addressEdit})})
+      const data=await res.json()
+      if(!res.ok)throw new Error(data.error||'Address not saved')
+      setAddressEdit(null);await load(false);setMessage({ok:true,text:'Confirmed return address recorded. Use it for postage.'})
+    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Could not save return address'})}
+    finally{setDispatching(false)}
+  }
   const beginManualPostage = async () => {
     if (!window.confirm('Lock the customer’s current return address before buying postage? Any further address changes must be handled by the workshop.')) return
     setDispatching(true); setMessage(null)
@@ -261,8 +276,9 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       {/* Return address — where the console goes back to */}
       <div className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-1">
         <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">Return address</p>
-        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">Customer verified a change by email on {new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p>}
+        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">{info.return_address_verification_method==='staff_email_confirmation'?'Staff recorded written email confirmation':'Customer verified by email code'} on {new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p>}
         {info.original_return_address&&<details className="text-xs text-gray-500"><summary>Previous delivery address</summary>{[info.original_return_address.address,info.original_return_address.town,info.original_return_address.postcode].filter(Boolean).join(', ')}</details>}
+        {info.return_address_evidence&&<details className="text-xs text-gray-500"><summary>Written authorisation record</summary><p>{info.return_address_evidence}</p><p>Recorded by {info.return_address_verified_by}</p></details>}
         {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Locked for return postage</p>}
         <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
         {info.address && <p className="text-sm text-gray-700 dark:text-gray-300">{info.address}</p>}
@@ -273,6 +289,15 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </div>
       </div>
 
+      {!info.cancelled&&!info.dispatched_at&&info.testing_completed_at&&!info.return_address_locked_at&&!info.shipments.some(s=>s.direction==='return')&&
+      <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+        {!addressEdit?<button className="text-sm font-bold text-blue-700 dark:text-blue-300" onClick={()=>setAddressEdit({address:'',town:'',postcode:'',evidence:'',confirmed:false})}>Record customer-confirmed address change</button>:
+        <><h4 className="text-sm font-bold">New delivery address</h4><p className="text-xs text-gray-500">Only use this after receiving written authorisation from the original booking email address ({info.email}). Otherwise use the customer’s verification-code option.</p>
+        {(['address','town','postcode','evidence'] as const).map(k=><label key={k} className="block text-xs font-semibold">{k==='address'?'Street address':k==='town'?'Town or city':k==='postcode'?'UK postcode':'Evidence (reply date, message reference and what was confirmed)'}<input className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800" value={addressEdit[k]} maxLength={k==='evidence'?1000:k==='address'?250:k==='town'?80:9} onChange={e=>setAddressEdit({...addressEdit,[k]:e.target.value})}/></label>)}
+        <label className="flex gap-2 text-xs"><input type="checkbox" checked={addressEdit.confirmed} onChange={e=>setAddressEdit({...addressEdit,confirmed:e.target.checked})}/>I verified the original booking email and the customer’s explicit permission to send the console to this address.</label>
+        <button className="w-full rounded-lg bg-blue-700 text-white p-2 text-sm font-bold disabled:opacity-50" disabled={dispatching||!addressEdit.confirmed||!addressEdit.address.trim()||!addressEdit.town.trim()||!addressEdit.postcode.trim()||addressEdit.evidence.trim().length<12} onClick={saveConfirmedAddress}>Save verified return address</button>
+        <button className="text-xs font-bold" onClick={()=>setAddressEdit(null)}>Cancel</button></>}
+      </section>}
       {/* Courier shipments — inbound + return journeys */}
       {(info.shipments || []).length > 0 && (
         <div className="space-y-1.5">
