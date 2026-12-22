@@ -26,16 +26,11 @@ export async function GET(
   if (error) return NextResponse.json({ error: 'Lookup failed' }, { status: 500 })
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
-  const [{ data: payments }, { data: job }, { data: shipments }, { data: outbox }] = await Promise.all([
+  const [{ data: payments }, { data: shipments }, { data: outbox }] = await Promise.all([
     supabase
       .from('hdmi_payments')
       .select('kind,amount_pence,refunded_pence')
       .eq('booking_id', booking.id),
-    supabase
-      .from('jobs')
-      .select('tracking_token')
-      .eq('id', params.jobId)
-      .maybeSingle(),
     supabase
       .from('hdmi_shipments')
       .select('direction,courier,service_name,status,tracking_number,tracking_url,label_ref,label_url,collection_date,compensation_pence,upgrade_pence,cost_pence,error')
@@ -47,6 +42,20 @@ export async function GET(
       .order('created_at', { ascending: false }),
   ])
 
+  // The postal page requires an HMAC-signed booking capability, not the shop job token.
+  let trackingUrl: string | null = null
+  const staffSecret = process.env.HDMI_STAFF_SECRET
+  if (staffSecret) {
+    try {
+      const response = await fetch(`${HDMI_FUNCTIONS_BASE}/hdmi-tracking`, {
+        method: 'POST', headers: { Authorization: `Bearer ${staffSecret}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id }),
+        cache: 'no-store', signal: AbortSignal.timeout(8000),
+      })
+      const payload = await response.json()
+      if (response.ok && typeof payload.url === 'string' && payload.url.startsWith('https://ps5hdmirepair.co.uk/track/')) trackingUrl = payload.url
+    } catch { /* Tracking link unavailable; booking and shipment information remain usable. */ }
+  }
   const refundable = (payments || []).reduce(
     (sum, p) => sum + (p.amount_pence - (p.refunded_pence || 0)),
     0
@@ -77,9 +86,7 @@ export async function GET(
     carrier_tracking: booking.carrier_tracking,
     carrier_url: booking.carrier_url,
     label_sent: !!booking.inbound_label,
-    tracking_url: job?.tracking_token
-      ? `https://ps5hdmirepair.co.uk/track/${job.tracking_token}`
-      : null,
+    tracking_url: trackingUrl,
     shipments: shipments || [],
     // Customer-facing emails in an email_logs-compatible shape so the job
     // History panel can fold them into the Emails tab.
