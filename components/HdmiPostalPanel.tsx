@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { PoundSterling, RotateCcw, AlertTriangle, Package, Truck, ExternalLink } from 'lucide-react'
+import { PoundSterling, RotateCcw, AlertTriangle, Package, Truck, ExternalLink, Printer } from 'lucide-react'
 
 type BookingInfo = {
   reference: string
@@ -67,7 +67,7 @@ const MODEL_LABELS: Record<string, string> = {
 // Displays the postal info staff need (return address, postage choices,
 // dispatch tracking) plus the refund controls — refunds go through the
 // hdmi-refund edge function and the customer is emailed by the webhook.
-export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
+export default function HdmiPostalPanel({ jobId, repairType, repairOutcome }: { jobId: string; repairType?: string | null; repairOutcome?: 'repaired' | 'unrepaired' | null }) {
   const [info, setInfo] = useState<BookingInfo | null>(null)
   const [missing, setMissing] = useState(false)
   const [amount, setAmount] = useState('')
@@ -77,6 +77,8 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
   const [dispatching, setDispatching] = useState(false)
   const [manual, setManual] = useState<{ carrier: string; tracking: string; url: string } | null>(null)
   const [collectDay, setCollectDay] = useState('')
+  const [returnSummary, setReturnSummary] = useState<string | null>(null)
+  const [returnNotes, setReturnNotes] = useState('')
 
   const gbp = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
@@ -160,6 +162,33 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
       setMessage({ ok: false, text: 'Dispatch failed — check the connection' })
     }
     setDispatching(false)
+  }
+
+  const printReturnSlip = () => {
+    const summary = (returnSummary ?? (repairOutcome === 'unrepaired' ? '' : repairType || 'HDMI port replacement')).trim()
+    if (!summary) { setMessage({ok:false,text:'Enter the work carried out before printing.'}); return }
+    const printWindow = window.open('', '_blank', 'width=780,height=760')
+    if (!printWindow) { setMessage({ ok: false, text: 'Allow pop-ups to open the printable packing sheet.' }); return }
+    printWindow.opener = null
+    const doc = printWindow.document
+    doc.title = `Return packing sheet – ${info.reference}`
+    const style = doc.createElement('style')
+    style.textContent = `@page{size:A4;margin:18mm}body{font:15px/1.55 Arial,sans-serif;color:#17202e;background:white;max-width:170mm;margin:24px auto;padding:16px}h1{font-size:25px;margin:0 0 3px}h2{font-size:16px;margin:24px 0 5px}p{margin:5px 0;white-space:pre-wrap}.brand{font-size:14px;font-weight:bold;letter-spacing:.06em;color:#20578a}.meta{padding:12px 0;border-block:1px solid #cbd5e1;margin:18px 0}button{padding:8px 16px;margin-bottom:22px}@media print{button{display:none}body{margin:0;padding:0;color:#111}}`
+    doc.head.append(style)
+    const add = (tag: string, value: string, className = '') => { const el = doc.createElement(tag); el.textContent = value; if (className) el.className = className; doc.body.append(el); return el }
+    const button = doc.createElement('button'); button.textContent = 'Print / save as PDF'; button.onclick = () => printWindow.print(); doc.body.append(button)
+    add('p', 'PS5 HDMI REPAIR  ·  NEW FOREST DEVICE REPAIRS', 'brand')
+    add('h1', 'Thank you for choosing us')
+    add('p', `Hi ${info.name.split(' ')[0] || 'there'}, thank you for trusting us with your console. We appreciate your business.`)
+    add('p', `Booking: ${info.reference}\nCustomer: ${info.name}\nConsole: ${MODEL_LABELS[info.model] || 'PS5'}`, 'meta')
+    add('h2', 'Work carried out')
+    add('p', summary)
+    add('h2', 'Repair outcome')
+    add('p', repairOutcome === 'unrepaired' ? 'Returned without a successful repair.' : 'Workshop testing completed. Please check your console on arrival.')
+    if (returnNotes.trim()) { add('h2', 'Technician advice'); add('p', returnNotes.trim()) }
+    add('h2', 'Need help in the future?')
+    add('p', 'Keep this reference if you need to contact us about your repair. We also offer repairs for consoles, computers, phones and tablets.')
+    add('p', 'ps5hdmirepair.co.uk  |  ps5hdmirepair@gmail.com\nNew Forest Device Repairs, 5A New Street, Lymington SO41 9BH\nnewforestdevicerepairs.co.uk')
   }
 
   const balanceDue = Math.max(0, info.total_pence - info.paid_pence)
@@ -265,6 +294,20 @@ export default function HdmiPostalPanel({ jobId }: { jobId: string }) {
               ? `Waiting for the customer to pay ${gbp(balanceDue)} — they have the link. Do not post until it clears.`
               : 'Paid in full and tested — book the return below.'}
         </div>
+      )}
+
+      {!info.cancelled && info.testing_completed_at && (
+        <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+          <h4 className="text-sm font-bold">Return packing sheet</h4>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Review the work actually carried out. Add only information intended for the customer.</p>
+          <label className="block text-xs font-semibold">Work carried out
+            <textarea maxLength={500} rows={2} value={returnSummary ?? (repairOutcome === 'unrepaired' ? '' : repairType || 'HDMI port replacement')} onChange={e => setReturnSummary(e.target.value)} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800" />
+          </label>
+          <label className="block text-xs font-semibold">Customer advice (optional)
+            <textarea maxLength={400} rows={2} value={returnNotes} onChange={e => setReturnNotes(e.target.value)} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800" />
+          </label>
+          <button type="button" onClick={printReturnSlip} className="w-full rounded-lg bg-gray-900 text-white font-bold py-2 flex justify-center items-center gap-2"><Printer className="h-4 w-4"/> Print return packing sheet</button>
+        </section>
       )}
 
       {canDispatch && (

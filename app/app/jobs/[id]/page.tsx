@@ -1460,7 +1460,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
 
         {/* HDMI postal booking — address, postage and refund controls */}
         {isPostalRepair(job) && <>
-          <HdmiPostalPanel jobId={job!.id} />
+          <HdmiPostalPanel jobId={job!.id} repairType={job!.repair_type} repairOutcome={job!.repair_outcome} />
           <button onClick={() => setActivePanel('notes')} className="w-full rounded-xl border-2 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-3 text-left flex items-center gap-3"><StickyNote className="h-5 w-5 text-blue-600" /><span><span className="block font-bold">Postal repair evidence</span><span className="block text-xs text-gray-500">Private photos, condition, repair, tests and packing</span></span><ChevronRight className="ml-auto h-5 w-5" /></button>
         </>}
 
