@@ -53,6 +53,14 @@ export function isScreenRepair(value: unknown): boolean {
   return SCREEN_WORDS.some(word => repair.includes(word))
 }
 
+// A PS5 is already disassembled during HDMI work, so this pairing has a fixed discounted add-on price.
+function isPs5CoolingAddOn(context: { brand?: string | null; model?: string | null; primaryRepair?: string | null }, repair: string) {
+  return sameText(context.brand, 'Sony') &&
+    ['playstation 5', 'playstation 5 slim', 'playstation 5 pro'].includes(normaliseText(context.model)) &&
+    sameText(context.primaryRepair, 'HDMI port replacement') &&
+    sameText(repair, 'Internal maintenance and thermal service')
+}
+
 export function verifyRequestedAddOns(
   requested: Array<{ repair?: string }>,
   catalogue: QuoteCatalogueRow[],
@@ -77,10 +85,10 @@ export function verifyRequestedAddOns(
     if (!matches.length) continue
 
     const minPrice = Math.min(...matches.map(row => Number(row.customerPriceGbp)))
-    const price = isScreenRepair(repair) ? minPrice : Math.round(minPrice * 0.75)
+    const price = isPs5CoolingAddOn(context, repair) ? 25 : isScreenRepair(repair) ? minPrice : Math.round(minPrice * 0.75)
     output.push({
       repair,
-      display_name: repair.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()),
+      display_name: isPs5CoolingAddOn(context, repair) ? 'PS5 cooling system service' : repair.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()),
       price,
     })
     seen.add(repair)
@@ -173,17 +181,18 @@ export function getAvailableAddOns(
 
     const originalPrice = Math.min(...rows.map(row => Number(row.customerPriceGbp)))
     const screen = isScreenRepair(repair)
-    const discountPrice = screen ? originalPrice : Math.round(originalPrice * 0.75)
+    const cooling = isPs5CoolingAddOn(context, repair)
+    const discountPrice = cooling ? 25 : screen ? originalPrice : Math.round(originalPrice * 0.75)
     const priority = Math.min(...rows.map(row => Number(row.priority ?? 999)))
 
     output.push({
       repair,
-      displayName: repair.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()),
+      displayName: cooling ? 'PS5 cooling system service' : repair.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()),
       originalPrice,
       discountPrice,
       hasDiscount: !screen && discountPrice < originalPrice,
       saving: originalPrice - discountPrice,
-      priority,
+      priority: cooling ? -1 : priority,
     })
   }
 

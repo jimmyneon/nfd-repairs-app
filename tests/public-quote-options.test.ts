@@ -145,3 +145,11 @@ describe('secure quote upsells', () => {
     expect(addOns.some(item => item.repair === 'Screen replacement')).toBe(false)
   })
 })
+
+ it('prices the PS5 HDMI cooling pairing at £25 without changing standalone thermal or other add-on prices', () => {
+  const rows = [{category:'Gaming & Controllers',brand:'Sony',model:'PlayStation 5 Pro',repair:'Internal maintenance and thermal service',priceType:'fixed',customerPriceGbp:95}]
+  const ctx = {category:'Gaming & Controllers',brand:'Sony',model:'PlayStation 5 Pro',primaryRepair:'HDMI port replacement'}
+  expect(getAvailableAddOns(rows,ctx)[0]).toMatchObject({discountPrice:25,originalPrice:95,displayName:'PS5 cooling system service'})
+  expect(verifyRequestedAddOns([{repair:rows[0].repair}],rows,ctx)[0].price).toBe(25)
+  expect(verifyRequestedAddOns([{repair:rows[0].repair}],rows,{...ctx,primaryRepair:'Disc drive replacement'})[0].price).toBe(71)
+ })

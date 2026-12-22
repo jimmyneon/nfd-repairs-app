@@ -150,7 +150,6 @@ export async function PATCH(
       typeof body.updatedAt !== 'string'
     )
       return reply({ error: 'Invalid workshop change' }, 400)
-    if (auth.postal && body.action === 'publish') return reply({ error: 'Postal evidence is private and cannot be published.' }, 403)
     const { data: entry, error } = await auth
       .db!.from('job_work_entries')
       .select(WORK_FIELDS)
@@ -159,6 +158,7 @@ export async function PATCH(
       .maybeSingle()
     if (error) throw error
     if (!entry) return reply({ error: 'Entry not found' }, 404)
+    if (auth.postal && body.action === 'publish' && (entry.category !== 'tests' || !entry.photo_path)) return reply({ error: 'Only a selected functionality-test photo can be shared on postal tracking.' }, 403)
     const now = new Date().toISOString()
     let changes: Record<string, unknown> = {
       updated_at: now,
