@@ -56,6 +56,7 @@ export async function GET(
     const { data: payload, error: trackingError } = await supabase.functions.invoke('hdmi-tracking', {body:{bookingId:booking.id},...(token?{headers:{Authorization:`Bearer ${token}`}}:{})})
     if (!trackingError && typeof payload?.url === 'string' && payload.url.startsWith('https://ps5hdmirepair.co.uk/track/')) trackingUrl = payload.url
   } catch { /* Booking and shipment information remain usable. */ }
+  const {data:verifiedAddress}=await supabase.from('hdmi_return_address_changes').select('verified_at,original_address').eq('booking_id',booking.id).not('verified_at','is',null).order('verified_at',{ascending:false}).limit(1).maybeSingle()
   const refundable = (payments || []).reduce(
     (sum, p) => sum + (p.amount_pence - (p.refunded_pence || 0)),
     0
@@ -77,6 +78,8 @@ export async function GET(
     town: booking.town,
     postcode: booking.postcode,
     return_address_locked_at: booking.return_address_locked_at,
+    return_address_verified_at: verifiedAddress?.verified_at || null,
+    original_return_address: verifiedAddress?.original_address || null,
     total_pence: booking.total_pence,
     paid_pence: booking.paid_pence,
     refundable_pence: refundable,
