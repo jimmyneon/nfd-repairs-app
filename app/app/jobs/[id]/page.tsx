@@ -138,7 +138,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [showTrackingLinkModal, setShowTrackingLinkModal] = useState(false)
   const [linkCopied, setLinkCopied] = useState(false)
   const [showCustomerArrivedPrompt, setShowCustomerArrivedPrompt] = useState(false)
-  const [activePanel, setActivePanel] = useState<'device' | 'customer' | 'diagnostic' | 'history' | 'notes' | null>(null)
+  const [activePanel, setActivePanel] = useState<'device' | 'customer' | 'diagnostic' | 'history' | 'notes' | 'postal' | null>(null)
   const [showDiagnosticFollowUp, setShowDiagnosticFollowUp] = useState(false)
   const [showDiagnosticResponse, setShowDiagnosticResponse] = useState(false)
   const [historyTab, setHistoryTab] = useState<'all' | 'status' | 'messages' | 'notes' | 'emails' | 'conversation'>('all')
@@ -1476,27 +1476,21 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
 
-        {isPostalRepair(job) && <div className="card space-y-3"><h2 className="text-xl font-black">Postal repair — next step</h2>
+        {isPostalRepair(job) && (
           <PostalWorkshopActions
-                jobId={job.id}
-                refreshKey={activePanel}
-                status={job.status}
-                actionLoading={actionLoading}
-                onStatus={status => void handleWorkflowStatusChange(status)}
-                onUnrepaired={() => void handleWorkflowStatusChange('READY_TO_COLLECT', 'unrepaired')}
-                onNotes={() => setActivePanel('notes')}
-                onInspection={() => setActivePanel('diagnostic')}
-                onEmail={() => setShowSmsComposer(true)}
-                onReturn={() => document.getElementById('postal-booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                onTracking={() => setShowTrackingLinkModal(true)}
-              />
-        </div>}
-
-        {/* HDMI postal booking — address, postage and refund controls */}
-        {isPostalRepair(job) && <>
-          <div id="postal-booking-panel" className="scroll-mt-28"><HdmiPostalPanel jobStatus={job!.status} onChanged={loadJobData} jobId={job!.id} repairType={job!.repair_type} repairOutcome={job!.repair_outcome} /></div>
-          <button onClick={() => setActivePanel('notes')} className="w-full rounded-xl border-2 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-3 text-left flex items-center gap-3"><StickyNote className="h-5 w-5 text-blue-600" /><span><span className="block font-bold">Postal repair evidence</span><span className="block text-xs text-gray-500">Private photos, condition, repair, tests and packing</span></span><ChevronRight className="ml-auto h-5 w-5" /></button>
-        </>}
+            key={job.id}
+            jobId={job.id}
+            refreshKey={activePanel}
+            status={job.status}
+            actionLoading={actionLoading}
+            onStatus={status => void handleWorkflowStatusChange(status)}
+            onUnrepaired={() => void handleWorkflowStatusChange('READY_TO_COLLECT', 'unrepaired')}
+            onNotes={() => setActivePanel('notes')}
+            onEmail={() => setShowSmsComposer(true)}
+            onReturn={() => setActivePanel('postal')}
+            onTracking={() => setShowTrackingLinkModal(true)}
+          />
+        )}
 
         {/* Mini Action Buttons Row 1 - info panels (square) */}
         <div className="grid grid-cols-5 gap-2">
@@ -1629,16 +1623,20 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         </div>
 
         {/* Mini Action Buttons Row 3 - contextual (parts tracking, stock) */}
-        {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED' || (job!.status !== 'COLLECTED' && job!.status !== 'CANCELLED')) && (
+        {(isPostalRepair(job) || (job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED' || (job!.status !== 'COLLECTED' && job!.status !== 'CANCELLED'))) && (
         <div className="grid grid-cols-5 gap-2">
-          <button
+          {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED' || (job!.status !== 'COLLECTED' && job!.status !== 'CANCELLED')) && <button
             onClick={openStockPicker}
             className="aspect-square flex flex-col items-center justify-center gap-1 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white font-bold rounded-xl hover:border-primary transition-colors active:scale-95"
             title="Take a part off stock for this job"
           >
             <Package className="h-5 w-5 text-primary" />
             <span className="text-[10px] text-gray-700 dark:text-gray-300">Part</span>
-          </button>
+          </button>}
+          {isPostalRepair(job) && <button type="button" onClick={() => setActivePanel('postal')} className="aspect-square flex flex-col items-center justify-center gap-1 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 rounded-xl hover:border-primary transition-colors active:scale-95">
+            <Truck className="h-5 w-5 text-primary" />
+            <span className="text-[10px] font-medium text-gray-700 dark:text-gray-300">Postal booking</span>
+          </button>}
           {(job!.status === 'PARTS_ORDERED' || job!.status === 'PARTS_ARRIVED') && (
             <>
               <button
@@ -1885,8 +1883,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
 
-        <div className="card">
-          <h2 className="text-xl font-black text-gray-900 mb-5">{isPostalRepair(job) ? "Other postal actions" : "Update Status"}</h2>
+        <div className={isPostalRepair(job) ? "rounded-xl border border-gray-200 dark:border-gray-700 p-3" : "card"}>
+          {!isPostalRepair(job) && <h2 className="text-xl font-black text-gray-900 mb-5">Update Status</h2>}
           {!isPostalRepair(job) && jobNeedsIntake(job) && (
             <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3 mb-4">
               <p className="text-sm text-yellow-800 font-semibold">
@@ -2370,19 +2368,19 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
             </>}
 
             {/* Manual Status Change Buttons */}
-            <div className="pt-4 border-t-2 border-gray-300 dark:border-gray-600">
-              <p className="text-sm text-gray-600 dark:text-gray-400 mb-3 font-bold">{isPostalRepair(job) ? "Other workshop actions" : "Need to change status manually?"}</p>
+            <div className={isPostalRepair(job) ? "" : "pt-4 border-t-2 border-gray-300 dark:border-gray-600"}>
+              {!isPostalRepair(job) && <p className="text-sm text-gray-600 dark:text-gray-400 mb-3 font-bold">Need to change status manually?</p>}
               <div className="grid grid-cols-2 gap-4">
                 <button
                   onClick={() => setShowQuickActions(true)}
                   disabled={actionLoading}
-                  className="bg-primary hover:bg-primary-dark text-white font-black py-6 px-6 rounded-2xl text-lg disabled:opacity-50 transition-all shadow-lg active:scale-95"
+                  className={isPostalRepair(job) ? "border border-gray-300 dark:border-gray-600 rounded-xl py-3 px-2 text-sm font-semibold disabled:opacity-50" : "bg-primary hover:bg-primary-dark text-white font-black py-6 px-6 rounded-2xl text-lg disabled:opacity-50 transition-all shadow-lg active:scale-95"}
                 >
                   Change Status
                 </button>
                 <button
                   onClick={() => router.push('/app/jobs')}
-                  className="bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-white font-black py-6 px-6 rounded-2xl text-lg transition-all shadow-lg active:scale-95"
+                  className={isPostalRepair(job) ? "border border-gray-300 dark:border-gray-600 rounded-xl py-3 px-2 text-sm font-semibold" : "bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-white font-black py-6 px-6 rounded-2xl text-lg transition-all shadow-lg active:scale-95"}
                 >
                   {isPostalRepair(job) ? 'Back to jobs' : 'Cancel'}
                 </button>
@@ -2831,6 +2829,17 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
       </main>
+
+      {/* Postal booking, postage, packing sheet and refunds — tucked away like other job details. */}
+      {isPostalRepair(job) && <SlideUpPanel
+        isOpen={activePanel === 'postal'}
+        onClose={() => setActivePanel(null)}
+        title="Postal booking"
+        icon={<Truck className="h-5 w-5 text-primary" />}
+        minHeight="60vh"
+      >
+        <HdmiPostalPanel jobStatus={job.status} onChanged={loadJobData} jobId={job.id} repairType={job.repair_type} repairOutcome={job.repair_outcome} />
+      </SlideUpPanel>}
 
       {/* Slide-Up Panel: Device Details */}
       <SlideUpPanel
