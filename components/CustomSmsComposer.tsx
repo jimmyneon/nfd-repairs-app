@@ -7,6 +7,8 @@ import { getFirstName } from '@/lib/sms-template'
 import { buildStatusUpdateMessage } from '@/lib/status-messages'
 import { shortTrackingLink, shortHoursLink } from '@/lib/utils'
 import SlideUpPanel from './SlideUpPanel'
+import PostalEmailComposer from './PostalEmailComposer'
+import { isPostalRepair } from '@/lib/postal-repair'
 
 interface CustomSmsComposerProps {
   job: Job
@@ -15,7 +17,11 @@ interface CustomSmsComposerProps {
   initialMessage?: string
 }
 
-export default function CustomSmsComposer({ job, onClose, onSent, initialMessage }: CustomSmsComposerProps) {
+export default function CustomSmsComposer(props: CustomSmsComposerProps) {
+  return isPostalRepair(props.job) ? <PostalEmailComposer job={props.job} onClose={props.onClose} onSent={props.onSent} /> : <LocalSmsComposer {...props} />
+}
+
+function LocalSmsComposer({ job, onClose, onSent, initialMessage }: CustomSmsComposerProps) {
   const [message, setMessage] = useState(initialMessage || '')
   const [sendEmailToo, setSendEmailToo] = useState(true)
   const [sending, setSending] = useState(false)

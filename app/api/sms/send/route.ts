@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, supabaseRetry, sendSms, isWithinShopSendingHours } from '@/lib/resilience'
 
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
       // Send specific SMS
       const { data, error: fetchError } = await supabase
         .from('sms_logs')
-        .select('*, jobs(customer_phone)')
+        .select('*, jobs(customer_phone,source)')
         .eq('id', sms_log_id)
         .single()
 
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
       // Send all PENDING SMS
       const { data: pendingSms, error: fetchError } = await supabase
         .from('sms_logs')
-        .select('*, jobs(customer_phone)')
+        .select('*, jobs(customer_phone,source)')
         .eq('status', 'PENDING')
         .order('created_at', { ascending: true })
         .limit(10)
@@ -52,6 +53,11 @@ export async function POST(request: NextRequest) {
       // Send the first pending SMS
       smsLog = pendingSms[0]
       sms_log_id = smsLog.id
+    }
+
+    if (isPostalRepair(smsLog.jobs)) {
+      await supabase.from('sms_logs').update({ status: 'FAILED', retry_count: 10, error_message: POSTAL_CONTACT_MESSAGE }).eq('id', sms_log_id)
+      return NextResponse.json({ success: true, skipped: true, message: POSTAL_CONTACT_MESSAGE })
     }
 
     const webhookUrl = process.env.MACRODROID_WEBHOOK_URL

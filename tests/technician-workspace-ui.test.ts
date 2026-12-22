@@ -84,6 +84,19 @@ describe('technician workspace controls', () => {
     expect(entries[0].published_at).toBeNull()
     expect(JSON.stringify(root.toJSON())).toContain('Open warranty case')
   })
+  it('keeps postal evidence staff-only with stage shortcuts', async () => {
+    job.source = 'hdmi_repair_uk'
+    try {
+      await mount()
+      expect(JSON.stringify(root.toJSON())).toContain('Private postal repair evidence')
+      expect(JSON.stringify(root.toJSON())).toContain('Arrival · packaging')
+      act(() => root.root.findByType('textarea').props.onChange({target:{value:'Existing tobacco residue'}}))
+      await act(async () => root.root.findByType('form').props.onSubmit({preventDefault(){}}))
+      expect(entries[0].published_at).toBeNull()
+      expect(button('Share with customer')).toBeUndefined()
+      expect(button('Customer view')).toBeUndefined()
+    } finally { delete job.source }
+  })
   it('retains unsaved text across a failed save and keeps report tools mounted when switching tabs', async () => {
     await mount()
     act(() =>

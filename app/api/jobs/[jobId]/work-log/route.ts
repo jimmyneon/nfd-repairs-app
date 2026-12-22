@@ -1,3 +1,4 @@
+import { isPostalRepair } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { workStaff, workPhotoResponse } from '@/lib/work-log-server'
@@ -19,12 +20,12 @@ async function access(request: NextRequest, jobId: string) {
     return { response: reply({ error: 'Invalid job' }, 400) }
   const { data, error } = await auth
     .db!.from('jobs')
-    .select('id')
+    .select('id,source')
     .eq('id', jobId)
     .maybeSingle()
   if (error) throw error
   if (!data) return { response: reply({ error: 'Job not found' }, 404) }
-  return auth
+  return { ...auth, postal: isPostalRepair(data) }
 }
 export async function GET(
   request: NextRequest,
@@ -149,6 +150,7 @@ export async function PATCH(
       typeof body.updatedAt !== 'string'
     )
       return reply({ error: 'Invalid workshop change' }, 400)
+    if (auth.postal && body.action === 'publish') return reply({ error: 'Postal evidence is private and cannot be published.' }, 403)
     const { data: entry, error } = await auth
       .db!.from('job_work_entries')
       .select(WORK_FIELDS)

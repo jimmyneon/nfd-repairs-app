@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { repairInvoiceEmail } from '@/lib/invoice-email'
 import { sendEmail } from '@/lib/email'
@@ -39,6 +40,7 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       )
     }
+    if (isPostalRepair(job)) return NextResponse.json({ success: true, skipped: true, message: POSTAL_CONTACT_MESSAGE })
     console.log('✓ Job found:', job.job_ref, 'Status:', job.status)
 
     if (!job.customer_email) {

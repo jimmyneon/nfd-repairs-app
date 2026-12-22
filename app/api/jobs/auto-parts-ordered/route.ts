@@ -1,3 +1,4 @@
+import { isPostalRepair } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
@@ -67,6 +68,7 @@ export async function GET(request: NextRequest) {
 
     if (pendingPartsJobs && pendingPartsJobs.length > 0) {
       for (const job of pendingPartsJobs) {
+        if (isPostalRepair(job)) continue
         if (!(await isWithinShopSendingHours(supabase))) break
         // Skip AWAITING_DEPOSIT jobs where the deposit hasn't been paid yet.
         // Parts should not be ordered until the customer has paid the deposit.
@@ -173,6 +175,7 @@ export async function GET(request: NextRequest) {
         console.error('PARTS_REASSURANCE SMS template not found')
       } else {
         for (const job of reassuranceJobs) {
+          if (isPostalRepair(job)) continue
           // Skip sensitive/awkward customers
           if (job.customer_flag === 'sensitive' || job.customer_flag === 'awkward') {
             continue

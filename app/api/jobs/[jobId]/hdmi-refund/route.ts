@@ -42,7 +42,7 @@ export async function GET(
       .eq('booking_id', booking.id),
     supabase
       .from('hdmi_outbox')
-      .select('id,kind,payload,created_at,sent_at')
+      .select('id,kind,payload,created_at,sent_at,last_error')
       .eq('booking_id', booking.id)
       .order('created_at', { ascending: false }),
   ])
@@ -91,7 +91,8 @@ export async function GET(
         template_key: `HDMI_${String(o.kind).toUpperCase()}`,
         recipient_email: booking.email,
         body_text: o.payload?.label || '',
-        status: o.sent_at ? 'SENT' : 'PENDING',
+        status: o.last_error && o.last_error.startsWith('FAILED') ? 'FAILED' : o.sent_at && !o.last_error ? 'SENT' : 'PENDING',
+        error_message: o.last_error,
         sent_at: o.sent_at,
         created_at: o.created_at,
       })),

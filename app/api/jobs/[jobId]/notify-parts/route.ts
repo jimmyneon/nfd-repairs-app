@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient, sendSms, isSmsConfigured } from '@/lib/resilience'
 import { sendEmail } from '@/lib/email'
@@ -25,6 +26,8 @@ export async function POST(
     if (jobError || !job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
+    if (isPostalRepair(job)) return NextResponse.json({ error: POSTAL_CONTACT_MESSAGE }, { status: 409 })
+
 
     // Create synthetic event for parts notification
     const { error: eventError } = await supabase

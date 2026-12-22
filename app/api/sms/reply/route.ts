@@ -1,3 +1,4 @@
+import { isPostalRepair } from '@/lib/postal-repair'
 import { partsPaymentMessage } from '@/lib/parts-payment-message'
 import { describeUpcomingSpecial, effectiveWeek, hoursStatus, loadHoursConfig, noticeActive, type HoursConfig } from '@/lib/opening-hours'
 import { NextRequest, NextResponse } from 'next/server'
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
     // -----------------------------------------------------------------------
     const { data: jobs, error: jobLookupError } = await supabase
       .from('jobs')
-      .select('id, job_ref, customer_name, customer_phone, status, device_make, device_model, issue, tracking_token, short_token, review_platforms_completed, device_in_shop, created_at, updated_at, quote_request_id, parts_required, requires_parts_order, awaiting_device_followup_at, booking_expiry_notice_attempted_at, booking_keep_open_at')
+      .select('id, job_ref, customer_name, customer_phone, status, source, device_make, device_model, issue, tracking_token, short_token, review_platforms_completed, device_in_shop, created_at, updated_at, quote_request_id, parts_required, requires_parts_order, awaiting_device_followup_at, booking_expiry_notice_attempted_at, booking_keep_open_at')
       .filter('customer_phone', phoneFilter.operator, phoneFilter.value)
       .neq('status', 'CANCELLED')
       .order('created_at', { ascending: false })
@@ -181,6 +182,12 @@ export async function POST(request: NextRequest) {
     }
 
     const job = pickBestJob(jobs)
+    if (isPostalRepair(job)) {
+      await supabase.from('job_events').insert({ job_id: job.id, type: 'CUSTOMER_SMS', message: message.substring(0, 500) })
+      await supabase.from('notifications').insert({ type: 'CUSTOMER_REPLY', title: `Postal repair message: ${job.job_ref}`, body: 'Reply by PS5 HDMI email only: ' + message.substring(0, 120), job_id: job.id, is_read: false })
+      return NextResponse.json({ success: true, routed_to: 'postal_email_only', sms_sent: false })
+    }
+
     console.log(`[sms/reply] Job lookup: ${job ? `found ${job.job_ref} (${job.status}) ${job.customer_name}` : 'none'}`)
 
     // Check if this message looks like a status/update query (not a quote response)

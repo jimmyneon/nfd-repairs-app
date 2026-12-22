@@ -1,3 +1,4 @@
+import { isPostalRepair, POSTAL_CONTACT_MESSAGE } from '@/lib/postal-repair'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/resilience'
 import { requireStaffUser } from '@/lib/api-auth'
@@ -97,10 +98,11 @@ export async function POST(
     const db = createServiceClient() as any
     const { data: job, error } = await db
       .from('jobs')
-      .select('customer_phone,status')
+      .select('customer_phone,status,source')
       .eq('id', params.jobId)
       .maybeSingle()
     if (error || !job) throw Error('Repair job not found')
+    if (isPostalRepair(job)) return NextResponse.json({ error: POSTAL_CONTACT_MESSAGE }, { status: 409 })
 
     // Same rules as placing the call now — landlines need recorded consent
     // and only diagnostic/collection purposes.
