@@ -69,6 +69,9 @@ function paymentDisplay(p: PaymentRow) {
   const kindLabel =
     p.kind === 'job_deposit' || p.kind === 'enquiry_deposit' ? 'Deposit'
     : p.kind === 'job_payment' || p.kind === 'enquiry_payment' ? 'Payment'
+    : p.kind === 'postal_initial' ? 'Postal booking payment'
+    : p.kind === 'postal_balance' ? 'Repair balance'
+    : p.kind === 'postal_extra' ? 'Postage payment'
     : p.kind === 'fund_topup' ? 'Fund top-up'
     : p.kind === 'remote_support' ? 'Remote support'
     : 'Payment'
@@ -105,6 +108,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [smsLogs, setSmsLogs] = useState<SMSLog[]>([])
   const [emailLogs, setEmailLogs] = useState<EmailLog[]>([])
   const [payments, setPayments] = useState<PaymentRow[]>([])
+  const [postalPayment, setPostalPayment] = useState<{paid:number;total:number}|null>(null)
   const [paymentDetail, setPaymentDetail] = useState<PaymentRow | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
@@ -366,14 +370,17 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     // everything that actually went out. Tables are RLS-locked, so this goes
     // through the staff API.
     let hdmiEmails: any[] = []
+    let currentPostalPayment: {paid:number;total:number}|null = null
     if (jobData?.source === 'hdmi_repair_uk') {
       try {
         const res = await fetch(`/api/jobs/${params.id}/hdmi-refund`)
         const d = res.ok ? await res.json() : null
         hdmiEmails = d?.emails || []
+        if(Number.isInteger(d?.paid_pence)&&Number.isInteger(d?.total_pence)) currentPostalPayment={paid:d.paid_pence,total:d.total_pence}
       } catch { /* panel data is non-critical */ }
     }
 
+    setPostalPayment(currentPostalPayment)
     if (jobData) {
       setJob(jobData)
       setPartsTrackingNumber(jobData.parts_tracking_number || '')
@@ -384,7 +391,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
     // Payments table is service-role only — read it through the staff API
     fetch(`/api/jobs/${params.id}/payments`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d?.payments) setPayments(d.payments) })
+      .then((d) => { if (d?.payments) setPayments(d.payments); if(d?.postalPayment) setPostalPayment(d.postalPayment) })
       .catch(() => {})
     setLoading(false)
   }
@@ -1298,8 +1305,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   // Amount actually received so far (Stripe rows + a staff-marked deposit)
   // and what's still owed — drives the part-payment displays.
   const payState = jobPaymentState(job, payments.filter(p => p.status === 'paid'))
-  const paidSoFar = payState.paid / 100
-  const balanceDue = payState.balance / 100
+  const livePostalPayment = isPostalRepair(job) ? postalPayment : null
+  const paidSoFar = (livePostalPayment?.paid ?? payState.paid) / 100
+  const balanceDue = (livePostalPayment ? Math.max(0,livePostalPayment.total-livePostalPayment.paid) : payState.balance) / 100
+  const displayPaidInFull = livePostalPayment ? livePostalPayment.total > 0 && balanceDue === 0 : job.payment_received || (paidSoFar > 0 && balanceDue === 0)
+  const displayPaymentTotal = livePostalPayment ? livePostalPayment.total / 100 : Number(job.price_total || 0)
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 to-white dark:from-gray-900 dark:to-gray-800">
@@ -1353,18 +1363,18 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 className="text-right flex-shrink-0 active:scale-95 transition-transform"
               >
                 <p className="text-2xl font-black text-primary">£{job!.price_total.toFixed(2)}</p>
-                {(job.payment_received || (paidSoFar > 0 && balanceDue === 0)) && (
+                {displayPaidInFull && (
                   <p className="text-xs text-green-600 font-bold">Paid in full</p>
                 )}
-                {!job.payment_received && paidSoFar > 0 && balanceDue > 0 && (
+                {!displayPaidInFull && paidSoFar > 0 && balanceDue > 0 && (
                   <p className="text-xs text-green-600 font-bold">
                     £{paidSoFar.toFixed(2)} paid · £{balanceDue.toFixed(2)} due
                   </p>
                 )}
-                {!job.payment_received && paidSoFar === 0 && job!.deposit_required && !job!.deposit_received && (
+                {!displayPaidInFull && paidSoFar === 0 && job!.deposit_required && !job!.deposit_received && (
                   <p className="text-xs text-yellow-600 font-bold">Deposit needed</p>
                 )}
-                {!job.payment_received && paidSoFar === 0 && job!.price_total > 0 && (
+                {!displayPaidInFull && paidSoFar === 0 && job!.price_total > 0 && (
                   <p className="text-xs text-orange-600 font-bold">Payment due</p>
                 )}
               </button>
@@ -1835,17 +1845,17 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
 
-        {(job.payment_received || paidSoFar > 0) && !job.is_warranty && (
+        {(displayPaidInFull || paidSoFar > 0) && !job.is_warranty && (
           <div className="card bg-green-50 border-2 border-green-300">
             <div className="flex items-start space-x-3">
               <CheckCircle className="h-6 w-6 text-green-600 flex-shrink-0 mt-1" />
               <div className="flex-1">
                 <p className="font-bold text-green-900 text-lg mb-1">
-                  {job.payment_received || balanceDue === 0 ? 'Paid in full' : 'Part paid'}
+                  {displayPaidInFull ? 'Paid in full' : 'Part paid'}
                 </p>
                 <p className="text-green-800 text-sm">
-                  {job.payment_received || balanceDue === 0
-                    ? `Repair total paid: £${job.price_total.toFixed(2)}`
+                  {displayPaidInFull
+                    ? `Repair total paid: £${displayPaymentTotal.toFixed(2)}`
                     : `£${paidSoFar.toFixed(2)} paid so far`}
                 </p>
                 {job!.price_total > 0 && (
