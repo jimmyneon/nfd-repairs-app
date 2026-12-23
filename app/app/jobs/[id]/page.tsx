@@ -1362,7 +1362,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                 onClick={() => setShowPriceModal(true)}
                 className="text-right flex-shrink-0 active:scale-95 transition-transform"
               >
-                <p className="text-2xl font-black text-primary">£{job!.price_total.toFixed(2)}</p>
+                <p className="text-2xl font-black text-primary">£{displayPaymentTotal.toFixed(2)}</p>
                 {displayPaidInFull && (
                   <p className="text-xs text-green-600 font-bold">Paid in full</p>
                 )}
