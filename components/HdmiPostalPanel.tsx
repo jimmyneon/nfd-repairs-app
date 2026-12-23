@@ -204,6 +204,29 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
     finally{setDispatching(false)}
   }
 
+  const printManualAddressLabel = () => {
+    if (!info.return_address_locked_at || !info.address || !info.postcode) {
+      setMessage({ok:false,text:'Lock and check the delivery address before printing.'})
+      return
+    }
+    const printWindow = window.open('', '_blank', 'width=650,height=650')
+    if (!printWindow) { setMessage({ok:false,text:'Allow pop-ups to open the printable address label.'}); return }
+    printWindow.opener = null
+    const doc = printWindow.document
+    doc.title = `Return address label – ${info.reference}`
+    const style = doc.createElement('style')
+    style.textContent = `@page{size:A4;margin:12mm}body{margin:0;padding:8px;background:#fff;color:#000;font-family:Arial,sans-serif}button{font:16px Arial;padding:10px 18px;margin:8px 0 16px}.label{box-sizing:border-box;width:100mm;min-height:77mm;border:1px solid #555;padding:6mm;display:flex;flex-direction:column;justify-content:space-between;break-inside:avoid}.kind{font-size:9pt;letter-spacing:.06em;text-transform:uppercase;color:#444}.recipient{font-size:17pt;line-height:1.24;font-weight:600;margin:4mm 0;white-space:pre-line;overflow-wrap:anywhere}.postcode{font-size:20pt;font-weight:800}.sender{font-size:9pt;line-height:1.3;border-top:1px solid #aaa;padding-top:3mm}.notice{font-size:8pt;margin-top:2mm;color:#444}@media print{button{display:none}body{padding:0}}`
+    doc.head.append(style)
+    const print = doc.createElement('button');print.textContent='Print / save as PDF';print.onclick=()=>printWindow.print();doc.body.append(print)
+    const label = doc.createElement('div');label.className='label';doc.body.append(label)
+    const add = (parent:HTMLElement,cls:string,value:string) => {const el=doc.createElement('div');el.className=cls;el.textContent=value;parent.append(el);return el}
+    add(label,'kind','Delivery address')
+    const recipient=add(label,'recipient',[info.name,info.address,info.town].filter(Boolean).join('\n'))
+    add(recipient,'postcode',info.postcode.toUpperCase())
+    add(label,'sender','Return to sender: New Forest Device Repairs, 5A New Street, Lymington, SO41 9BH')
+    add(label,'notice','Address label only — postage must be purchased separately.')
+  }
+
   const printReturnSlip = () => {
     const summary = (returnSummary ?? (repairOutcome === 'unrepaired' ? '' : repairType || 'HDMI port replacement')).trim()
     if (!summary) { setMessage({ok:false,text:'Enter the work carried out before printing.'}); return }
@@ -293,7 +316,9 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
           <h4 className="text-base font-bold">Choose how to send it</h4>
           {manual ? (
             <div className="space-y-2">
-              <p className="text-sm font-semibold">1. Buy postage using the locked address above.</p>
+              <p className="text-sm font-semibold">1. Print the address label or buy postage online.</p>
+              <button type="button" onClick={printManualAddressLabel} disabled={!info.return_address_locked_at} className="w-full rounded-lg bg-gray-900 text-white py-3 text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"><Printer className="h-4 w-4"/> Print address label</button>
+              <p className="text-xs text-gray-500">Address only — buy postage at the Post Office or online.</p>
               <a href="https://send.royalmail.com/" target="_blank" rel="noreferrer" className="block text-center w-full rounded-lg bg-blue-600 text-white font-bold py-3">Buy Royal Mail postage ↗</a>
               <p className="text-sm font-semibold">2. Enter the return tracking number.</p>
               <label className="block text-xs font-semibold">Carrier<input value={manual.carrier} onChange={e=>setManual({...manual,carrier:e.target.value})} className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
