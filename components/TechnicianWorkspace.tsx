@@ -11,7 +11,7 @@ import CustomerNotesEditor from './CustomerNotesEditor'
 import WorkEntryView from './WorkEntryView'
 import { isPostalRepair } from '@/lib/postal-repair'
 import { prepareRepairPhoto } from '@/lib/repair-photo'
-import { queueRepairPhotos, subscribeRepairPhotoQueue } from '@/lib/repair-photo-queue'
+import { queueRepairPhotos, subscribeRepairPhotoQueue, listRepairPhotoQueue, drainRepairPhotoQueue, type QueuedRepairPhoto } from '@/lib/repair-photo-queue'
 type StaffEntry = WorkEntry & { photoPath: string | null }
 export default function TechnicianWorkspace({
   job,
@@ -42,6 +42,7 @@ export default function TechnicianWorkspace({
     [body, setBody] = useState(''),
     [photo, setPhoto] = useState<File | null>(null),
     [editing, setEditing] = useState<StaffEntry | null>(null)
+  const [pendingPhotos, setPendingPhotos] = useState<QueuedRepairPhoto[]>([])
   const photoInput = useRef<HTMLInputElement>(null)
   const requestId = useRef(''),
     photoPath = useRef<string | null>(null)
@@ -67,11 +68,24 @@ export default function TechnicianWorkspace({
     }
   }, [load])
   useEffect(() => {
-    if (!postal) return
-    return subscribeRepairPhotoQueue(event => {
-      if (event.detail.jobId === job.id && event.detail.saved) void load().catch(e => setError(e.message))
+    let active = true
+    const refreshQueue = () => {
+      void listRepairPhotoQueue().then(items => {
+        if (active) setPendingPhotos(items.filter(item => item.jobId === job.id))
+      }).catch(() => {})
+    }
+    refreshQueue()
+    const unsubscribe = subscribeRepairPhotoQueue(event => {
+      if (event.detail.jobId !== job.id) return
+      refreshQueue()
+      if (event.detail.saved) {
+        void load().then(() => {
+          if (active) setMessage('Photo uploaded and saved privately to this job.')
+        }).catch(e => { if (active) setError(e.message) })
+      }
     })
-  }, [postal, job.id, load])
+    return () => { active = false; unsubscribe() }
+  }, [job.id, load])
   const reset = () => {
     if (photoInput.current) photoInput.current.value = ''
     setBody('')
@@ -88,10 +102,10 @@ export default function TechnicianWorkspace({
     setError('')
     setMessage('')
     try {
-      if (postal && photo && !editing) {
+      if (photo && !editing) {
         await queueRepairPhotos(job.id, category, [photo], body)
         reset()
-        setMessage('Photo saved locally. Uploading privately in the background; you can leave this screen.')
+        setMessage('Photo saved on this device. It will upload privately in the background; you can leave this screen.')
         return
       }
       if (photo && !photoPath.current) {
@@ -246,6 +260,15 @@ export default function TechnicianWorkspace({
         </p>
       )}
       <div hidden={tab !== 'log'} className="space-y-4">
+        {pendingPhotos.length > 0 && (
+          <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200 space-y-1">
+            <p className="font-bold">{pendingPhotos.length} photo{pendingPhotos.length === 1 ? '' : 's'} saved locally · upload pending</p>
+            {pendingPhotos.some(item => item.error) ? <>
+              <p>{pendingPhotos.find(item => item.error)?.error} Your photo is retained for retry.</p>
+              <button type="button" className="font-bold underline" onClick={() => void drainRepairPhotoQueue(true)}>Retry upload now</button>
+            </> : <p>You can leave this screen. Uploads resume when the app is online.</p>}
+          </div>
+        )}
         <form onSubmit={save} className="space-y-3">
           <h3 className="font-bold text-gray-900 dark:text-white">
             {editing ? 'Edit privately' : 'Add a private entry'}
@@ -297,7 +320,7 @@ export default function TechnicianWorkspace({
           </label>
           {photo && (
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {photo.name} — automatically compressed before upload, preserving close-up detail.
+              {photo.name} selected — tap Save photo privately below to upload it.
             </p>
           )}
           {editing?.hasPhoto && !photo && (
@@ -317,7 +340,7 @@ export default function TechnicianWorkspace({
               }
               className="rounded-xl bg-primary px-5 py-3 font-bold text-white disabled:opacity-50"
             >
-              {busy ? 'Saving…' : 'Save privately'}
+              {busy ? 'Saving…' : photo ? 'Save photo privately' : 'Save privately'}
             </button>
             {editing && (
               <button
@@ -332,7 +355,7 @@ export default function TechnicianWorkspace({
           </div>
         </form>
         {loading && <p>Loading workshop records…</p>}
-        {!loading && !entries.length && (
+        {!loading && !entries.length && !pendingPhotos.length && (
           <p className="text-sm text-gray-500 dark:text-gray-400">
             No workshop entries yet. Add findings, work done, test results or
             warranty advice above.
@@ -350,7 +373,7 @@ export default function TechnicianWorkspace({
                 ? (postal ? 'Selected customer proof photo' : 'Visible to customer')
                 : 'Private — staff only'}
             </p>
-            <WorkEntryView entry={entry} categoryLabel={categories[entry.category]} />
+            <WorkEntryView entry={entry} categoryLabel={categories[entry.category]} showPhotoInitially />
             <div className="flex flex-wrap gap-2">
               {(!postal || entry.published_at || (entry.category === 'tests' && entry.hasPhoto)) && <button
                 type="button"

@@ -1,8 +1,10 @@
 'use client'
 import { useState } from 'react'
 import { WORK_CATEGORIES, type WorkEntry } from '@/lib/job-work-log'
-export default function WorkEntryView({ entry, categoryLabel }: { entry: WorkEntry; categoryLabel?: string }) {
-  const [photoOpen, setPhotoOpen] = useState(false)
+export default function WorkEntryView({ entry, categoryLabel, showPhotoInitially = false }: { entry: WorkEntry; categoryLabel?: string; showPhotoInitially?: boolean }) {
+  const [photoOpen, setPhotoOpen] = useState(showPhotoInitially)
+  const [photoFailed, setPhotoFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   return (
     <article className="space-y-2 break-words">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -35,12 +37,17 @@ export default function WorkEntryView({ entry, categoryLabel }: { entry: WorkEnt
           <button
             type="button"
             aria-expanded={photoOpen}
-            onClick={() => setPhotoOpen(!photoOpen)}
+            onClick={() => { setPhotoOpen(!photoOpen); setPhotoFailed(false) }}
             className="min-h-[44px] text-sm font-bold text-primary underline"
           >
             {photoOpen ? 'Hide repair photo' : 'View repair photo'}
           </button>
-          {photoOpen && entry.photoUrl && (
+          {photoOpen && photoFailed && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              Photo could not be loaded. <button type="button" className="font-bold underline" onClick={() => { setPhotoFailed(false); setRetry(n => n + 1) }}>Retry photo</button>
+            </p>
+          )}
+          {photoOpen && entry.photoUrl && !photoFailed && (
             <a
               href={entry.photoUrl}
               target="_blank"
@@ -48,7 +55,10 @@ export default function WorkEntryView({ entry, categoryLabel }: { entry: WorkEnt
               className="block"
             >
               <img
-                src={entry.photoUrl}
+                key={retry}
+                src={retry ? `${entry.photoUrl}&retry=${retry}` : entry.photoUrl}
+                onError={() => setPhotoFailed(true)}
+                loading="lazy"
                 alt="Photo attached to this repair update"
                 className="max-h-80 w-full rounded-xl border border-gray-200 dark:border-gray-700 object-contain"
               />

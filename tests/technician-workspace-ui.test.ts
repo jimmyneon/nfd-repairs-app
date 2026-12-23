@@ -7,6 +7,17 @@ vi.mock('@/components/DiagnosticReportEditor', () => ({
 vi.mock('@/components/CustomerNotesEditor', () => ({
   default: () => React.createElement('div', null, 'Earlier private notes'),
 }))
+const queue = vi.hoisted(() => ({
+  items: [] as any[],
+  listener: undefined as undefined | ((event: any) => void),
+  enqueue: vi.fn(async (..._args: any[]) => {}),
+}))
+vi.mock('@/lib/repair-photo-queue', () => ({
+  queueRepairPhotos: queue.enqueue,
+  listRepairPhotoQueue: async () => queue.items,
+  subscribeRepairPhotoQueue: (fn: any) => { queue.listener = fn; return () => { queue.listener = undefined } },
+  drainRepairPhotoQueue: vi.fn(),
+}))
 import TechnicianWorkspace from '@/components/TechnicianWorkspace'
 let root: TestRenderer.ReactTestRenderer,
   fetcher: any,
@@ -19,6 +30,8 @@ const job: any = {
 }
 beforeEach(() => {
   entries = []
+  queue.items = []
+  queue.enqueue.mockClear()
   failed = false
   fetcher = vi.fn(async (_url: string, options?: any) => {
     if (!options?.method) return { ok: true, json: async () => ({ entries }) }
@@ -83,6 +96,27 @@ describe('technician workspace controls', () => {
     await act(async () => button('Keep private').props.onClick())
     expect(entries[0].published_at).toBeNull()
     expect(JSON.stringify(root.toJSON())).toContain('Open warranty case')
+  })
+  it('queues a normal job photo privately and displays the stored image after upload and reopening', async () => {
+    await mount()
+    const file = new File(['photo'], 'repair.jpg', { type: 'image/jpeg' })
+    act(() => root.root.findByType('input').props.onChange({ target: { files: [file] } }))
+    expect(button('Save photo privately')).toBeTruthy()
+    await act(async () => root.root.findByType('form').props.onSubmit({ preventDefault() {} }))
+    expect(queue.enqueue).toHaveBeenCalledWith(job.id, 'note', [file], '')
+    expect(JSON.stringify(root.toJSON())).toContain('Photo saved on this device')
+    expect(fetcher.mock.calls.some(([, o]: any) => o?.method === 'POST')).toBe(false)
+    entries.push({
+      id: 'photo-entry', category: 'note', body: '', created_at: '2026-12-09T10:00:00Z', updated_at: '2026-12-09T10:00:00Z',
+      published_at: null, photoPath: 'private.jpg', hasPhoto: true, photoUrl: '/api/jobs/example/work-log?photo=photo-entry',
+    })
+    await act(async () => queue.listener?.({ detail: { jobId: job.id, saved: true } }))
+    expect(JSON.stringify(root.toJSON())).toContain('Photo uploaded and saved privately')
+    expect(root.root.findByType('img').props.src).toContain('photo-entry')
+    act(() => root.unmount())
+    await mount()
+    expect(root.root.findByType('img').props.src).toContain('photo-entry')
+    expect(button('Share with customer')).toBeTruthy()
   })
   it('keeps postal evidence staff-only with stage shortcuts', async () => {
     job.source = 'hdmi_repair_uk'
