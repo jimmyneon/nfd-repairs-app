@@ -98,7 +98,7 @@ export default function PostalWorkshopActions({jobId, refreshKey, status, action
       {!paid && evidence && <p className="text-xs text-gray-500 dark:text-gray-400 px-1">£{((evidence.total - evidence.paid) / 100).toFixed(2)} remaining · Stripe updates automatically</p>}
     </>}
     {status === 'POSTAL_DISPATCHED' && main('Return tracking — awaiting delivery', Truck, onReturn)}
-    {['COLLECTED', 'COMPLETED'].includes(status) && main('View return tracking', Truck, onTracking)}
+    {['COLLECTED', 'COMPLETED'].includes(status) && <>{main('Return tracking & review', Truck, onReturn)}<button type="button" onClick={onTracking} className="block px-2 text-xs font-semibold text-blue-700 dark:text-blue-300">Customer tracking link</button></>}
     {['AWAITING_CUSTOMER', 'DELAYED', 'AWAITING_WORKSHOP', 'PARTS_ARRIVED', 'PARTS_ORDERED'].includes(status) && next && main(next.label, Wrench, () => onStatus(next.status))}
     {status === 'CANCELLED' && main('View cancelled booking', Package, onReturn)}
     {error && !sheetOpen && <p role="alert" className="text-sm text-red-600">{error} <button type="button" onClick={refresh} className="font-bold underline">Retry</button></p>}

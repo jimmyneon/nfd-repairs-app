@@ -38,6 +38,7 @@ type BookingInfo = {
   cancellation_ends: string
   tracking_url: string | null
   shipments: Shipment[]
+  review_request?: {gate:string;due_at:string|null;held:boolean;can_hold:boolean;sent_at:string|null;error:string|null;queued:boolean}
 }
 
 type Shipment = {
@@ -85,6 +86,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   const [confirming, setConfirming] = useState(false)
   const [dispatching, setDispatching] = useState(false)
   const [deliveryEvidence,setDeliveryEvidence]=useState('')
+  const [returnStatus,setReturnStatus]=useState('')
   const [manual, setManual] = useState<{ carrier: string; tracking: string; url: string } | null>(null)
   const [collectDay, setCollectDay] = useState('')
   const [returnSummary, setReturnSummary] = useState<string | null>(null)
@@ -136,7 +138,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void load(); if(jobStatus==='READY_TO_COLLECT'){const timer=setInterval(()=>void load(false),20000);return()=>clearInterval(timer)} }, [jobId, jobStatus])
+  useEffect(() => { void load(); if(['READY_TO_COLLECT','POSTAL_DISPATCHED','COMPLETED'].includes(jobStatus||'')){const timer=setInterval(()=>void load(false),30000);return()=>clearInterval(timer)} }, [jobId, jobStatus])
 
   if (missing) return <p className="text-sm text-gray-500">Postal booking not found.</p>
   if (!info) return <div className="py-6 text-center text-sm text-gray-500">{loadError ? <><p>Could not load booking details.</p><button type="button" onClick={() => void load()} className="mt-3 font-bold text-primary underline">Try again</button></> : 'Loading postal booking…'}</div>
@@ -189,15 +191,30 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
     setDispatching(false)
   }
 
-  const confirmDelivery = async () => {
-    if(deliveryEvidence.trim().length<10 || !window.confirm('Confirm the customer has received their console? This completes the repair.'))return
+  const returned = info.shipments.find(s=>s.direction==='return')
+  const review = info.review_request
+  const reviewLabels: Record<string,string> = {awaiting_delivery:'Awaiting confirmed delivery',waiting_48h:'Waiting 48 hours after delivery',eligible:'Ready for automatic email',held:'Paused by staff',warranty_open:'Paused — unresolved warranty ticket',review_received:'Review already received',not_eligible:'Not eligible',unavailable:'Could not check review status'}
+  const saveReturnStatus = async () => {
+    if(!returned || !returnStatus || deliveryEvidence.trim().length<10)return
+    if(returnStatus==='delivered' && !window.confirm('Confirm the customer has received their console? This completes the repair.'))return
     setDispatching(true);setMessage(null)
     try{
-      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmDelivery:true,evidence:deliveryEvidence.trim()})})
+      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({returnStatus,expectedStatus:returned.status,evidence:deliveryEvidence.trim()})})
       const data=await res.json()
-      if(!res.ok)throw new Error(data.error||'Delivery not confirmed')
-      setDeliveryEvidence('');await load();onChanged?.();setMessage({ok:true,text:'Delivery confirmed — repair completed.'})
-    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Delivery confirmation failed'})}
+      if(!res.ok)throw new Error(data.error||'Status not saved')
+      setReturnStatus('');setDeliveryEvidence('');await load();onChanged?.();setMessage({ok:true,text:data.delivered?'Delivery confirmed — repair completed. Review email due after 48 hours if eligible.':'Courier status saved — customer tracking updated.'})
+    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Status update failed'})}
+    finally{setDispatching(false)}
+  }
+
+  const setReviewHold = async (hold:boolean) => {
+    setDispatching(true);setMessage(null)
+    try{
+      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({holdReview:hold})})
+      const data=await res.json()
+      if(!res.ok)throw new Error(data.error||'Review preference not saved')
+      await load(false);setMessage({ok:true,text:hold?'Review request paused.':'Review request can proceed once eligible.'})
+    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Review preference not saved'})}
     finally{setDispatching(false)}
   }
 
@@ -396,7 +413,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
               <div className="flex justify-between gap-2 text-sm">
                 <span className="font-semibold text-gray-900 dark:text-gray-100">{s.service_name || s.courier}</span>
                 <span className={`text-xs font-bold ${s.error || s.status === 'exception' ? 'text-red-600' : s.status === 'delivered' ? 'text-green-600' : 'text-blue-600 dark:text-blue-400'}`}>
-                  {s.error ? 'ERROR' : s.status === 'exception' ? 'PROBLEM — check tracking' : s.status.replace(/_/g, ' ')}
+                  {s.error ? 'ERROR' : s.status === 'exception' ? 'PROBLEM — check tracking' : !s.collection_date && ['royalmail','dpd','manual'].includes(s.courier) && ['booked','pending','label_ready'].includes(s.status) ? 'Posted · awaiting first scan' : s.status === 'in_transit' ? 'In transit to customer' : s.status.replace(/_/g, ' ')}
                 </span>
               </div>
               {s.tracking_number && (
@@ -419,13 +436,29 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </div>
       )}
 
-      {!info.cancelled && info.dispatched_at && info.shipments.some(s=>s.direction==='return'&&s.status!=='delivered'&&s.status!=='cancelled') && <section className="rounded-xl bg-white dark:bg-gray-900 p-3 space-y-2">
-        <h4 className="font-bold text-sm">Awaiting return delivery</h4>
-        <p className="text-xs text-gray-500">Check the courier tracking. If automatic tracking is unavailable, only confirm once delivery is verified.</p>
-        <details className="space-y-2"><summary className="cursor-pointer text-sm font-bold text-blue-700 dark:text-blue-300">Confirm delivery manually</summary>
-          <label className="text-xs font-semibold block">Delivery evidence (courier confirmation or customer reply)<textarea value={deliveryEvidence} onChange={e=>setDeliveryEvidence(e.target.value)} maxLength={1000} rows={2} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
-          <button type="button" disabled={dispatching||deliveryEvidence.trim().length<10} onClick={confirmDelivery} className="w-full rounded-lg bg-green-700 text-white p-3 font-bold disabled:opacity-50">Confirm delivered &amp; complete repair</button>
-        </details>
+      {!info.cancelled && info.dispatched_at && returned && !['delivered','cancelled'].includes(returned.status) && <section className="rounded-xl bg-white dark:bg-gray-900 p-3 space-y-3">
+        <h4 className="font-bold text-sm">Update return tracking</h4>
+        <p className="text-xs text-gray-500">Check the carrier’s tracking before saving. If there is no new scan, leave the status unchanged.</p>
+        <label className="block text-xs font-semibold">Verified status
+          <select value={returnStatus} onChange={e=>setReturnStatus(e.target.value)} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800">
+            <option value="">Choose status</option>
+            {returned.status!=='out_for_delivery'&&returned.status!=='in_transit'&&<option value="in_transit">Accepted / in transit</option>}
+            {returned.status!=='out_for_delivery'&&<option value="out_for_delivery">Out for delivery</option>}
+            <option value="delivered">Delivered — complete repair</option>
+            {returned.status!=='exception'&&<option value="exception">Delivery problem</option>}
+          </select>
+        </label>
+        <label className="text-xs font-semibold block">Evidence (tracking scan and date/time, or customer confirmation)<textarea value={deliveryEvidence} onChange={e=>setDeliveryEvidence(e.target.value)} maxLength={1000} rows={2} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800" placeholder="e.g. Royal Mail shows item delivered on…"/></label>
+        <button type="button" disabled={dispatching||!returnStatus||deliveryEvidence.trim().length<10} onClick={saveReturnStatus} className="w-full rounded-lg bg-green-700 text-white p-3 font-bold disabled:opacity-50">{returnStatus==='delivered'?'Confirm delivered & complete repair':'Save courier status'}</button>
+      </section>}
+      {info.dispatched_at && review && <section className="rounded-xl bg-white dark:bg-gray-900 p-3 space-y-2">
+        <h4 className="font-bold text-sm">Review request</h4>
+        <p className="text-sm font-semibold">{review.sent_at?'Email sent':review.gate!=='eligible'?reviewLabels[review.gate]||'Checking status':review.error?'Email needs attention':review.queued?'Queued for email':reviewLabels.eligible}</p>
+        {review.sent_at&&<p className="text-xs text-gray-500">{new Date(review.sent_at).toLocaleString('en-GB')}</p>}
+        {!review.sent_at&&review.due_at&&<p className="text-xs text-gray-500">Earliest send: {new Date(review.due_at).toLocaleString('en-GB')}</p>}
+        {!review.sent_at&&review.error&&<p className="text-xs text-red-600">{review.error}</p>}
+        {!review.sent_at&&review.can_hold&&review.gate!=='review_received'&&<button type="button" disabled={dispatching} onClick={()=>void setReviewHold(!review.held)} className="rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50">{review.held?'Resume review request':'Pause review request (customer issue)'}</button>}
+        <p className="text-xs text-gray-500">One email only after delivery and the 48-hour wait, provided no recorded issue is outstanding.</p>
       </section>}
       {info.tracking_url && (
         <a href={info.tracking_url} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">

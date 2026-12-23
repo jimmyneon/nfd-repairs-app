@@ -29,21 +29,26 @@ export async function GET(
   if (error) return NextResponse.json({ error: 'Lookup failed' }, { status: 500 })
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
-  const [{ data: payments }, { data: shipments }, { data: outbox }] = await Promise.all([
+  const [{ data: payments }, { data: shipments }, { data: outbox }, { data: reviewGate, error: reviewGateError }, { data: reviewJob }] = await Promise.all([
     supabase
       .from('hdmi_payments')
       .select('kind,amount_pence,refunded_pence')
       .eq('booking_id', booking.id),
     supabase
       .from('hdmi_shipments')
-      .select('direction,courier,service_name,status,tracking_number,tracking_url,label_ref,label_url,collection_date,compensation_pence,upgrade_pence,cost_pence,error')
+      .select('direction,courier,service_name,status,tracking_number,tracking_url,label_ref,label_url,collection_date,compensation_pence,upgrade_pence,cost_pence,error,delivered_at')
       .eq('booking_id', booking.id),
     supabase
       .from('hdmi_outbox')
-      .select('id,kind,payload,created_at,sent_at,last_error')
+      .select('id,kind,key,payload,created_at,sent_at,last_error')
       .eq('booking_id', booking.id)
       .order('created_at', { ascending: false }),
+    supabase.rpc('hdmi_postal_review_gate',{p_booking:booking.id}),
+    supabase.from('jobs').select('skip_review_request,repair_outcome').eq('id',params.jobId).eq('source','hdmi_repair_uk').maybeSingle(),
   ])
+  const returnShipment=shipments?.find(s=>s.direction==='return')
+  const reviewEmail=outbox?.find(o=>o.key===`return-review:${booking.id}`)
+  const reviewDue=returnShipment?.delivered_at ? new Date(new Date(returnShipment.delivered_at).getTime()+48*3600000).toISOString() : null
 
   // The postal page requires an HMAC-signed booking capability, not the shop job token.
   let trackingUrl: string | null = null
@@ -97,6 +102,7 @@ export async function GET(
     label_sent: !!booking.inbound_label,
     tracking_url: trackingUrl,
     shipments: shipments || [],
+    review_request: {gate:reviewGateError?'unavailable':reviewGate, due_at:reviewDue, held:!!reviewJob?.skip_review_request, can_hold:reviewJob?.repair_outcome==='repaired', sent_at:reviewEmail?.sent_at && !reviewEmail.last_error ? reviewEmail.sent_at : null, error:reviewEmail?.last_error||null, queued:!!reviewEmail&&!reviewEmail.sent_at},
     // Customer-facing emails in an email_logs-compatible shape so the job
     // History panel can fold them into the Emails tab.
     emails: (outbox || [])

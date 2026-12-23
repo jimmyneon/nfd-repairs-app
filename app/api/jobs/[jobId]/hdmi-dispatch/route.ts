@@ -34,6 +34,21 @@ export async function POST(
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
+  if (body?.returnStatus !== undefined) {
+    const {returnStatus,expectedStatus,evidence}=body
+    if (!['in_transit','out_for_delivery','delivered','exception'].includes(returnStatus) || typeof expectedStatus !== 'string' || typeof evidence !== 'string' || evidence.trim().length<10 || evidence.length>1000)
+      return NextResponse.json({error:'Select a courier status and record verification evidence.'},{status:400})
+    const {data,error}=await supabase.rpc('hdmi_staff_return_status',{p_booking:booking.id,p_actor:user.email,p_status:returnStatus,p_expected:expectedStatus,p_evidence:evidence.trim()})
+    if(error||!data)return NextResponse.json({error:'Status could not be saved. Refresh and check the current courier status.'},{status:409})
+    return NextResponse.json({saved:true,delivered:returnStatus==='delivered'})
+  }
+  if (typeof body?.holdReview === 'boolean') {
+    const {data,error}=await supabase.from('jobs').update({skip_review_request:body.holdReview})
+      .eq('id',params.jobId).eq('source','hdmi_repair_uk').eq('repair_outcome','repaired')
+      .in('status',['POSTAL_DISPATCHED','COMPLETED']).select('id').maybeSingle()
+    if(error||!data)return NextResponse.json({error:'Review preference could not be saved.'},{status:409})
+    return NextResponse.json({saved:true})
+  }
   if (body?.confirmDelivery === true) {
     if(typeof body.evidence !== 'string' || body.evidence.trim().length < 10 || body.evidence.length > 1000) return NextResponse.json({error:'Record the courier delivery confirmation or customer acknowledgement.'},{status:400})
     const {data,error}=await supabase.rpc('hdmi_staff_confirm_delivery',{p_booking:booking.id,p_actor:user.email,p_evidence:body.evidence.trim()})
