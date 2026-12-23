@@ -90,6 +90,14 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   const [returnNotes, setReturnNotes] = useState('')
   const [addressEdit,setAddressEdit]=useState<{address:string;town:string;postcode:string;evidence:string;confirmed:boolean}|null>(null)
 
+  const manualIsRoyalMail = !!manual && /^royal\s*mail$/i.test(manual.carrier.trim())
+  const manualTracking = manual?.tracking.trim().replace(manualIsRoyalMail ? /\s+/g : /$^/, '') || ''
+  const validRoyalMailReference = /^[A-Z0-9]{5,40}$/i.test(manualTracking)
+  const manualUrl = manualIsRoyalMail
+    ? (validRoyalMailReference ? `https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(manualTracking.toUpperCase())}` : '')
+    : manual?.url.trim() || ''
+  const manualReady = !!manual?.carrier.trim() && !!manualTracking && manualUrl.startsWith('https://')
+
   const gbp = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
   // RM services booked via Parcel2Go carry S10 numbers — link to Royal Mail's
@@ -156,18 +164,18 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   }
 
   const dispatch = async () => {
-    if (manual && (!manual.carrier.trim() || !manual.tracking.trim() || !manual.url.startsWith('https://'))) return
+    if (manual && !manualReady) return
     if (!manual && !window.confirm(`Book and pay for collection on ${dayLabel(collectDay || collectionDays()[0])}? Deliver to ${info.address}, ${info.town}, ${info.postcode}.`)) return
     setDispatching(true); setMessage(null)
     try {
       const res = await fetch(`/api/jobs/${jobId}/hdmi-dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(manual ? manual : { collectionDate: collectDay || collectionDays()[0] }),
+        body: JSON.stringify(manual ? { carrier: manual.carrier.trim(), tracking: manualIsRoyalMail ? manualTracking.toUpperCase() : manualTracking, url: manualUrl } : { collectionDate: collectDay || collectionDays()[0] }),
       })
       const data = await res.json()
       if (res.ok) {
-        setMessage({ ok: true, text: `Return booked — ${data.carrier || 'courier'} ${data.tracking || ''}. Customer is being emailed.` })
+        setMessage({ ok: true, text: `Return ${manual ? 'tracking saved' : 'booked'} — ${data.carrier || 'courier'} ${data.tracking || ''}. Customer is being emailed.` })
         setManual(null)
         await load()
         onChanged?.()
@@ -342,10 +350,10 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
               <p className="text-xs text-gray-500">Address only — buy postage at the Post Office or online.</p>
               <a href="https://send.royalmail.com/" target="_blank" rel="noreferrer" className="block text-center w-full rounded-lg bg-blue-600 text-white font-bold py-3">Buy Royal Mail postage ↗</a>
               <p className="text-sm font-semibold">2. Enter the return tracking number.</p>
-              <label className="block text-xs font-semibold">Carrier<input value={manual.carrier} onChange={e=>setManual({...manual,carrier:e.target.value})} className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
-              <label className="block text-xs font-semibold">Tracking number<input value={manual.tracking} onChange={e=>{const tracking=e.target.value;setManual({...manual,tracking,url:/^[A-Z]{2}\d{9}GB$/i.test(tracking.trim())?`https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(tracking.trim())}`:''})}} placeholder="e.g. AB123456789GB" className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
-              {!/^[A-Z]{2}\d{9}GB$/i.test(manual.tracking.trim())&&<label className="block text-xs font-semibold">Tracking link (other couriers)<input value={manual.url} onChange={e=>setManual({...manual,url:e.target.value})} placeholder="https://" className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>}
-              <button onClick={dispatch} disabled={dispatching||!manual.carrier||!manual.tracking||!manual.url.startsWith('https://')} className="w-full bg-green-700 text-white font-bold py-3 rounded-lg disabled:opacity-50">Save tracking and notify customer</button>
+              <label className="block text-xs font-semibold">Carrier<input value={manual.carrier} onChange={e=>setManual({...manual,carrier:e.target.value,url:''})} className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
+              <label className="block text-xs font-semibold">Tracking number<input value={manual.tracking} onChange={e=>setManual({...manual,tracking:e.target.value})} placeholder="Reference on postage receipt" autoCapitalize="characters" autoCorrect="off" spellCheck={false} className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
+              {manualIsRoyalMail ? (manualUrl ? <a href={manualUrl} target="_blank" rel="noreferrer" className="block text-xs font-semibold text-blue-700 dark:text-blue-300">Check reference on Royal Mail ↗</a> : <p className="text-xs text-gray-500">Enter the letters and numbers from your Royal Mail receipt.</p>) : <label className="block text-xs font-semibold">Tracking link (other couriers)<input value={manual.url} onChange={e=>setManual({...manual,url:e.target.value})} placeholder="https://" className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>}
+              <button onClick={dispatch} disabled={dispatching||!manualReady} className="w-full bg-green-700 text-white font-bold py-3 rounded-lg disabled:opacity-50">Save tracking and notify customer</button>
               <button onClick={()=>setManual(null)} className="text-xs font-bold text-gray-500">Close manual postage</button>
             </div>
           ) : (
