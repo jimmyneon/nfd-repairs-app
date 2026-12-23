@@ -156,7 +156,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
 
   const dispatch = async () => {
     if (manual && (!manual.carrier.trim() || !manual.tracking.trim() || !manual.url.startsWith('https://'))) return
-    if (!manual && !window.confirm('Book and pay for the selected courier collection now?')) return
+    if (!manual && !window.confirm(`Book and pay for collection on ${dayLabel(collectDay || collectionDays()[0])}? Deliver to ${info.address}, ${info.town}, ${info.postcode}.`)) return
     setDispatching(true); setMessage(null)
     try {
       const res = await fetch(`/api/jobs/${jobId}/hdmi-dispatch`, {
@@ -191,7 +191,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
     finally{setDispatching(false)}
   }
   const beginManualPostage = async () => {
-    if (!window.confirm('Lock the customer’s current return address before buying postage? Any further address changes must be handled by the workshop.')) return
+    if (!window.confirm('Lock the verified delivery address before buying postage?')) return
     setDispatching(true); setMessage(null)
     try {
       const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lockReturnAddress:true})})
@@ -257,51 +257,71 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </p>
       )}
 
-      <div className="space-y-1">
-        {row('Console', MODEL_LABELS[info.model] || 'PS5')}
-        {row('Inbound', `${info.inbound_service_name || SHIPPING_LABELS[info.shipping] || info.shipping}${info.inbound_service_name !== 'Customer posts it themselves' && info.shipping !== 'self' ? (info.label_sent ? ' — booked' : ' — not booked yet') : ''}`)}
-        {row('Return', info.return_service_name || RETURN_LABELS[info.return_service] || info.return_service)}
-        {row('Paid', `${gbp(info.paid_pence)} of ${gbp(info.total_pence)}`)}
-        {row('Start', info.early_start ? 'Customer asked for repair on arrival' : waitingUntil ? `Wait until ${waitingUntil.toLocaleDateString('en-GB')} (cancellation period)` : 'Cancellation period over — OK to repair')}
-        {row('Testing done', info.testing_completed_at ? new Date(info.testing_completed_at).toLocaleDateString('en-GB') : null)}
-        {info.dispatched_at && info.carrier && row('Dispatched', `${info.carrier} · ${info.carrier_tracking}`)}
-      </div>
-
-      {info.carrier_url && (
-        <a href={info.carrier_url} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
-          <Truck className="h-3.5 w-3.5" /> Carrier tracking
-        </a>
+      {/* What's next */}
+      {!info.cancelled && !info.dispatched_at && (
+        <div className={`rounded-xl p-3 text-sm font-semibold ${balanceDue > 0 && info.testing_completed_at ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200' : 'bg-white text-gray-800 dark:bg-gray-900 dark:text-gray-200'}`}>
+          {!info.testing_completed_at
+            ? 'Complete the guided final testing step — the customer is then emailed to pay any balance.'
+            : balanceDue > 0
+              ? `Waiting for the customer to pay ${gbp(balanceDue)} — they have the link. Do not post until it clears.`
+              : 'Paid in full · ready to send'}
+        </div>
       )}
 
       {/* Return address — where the console goes back to */}
       <div className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-1">
-        <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">Return address</p>
+        <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">Sending to</p>
+        <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
+        {info.address && <p className="text-sm text-gray-700 dark:text-gray-300">{info.address}</p>}
+        <p className="text-sm text-gray-700 dark:text-gray-300">{[info.town, info.postcode].filter(Boolean).join(', ')}</p>
+        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">Verified return address</p>}
+        {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Address locked for postage</p>}
+        <details className="text-xs text-gray-500 pt-1"><summary>Address history and contact details</summary>
         {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">{info.return_address_verification_method==='staff_email_confirmation'?'Staff recorded written email confirmation':'Customer verified by email code'} on {new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p>}
         {info.original_return_address&&<details className="text-xs text-gray-500"><summary>Previous delivery address</summary>{[info.original_return_address.address,info.original_return_address.town,info.original_return_address.postcode].filter(Boolean).join(', ')}</details>}
         {info.return_address_evidence&&<details className="text-xs text-gray-500"><summary>Written authorisation record</summary><p>{info.return_address_evidence}</p><p>Recorded by {info.return_address_verified_by}</p></details>}
         {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Locked for return postage</p>}
-        <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
-        {info.address && <p className="text-sm text-gray-700 dark:text-gray-300">{info.address}</p>}
-        <p className="text-sm text-gray-700 dark:text-gray-300">{[info.town, info.postcode].filter(Boolean).join(', ')}</p>
+
         <div className="pt-1 space-y-0.5">
           {info.phone && <p className="text-xs text-gray-500 dark:text-gray-400">{info.phone}</p>}
           <p className="text-xs text-gray-500 dark:text-gray-400">{info.email}</p>
-        </div>
+        </div></details>
       </div>
 
-      {!info.cancelled&&!info.dispatched_at&&info.testing_completed_at&&!info.return_address_locked_at&&!info.shipments.some(s=>s.direction==='return')&&
-      <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
-        {!addressEdit?<button className="text-sm font-bold text-blue-700 dark:text-blue-300" onClick={()=>setAddressEdit({address:'',town:'',postcode:'',evidence:'',confirmed:false})}>Record customer-confirmed address change</button>:
-        <><h4 className="text-sm font-bold">New delivery address</h4><p className="text-xs text-gray-500">Only use this after receiving written authorisation from the original booking email address ({info.email}). Otherwise use the customer’s verification-code option.</p>
-        {(['address','town','postcode','evidence'] as const).map(k=><label key={k} className="block text-xs font-semibold">{k==='address'?'Street address':k==='town'?'Town or city':k==='postcode'?'UK postcode':'Evidence (reply date, message reference and what was confirmed)'}<input className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800" value={addressEdit[k]} maxLength={k==='evidence'?1000:k==='address'?250:k==='town'?80:9} onChange={e=>setAddressEdit({...addressEdit,[k]:e.target.value})}/></label>)}
-        <label className="flex gap-2 text-xs"><input type="checkbox" checked={addressEdit.confirmed} onChange={e=>setAddressEdit({...addressEdit,confirmed:e.target.checked})}/>I verified the original booking email and the customer’s explicit permission to send the console to this address.</label>
-        <button className="w-full rounded-lg bg-blue-700 text-white p-2 text-sm font-bold disabled:opacity-50" disabled={dispatching||!addressEdit.confirmed||!addressEdit.address.trim()||!addressEdit.town.trim()||!addressEdit.postcode.trim()||addressEdit.evidence.trim().length<12} onClick={saveConfirmedAddress}>Save verified return address</button>
-        <button className="text-xs font-bold" onClick={()=>setAddressEdit(null)}>Cancel</button></>}
-      </section>}
+      {canDispatch && (
+        <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-3">
+          <h4 className="text-base font-bold">Choose how to send it</h4>
+          {manual ? (
+            <div className="space-y-2">
+              <p className="text-sm font-semibold">1. Buy postage using the locked address above.</p>
+              <a href="https://send.royalmail.com/" target="_blank" rel="noreferrer" className="block text-center w-full rounded-lg bg-blue-600 text-white font-bold py-3">Buy Royal Mail postage ↗</a>
+              <p className="text-sm font-semibold">2. Enter the return tracking number.</p>
+              <label className="block text-xs font-semibold">Carrier<input value={manual.carrier} onChange={e=>setManual({...manual,carrier:e.target.value})} className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
+              <label className="block text-xs font-semibold">Tracking number<input value={manual.tracking} onChange={e=>{const tracking=e.target.value;setManual({...manual,tracking,url:/^[A-Z]{2}\d{9}GB$/i.test(tracking.trim())?`https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(tracking.trim())}`:''})}} placeholder="e.g. AB123456789GB" className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
+              {!/^[A-Z]{2}\d{9}GB$/i.test(manual.tracking.trim())&&<label className="block text-xs font-semibold">Tracking link (other couriers)<input value={manual.url} onChange={e=>setManual({...manual,url:e.target.value})} placeholder="https://" className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>}
+              <button onClick={dispatch} disabled={dispatching||!manual.carrier||!manual.tracking||!manual.url.startsWith('https://')} className="w-full bg-green-700 text-white font-bold py-3 rounded-lg disabled:opacity-50">Save tracking and notify customer</button>
+              <button onClick={()=>setManual(null)} className="text-xs font-bold text-gray-500">Close manual postage</button>
+            </div>
+          ) : (
+            <>
+              <button onClick={beginManualPostage} disabled={dispatching} className="w-full rounded-xl bg-blue-600 text-white py-3 font-bold text-sm disabled:opacity-50">Buy postage yourself / Post Office drop-off</button>
+              <p className="text-xs text-gray-500">Locks the confirmed address; enter the tracking number after buying postage.</p>
+              <details className="border rounded-xl p-3 space-y-2">
+                <summary className="font-bold text-sm cursor-pointer">Book courier collection instead</summary>
+                <p className="text-xs text-gray-500">Collection from the workshop: 5A New Street, Lymington, SO41 9BH</p>
+                <p className="text-sm font-semibold">{info.return_service_name||'Chosen courier service'}</p>
+                <label className="flex items-center justify-between gap-2 text-xs font-bold">Collection date<select value={collectDay||collectionDays()[0]} onChange={e=>setCollectDay(e.target.value)} className="rounded-lg border p-2 text-sm dark:bg-gray-800">{collectionDays().map(d=><option key={d} value={d}>{dayLabel(d)}</option>)}</select></label>
+                <button onClick={dispatch} disabled={dispatching} className="w-full rounded-xl bg-blue-600 text-white font-bold py-3 text-sm disabled:opacity-50">{dispatching?'Booking return…':'Book and pay for collection'}</button>
+              </details>
+            </>
+          )}
+        </section>
+      )}
+      {message&&<p role="status" className={`rounded-lg p-2 text-sm font-semibold ${message.ok?'text-green-700 bg-green-50':'text-red-700 bg-red-50'}`}>{message.text}</p>}
       {/* Courier shipments — inbound + return journeys */}
-      {(info.shipments || []).length > 0 && (
+      {(info.shipments || []).some(s=>s.direction==='return') && (
         <div className="space-y-1.5">
-          {info.shipments.map((s) => (
+          {info.shipments.filter(s=>s.direction==='return').map((s) => (
             <div key={s.direction} className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-1">
               <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">
                 {s.direction === 'inbound' ? 'To workshop' : 'Return to customer'}
@@ -338,20 +358,9 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </a>
       )}
 
-      {/* What's next */}
-      {!info.cancelled && !info.dispatched_at && (
-        <div className={`rounded-xl p-3 text-sm font-semibold ${balanceDue > 0 && info.testing_completed_at ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200' : 'bg-white text-gray-800 dark:bg-gray-900 dark:text-gray-200'}`}>
-          {!info.testing_completed_at
-            ? 'Complete the guided final testing step — the customer is then emailed to pay any balance.'
-            : balanceDue > 0
-              ? `Waiting for the customer to pay ${gbp(balanceDue)} — they have the link. Do not post until it clears.`
-              : 'Paid in full and tested — choose return postage below. Nothing is purchased automatically.'}
-        </div>
-      )}
-
       {!info.cancelled && info.testing_completed_at && (
-        <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
-          <h4 className="text-sm font-bold">Return packing sheet</h4>
+        <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+          <summary className="text-sm font-bold cursor-pointer">Print return packing sheet</summary>
           <p className="text-xs text-gray-500 dark:text-gray-400">Review the work actually carried out. Add only information intended for the customer.</p>
           <label className="block text-xs font-semibold">Work carried out
             <textarea maxLength={500} rows={2} value={returnSummary ?? (repairOutcome === 'unrepaired' ? '' : repairType || 'HDMI port replacement')} onChange={e => setReturnSummary(e.target.value)} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800" />
@@ -360,51 +369,42 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
             <textarea maxLength={400} rows={2} value={returnNotes} onChange={e => setReturnNotes(e.target.value)} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800" />
           </label>
           <button type="button" onClick={printReturnSlip} className="w-full rounded-lg bg-gray-900 text-white font-bold py-2 flex justify-center items-center gap-2"><Printer className="h-4 w-4"/> Print return packing sheet</button>
-        </section>
+        </details>
       )}
 
-      {canDispatch && (
-        <div className="space-y-2">
-          <label className="flex items-center justify-between gap-2 text-xs font-bold text-gray-700 dark:text-gray-300">
-            If booking collection, choose day
-            <select
-              value={collectDay || collectionDays()[0]}
-              onChange={(e) => setCollectDay(e.target.value)}
-              className="flex-1 ml-2 px-2 py-1.5 rounded-lg border-2 border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-semibold"
-            >
-              {collectionDays().map((d) => <option key={d} value={d}>{dayLabel(d)}</option>)}
-            </select>
-          </label>
-          <button
-            onClick={dispatch}
-            disabled={dispatching || !!manual}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center space-x-2 disabled:opacity-50"
-          >
-            <Truck className="h-4 w-4" />
-            <span>{dispatching ? 'Booking return…' : `Book courier collection — ${info.return_service_name || 'chosen courier'}`}</span>
-          </button>
-          {manual ? (
-            <div className="space-y-2 bg-white dark:bg-gray-900 rounded-xl p-3">
-              <p className="text-xs font-bold">Use this locked delivery address when buying postage:</p>
-              <p className="text-sm">{info.name}<br/>{info.address}<br/>{info.town}<br/>{info.postcode}</p>
-              {(['carrier', 'tracking', 'url'] as const).map((k) => (
-                <input key={k} value={manual[k]} onChange={(e) => setManual({ ...manual, [k]: e.target.value, ...(k==='tracking' && /^[A-Z]{2}\d{9}GB$/i.test(e.target.value.trim()) ? {url:`https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(e.target.value.trim())}`} : {}) })} placeholder={k === 'carrier' ? 'Carrier (e.g. Royal Mail)' : k === 'tracking' ? 'Tracking number' : 'https:// tracking link'} className="w-full px-3 py-2 rounded-lg border-2 border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm" />
-              ))}
-              <div className="flex space-x-2">
-                <button onClick={dispatch} disabled={dispatching || !manual.carrier || !manual.tracking || !manual.url.startsWith('https://')} className="flex-1 bg-gray-900 text-white font-bold py-2 rounded-lg text-sm disabled:opacity-50">Record manual dispatch</button>
-                <button onClick={() => setManual(null)} className="px-3 py-2 rounded-lg text-sm font-bold bg-gray-200 dark:bg-gray-700">Cancel</button>
-              </div>
-            </div>
-          ) : (
-            <button onClick={beginManualPostage} disabled={dispatching} className="w-full text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
-              Post Office drop-off / buy postage yourself — lock address
-            </button>
-          )}
-        </div>
+      <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2"><summary className="font-bold text-sm cursor-pointer">Change delivery address / authorisation</summary>      {!info.cancelled&&!info.dispatched_at&&info.testing_completed_at&&!info.return_address_locked_at&&!info.shipments.some(s=>s.direction==='return')&&
+      <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+        {!addressEdit?<button className="text-sm font-bold text-blue-700 dark:text-blue-300" onClick={()=>setAddressEdit({address:'',town:'',postcode:'',evidence:'',confirmed:false})}>Record customer-confirmed address change</button>:
+        <><h4 className="text-sm font-bold">New delivery address</h4><p className="text-xs text-gray-500">Only use this after receiving written authorisation from the original booking email address ({info.email}). Otherwise use the customer’s verification-code option.</p>
+        {(['address','town','postcode','evidence'] as const).map(k=><label key={k} className="block text-xs font-semibold">{k==='address'?'Street address':k==='town'?'Town or city':k==='postcode'?'UK postcode':'Evidence (reply date, message reference and what was confirmed)'}<input className="w-full rounded-lg border p-2 text-sm dark:bg-gray-800" value={addressEdit[k]} maxLength={k==='evidence'?1000:k==='address'?250:k==='town'?80:9} onChange={e=>setAddressEdit({...addressEdit,[k]:e.target.value})}/></label>)}
+        <label className="flex gap-2 text-xs"><input type="checkbox" checked={addressEdit.confirmed} onChange={e=>setAddressEdit({...addressEdit,confirmed:e.target.checked})}/>I verified the original booking email and the customer’s explicit permission to send the console to this address.</label>
+        <button className="w-full rounded-lg bg-blue-700 text-white p-2 text-sm font-bold disabled:opacity-50" disabled={dispatching||!addressEdit.confirmed||!addressEdit.address.trim()||!addressEdit.town.trim()||!addressEdit.postcode.trim()||addressEdit.evidence.trim().length<12} onClick={saveConfirmedAddress}>Save verified return address</button>
+        <button className="text-xs font-bold" onClick={()=>setAddressEdit(null)}>Cancel</button></>}
+      </section>}
+</details>
+      {(info.shipments || []).some(s=>s.direction==='inbound')&&<details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+        <summary className="text-sm font-bold cursor-pointer">Inbound tracking and booking details</summary>
+        {info.shipments.filter(s=>s.direction==='inbound').map(s=><div key={s.direction} className="text-sm space-y-1"><p>{s.service_name||s.courier} · {s.status.replace(/_/g,' ')}</p>{s.tracking_number&&<p>{s.tracking_number}</p>}{s.collection_date&&<p>Collection: {s.collection_date}</p>}<div className="flex gap-3">{shipTrackUrl(s)&&<a href={shipTrackUrl(s)!} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300">Track</a>}{s.label_url&&<a href={s.label_url} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300">Label</a>}</div>{s.error&&<p className="text-xs text-red-600">{s.error}</p>}</div>)}
+      <div className="space-y-1">
+        {row('Console', MODEL_LABELS[info.model] || 'PS5')}
+        {row('Inbound', `${info.inbound_service_name || SHIPPING_LABELS[info.shipping] || info.shipping}${info.inbound_service_name !== 'Customer posts it themselves' && info.shipping !== 'self' ? (info.label_sent ? ' — booked' : ' — not booked yet') : ''}`)}
+        {row('Return', info.return_service_name || RETURN_LABELS[info.return_service] || info.return_service)}
+        {row('Paid', `${gbp(info.paid_pence)} of ${gbp(info.total_pence)}`)}
+        {row('Start', info.early_start ? 'Customer asked for repair on arrival' : waitingUntil ? `Wait until ${waitingUntil.toLocaleDateString('en-GB')} (cancellation period)` : 'Cancellation period over — OK to repair')}
+        {row('Testing done', info.testing_completed_at ? new Date(info.testing_completed_at).toLocaleDateString('en-GB') : null)}
+        {info.dispatched_at && info.carrier && row('Dispatched', `${info.carrier} · ${info.carrier_tracking}`)}
+      </div>
+
+      {info.carrier_url && (
+        <a href={info.carrier_url} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
+          <Truck className="h-3.5 w-3.5" /> Carrier tracking
+        </a>
       )}
 
+
+      </details>}
       {/* Refund controls */}
-      <div className="pt-2 border-t-2 border-blue-200 dark:border-blue-800 space-y-3">
+      <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-3"><summary className="text-sm font-bold cursor-pointer">Refund options</summary>
         <div className="flex justify-between text-sm">
           <span className="text-gray-500 dark:text-gray-400">Refundable</span>
           <span className="font-bold text-gray-900 dark:text-gray-100">{gbp(info.refundable_pence)}</span>
@@ -475,15 +475,11 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
             {info.cancelled ? 'Fully refunded — booking cancelled' : 'Nothing to refund yet'}
           </p>
         )}
-      </div>
+      </details>
 
       {info.dispatched_at && <PostalReviewModeration jobId={jobId} />}
 
-      {message && (
-        <p className={`text-xs text-center font-semibold ${message.ok ? 'text-green-600' : 'text-red-600'}`}>
-          {message.text}
-        </p>
-      )}
+
     </div>
   )
 }
