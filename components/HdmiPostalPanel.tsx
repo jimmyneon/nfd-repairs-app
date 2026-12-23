@@ -21,6 +21,7 @@ type BookingInfo = {
   return_address_verified_by?: string | null
   return_address_evidence?: string | null
   original_return_address?: {address:string|null;town:string|null;postcode:string|null}|null
+  return_address_history?: {id:string;address:string;town:string;postcode:string;verified_at:string;verification_method:string;verified_by?:string|null;evidence?:string|null;original_address?:{address:string|null;town:string|null;postcode:string|null}|null}[]
   total_pence: number
   paid_pence: number
   refundable_pence: number
@@ -291,25 +292,45 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </div>
       )}
 
-      {/* Return address — where the console goes back to */}
-      <div className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-1">
-        <p className="text-[10px] font-black uppercase tracking-wide text-gray-400">Sending to</p>
-        <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
-        {info.address && <p className="text-sm text-gray-700 dark:text-gray-300">{info.address}</p>}
-        <p className="text-sm text-gray-700 dark:text-gray-300">{[info.town, info.postcode].filter(Boolean).join(', ')}</p>
-        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">Verified return address</p>}
-        {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Address locked for postage</p>}
-        <details className="text-xs text-gray-500 pt-1"><summary>Address history and contact details</summary>
-        {info.return_address_verified_at&&<p className="text-xs font-bold text-green-700 dark:text-green-400">{info.return_address_verification_method==='staff_email_confirmation'?'Staff recorded written email confirmation':'Customer verified by email code'} on {new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p>}
-        {info.original_return_address&&<details className="text-xs text-gray-500"><summary>Previous delivery address</summary>{[info.original_return_address.address,info.original_return_address.town,info.original_return_address.postcode].filter(Boolean).join(', ')}</details>}
-        {info.return_address_evidence&&<details className="text-xs text-gray-500"><summary>Written authorisation record</summary><p>{info.return_address_evidence}</p><p>Recorded by {info.return_address_verified_by}</p></details>}
-        {info.return_address_locked_at&&<p className="text-xs font-bold text-blue-700 dark:text-blue-300">Locked for return postage</p>}
-
-        <div className="pt-1 space-y-0.5">
-          {info.phone && <p className="text-xs text-gray-500 dark:text-gray-400">{info.phone}</p>}
-          <p className="text-xs text-gray-500 dark:text-gray-400">{info.email}</p>
-        </div></details>
-      </div>
+      {/* Keep the effective return destination separate from any historical addresses. */}
+      <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-3">
+        <div className="rounded-lg border-2 border-green-500 bg-green-50 dark:bg-green-950/30 p-3 space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <p className="text-xs font-bold text-green-800 dark:text-green-300 uppercase">Current return address</p>
+            <span className="text-[10px] font-bold rounded-full bg-green-700 text-white px-2 py-1">USE THIS</span>
+          </div>
+          <p className="text-base font-bold text-gray-900 dark:text-gray-100">{info.name}</p>
+          {info.address&&<p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-line">{info.address}</p>}
+          {info.town&&<p className="text-sm text-gray-800 dark:text-gray-200">{info.town}</p>}
+          <p className="text-lg font-black text-gray-900 dark:text-gray-100">{info.postcode?.toUpperCase()||'Address not entered'}</p>
+          <p className="text-xs font-semibold text-green-800 dark:text-green-300">{info.return_address_verified_at?'Change authorised by customer':'Address supplied at booking'}{info.return_address_locked_at?' · locked for postage':''}</p>
+        </div>
+        {info.original_return_address&&<div className="rounded-lg bg-gray-100 dark:bg-gray-800 p-3 space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <p className="text-xs font-bold text-gray-600 dark:text-gray-300 uppercase">Original booking address</p>
+            <span className="text-[10px] font-bold text-gray-600 dark:text-gray-300 border border-gray-400 rounded-full px-2 py-0.5">NOT FOR RETURN</span>
+          </div>
+          <p className="text-xs text-gray-600 dark:text-gray-300">{[info.original_return_address.address,info.original_return_address.town].filter(Boolean).join(', ')}</p>
+          <p className="text-xs font-bold text-gray-700 dark:text-gray-200">{info.original_return_address.postcode}</p>
+        </div>}
+        {info.return_address_verified_at&&<details className="border-t border-gray-200 dark:border-gray-700 pt-2 text-xs">
+          <summary className="cursor-pointer font-semibold text-gray-600 dark:text-gray-300">Address change history</summary>
+          <ol className="mt-2 space-y-3 border-l-2 border-gray-200 dark:border-gray-700 pl-3">
+            {(info.return_address_history||[]).map((change,index,changes)=><li className="space-y-1" key={change.id}>
+              <p className="font-bold text-gray-900 dark:text-gray-100">{new Date(change.verified_at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}</p>
+              <p className="text-gray-600 dark:text-gray-300">Changed from <b>{change.original_address?.postcode||'previous address'}</b> to <b>{change.postcode}</b>{index===changes.length-1?' · current':''}</p>
+              {index!==changes.length-1&&<p className="text-gray-500">{[change.address,change.town,change.postcode].filter(Boolean).join(', ')}</p>}
+              <p className="text-green-700 dark:text-green-400">{change.verification_method==='staff_email_confirmation'?'Written email authorisation recorded by staff':'Verified with customer email code'}</p>
+              {change.evidence&&<p className="break-words text-gray-600 dark:text-gray-300">{change.evidence}</p>}
+              {change.verified_by&&<p className="text-gray-500">Recorded by {change.verified_by}</p>}
+            </li>)}
+            {!(info.return_address_history||[]).length&&<li className="space-y-1"><p>{new Date(info.return_address_verified_at).toLocaleString('en-GB')}</p><p className="font-semibold">Customer authorisation recorded</p>{info.return_address_evidence&&<p className="break-words">{info.return_address_evidence}</p>}</li>}
+          </ol>
+        </details>}
+        <details className="text-xs text-gray-500"><summary className="cursor-pointer">Customer contact details</summary>
+          {info.phone&&<p className="mt-1">{info.phone}</p>}<p>{info.email}</p>
+        </details>
+      </section>
 
       {canDispatch && (
         <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-3">
