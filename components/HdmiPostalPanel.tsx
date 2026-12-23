@@ -372,7 +372,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </details>
       )}
 
-      <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2"><summary className="font-bold text-sm cursor-pointer">Change delivery address / authorisation</summary>      {!info.cancelled&&!info.dispatched_at&&info.testing_completed_at&&!info.return_address_locked_at&&!info.shipments.some(s=>s.direction==='return')&&
+      {!info.cancelled&&!info.dispatched_at&&info.testing_completed_at&&!info.return_address_locked_at&&!info.shipments.some(s=>s.direction==='return')&&<details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2"><summary className="font-bold text-sm cursor-pointer">Change delivery address / authorisation</summary>
       <section className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
         {!addressEdit?<button className="text-sm font-bold text-blue-700 dark:text-blue-300" onClick={()=>setAddressEdit({address:'',town:'',postcode:'',evidence:'',confirmed:false})}>Record customer-confirmed address change</button>:
         <><h4 className="text-sm font-bold">New delivery address</h4><p className="text-xs text-gray-500">Only use this after receiving written authorisation from the original booking email address ({info.email}). Otherwise use the customer’s verification-code option.</p>
@@ -380,9 +380,9 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         <label className="flex gap-2 text-xs"><input type="checkbox" checked={addressEdit.confirmed} onChange={e=>setAddressEdit({...addressEdit,confirmed:e.target.checked})}/>I verified the original booking email and the customer’s explicit permission to send the console to this address.</label>
         <button className="w-full rounded-lg bg-blue-700 text-white p-2 text-sm font-bold disabled:opacity-50" disabled={dispatching||!addressEdit.confirmed||!addressEdit.address.trim()||!addressEdit.town.trim()||!addressEdit.postcode.trim()||addressEdit.evidence.trim().length<12} onClick={saveConfirmedAddress}>Save verified return address</button>
         <button className="text-xs font-bold" onClick={()=>setAddressEdit(null)}>Cancel</button></>}
-      </section>}
-</details>
-      {(info.shipments || []).some(s=>s.direction==='inbound')&&<details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
+      </section>
+      </details>}
+      <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-2">
         <summary className="text-sm font-bold cursor-pointer">Inbound tracking and booking details</summary>
         {info.shipments.filter(s=>s.direction==='inbound').map(s=><div key={s.direction} className="text-sm space-y-1"><p>{s.service_name||s.courier} · {s.status.replace(/_/g,' ')}</p>{s.tracking_number&&<p>{s.tracking_number}</p>}{s.collection_date&&<p>Collection: {s.collection_date}</p>}<div className="flex gap-3">{shipTrackUrl(s)&&<a href={shipTrackUrl(s)!} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300">Track</a>}{s.label_url&&<a href={s.label_url} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-700 dark:text-blue-300">Label</a>}</div>{s.error&&<p className="text-xs text-red-600">{s.error}</p>}</div>)}
       <div className="space-y-1">
@@ -402,7 +402,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       )}
 
 
-      </details>}
+      </details>
       {/* Refund controls */}
       <details className="bg-white dark:bg-gray-900 rounded-xl p-3 space-y-3"><summary className="text-sm font-bold cursor-pointer">Refund options</summary>
         <div className="flex justify-between text-sm">
