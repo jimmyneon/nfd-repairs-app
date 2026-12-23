@@ -17,6 +17,7 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   READY_TO_COLLECT: 'Ready to Collect',
   IN_STORAGE: 'In Storage',
   COLLECTED: 'Collected',
+  POSTAL_DISPATCHED: 'Dispatched — awaiting delivery',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 }
@@ -38,6 +39,7 @@ export const JOB_STATUS_SHORT_LABELS: Record<JobStatus, string> = {
   READY_TO_COLLECT: 'Collect',
   IN_STORAGE: 'Storage',
   COLLECTED: 'Collected',
+  POSTAL_DISPATCHED: 'Awaiting delivery',
   COMPLETED: 'Done',
   CANCELLED: 'Cancel',
 }
@@ -59,6 +61,7 @@ export const JOB_STATUS_COLORS: Record<JobStatus, string> = {
   READY_TO_COLLECT: 'bg-green-600 text-white !text-white',
   IN_STORAGE: 'bg-amber-700 text-white !text-white',
   COLLECTED: 'bg-green-700 text-white !text-white',
+  POSTAL_DISPATCHED: 'bg-blue-700 text-white !text-white',
   COMPLETED: 'bg-gray-600 text-white !text-white',
   CANCELLED: 'bg-gray-800 text-white !text-white',
 }
@@ -80,6 +83,7 @@ export const JOB_STATUS_BORDER_COLORS: Record<JobStatus, string> = {
   READY_TO_COLLECT: 'border-green-500',
   IN_STORAGE: 'border-amber-700',
   COLLECTED: 'border-green-700',
+  POSTAL_DISPATCHED: 'border-blue-700',
   COMPLETED: 'border-gray-500',
   CANCELLED: 'border-gray-800',
 }
@@ -126,14 +130,14 @@ export const POSTAL_STATUS_OVERRIDES: Partial<Record<JobStatus, string>> = {
   DIAGNOSTIC: 'Inspection underway',
   READY_TO_COLLECT: 'Tested — awaiting balance / return',
   COLLECTED: 'Dispatched',
-  COMPLETED: 'Dispatched',
+  COMPLETED: 'Delivered — completed',
 }
 export const POSTAL_STATUS_SHORT_OVERRIDES: Partial<Record<JobStatus, string>> = {
   AWAITING_DEVICE: 'Posting in',
   DIAGNOSTIC: 'Inspect',
   READY_TO_COLLECT: 'Tested',
   COLLECTED: 'Sent',
-  COMPLETED: 'Sent',
+  COMPLETED: 'Delivered',
 }
 export const jobStatusLabel = (status: JobStatus, source?: string | null, short = false) =>
   source === 'hdmi_repair_uk'

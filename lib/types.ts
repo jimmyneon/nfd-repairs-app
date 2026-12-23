@@ -15,6 +15,7 @@ export type JobStatus =
   | 'READY_TO_COLLECT'
   | 'IN_STORAGE'
   | 'COLLECTED'
+  | 'POSTAL_DISPATCHED'
   | 'COMPLETED'
   | 'CANCELLED'
 

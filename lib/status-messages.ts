@@ -49,9 +49,10 @@ const POSTAL_STATUS_MESSAGES: Partial<Record<string, string>> = {
     'The parts for your repair have arrived — please post your device to us whenever suits you.',
   READY_TO_COLLECT:
     'Your device is ready to return — once any balance is paid we will post it back to you.',
+  POSTAL_DISPATCHED: 'Your return tracking is available. We will keep your repair open until delivery is confirmed.',
   COLLECTED: 'Your device has been dispatched back to you.',
   COMPLETED:
-    'Your device has been dispatched back to you. If you notice any issues, just let us know.',
+    'Your device has been delivered. If you notice any issues, just let us know.',
   IN_STORAGE: 'Your device is being kept safely with us for now.',
 }
 

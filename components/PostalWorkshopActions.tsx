@@ -97,6 +97,7 @@ export default function PostalWorkshopActions({jobId, refreshKey, status, action
       {main(paid ? 'Choose return postage' : 'Awaiting final payment', Truck, onReturn)}
       {!paid && evidence && <p className="text-xs text-gray-500 dark:text-gray-400 px-1">£{((evidence.total - evidence.paid) / 100).toFixed(2)} remaining · Stripe updates automatically</p>}
     </>}
+    {status === 'POSTAL_DISPATCHED' && main('Return tracking — awaiting delivery', Truck, onReturn)}
     {['COLLECTED', 'COMPLETED'].includes(status) && main('View return tracking', Truck, onTracking)}
     {['AWAITING_CUSTOMER', 'DELAYED', 'AWAITING_WORKSHOP', 'PARTS_ARRIVED', 'PARTS_ORDERED'].includes(status) && next && main(next.label, Wrench, () => onStatus(next.status))}
     {status === 'CANCELLED' && main('View cancelled booking', Package, onReturn)}

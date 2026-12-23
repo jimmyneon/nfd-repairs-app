@@ -84,6 +84,7 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [dispatching, setDispatching] = useState(false)
+  const [deliveryEvidence,setDeliveryEvidence]=useState('')
   const [manual, setManual] = useState<{ carrier: string; tracking: string; url: string } | null>(null)
   const [collectDay, setCollectDay] = useState('')
   const [returnSummary, setReturnSummary] = useState<string | null>(null)
@@ -186,6 +187,18 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
       setMessage({ ok: false, text: 'Dispatch failed — check the connection' })
     }
     setDispatching(false)
+  }
+
+  const confirmDelivery = async () => {
+    if(deliveryEvidence.trim().length<10 || !window.confirm('Confirm the customer has received their console? This completes the repair.'))return
+    setDispatching(true);setMessage(null)
+    try{
+      const res=await fetch(`/api/jobs/${jobId}/hdmi-dispatch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmDelivery:true,evidence:deliveryEvidence.trim()})})
+      const data=await res.json()
+      if(!res.ok)throw new Error(data.error||'Delivery not confirmed')
+      setDeliveryEvidence('');await load();onChanged?.();setMessage({ok:true,text:'Delivery confirmed — repair completed.'})
+    }catch(e){setMessage({ok:false,text:e instanceof Error?e.message:'Delivery confirmation failed'})}
+    finally{setDispatching(false)}
   }
 
   const saveConfirmedAddress = async () => {
@@ -406,6 +419,14 @@ export default function HdmiPostalPanel({ jobId, jobStatus, onChanged, repairTyp
         </div>
       )}
 
+      {!info.cancelled && info.dispatched_at && info.shipments.some(s=>s.direction==='return'&&s.status!=='delivered'&&s.status!=='cancelled') && <section className="rounded-xl bg-white dark:bg-gray-900 p-3 space-y-2">
+        <h4 className="font-bold text-sm">Awaiting return delivery</h4>
+        <p className="text-xs text-gray-500">Check the courier tracking. If automatic tracking is unavailable, only confirm once delivery is verified.</p>
+        <details className="space-y-2"><summary className="cursor-pointer text-sm font-bold text-blue-700 dark:text-blue-300">Confirm delivery manually</summary>
+          <label className="text-xs font-semibold block">Delivery evidence (courier confirmation or customer reply)<textarea value={deliveryEvidence} onChange={e=>setDeliveryEvidence(e.target.value)} maxLength={1000} rows={2} className="block w-full rounded-lg border p-2 text-sm dark:bg-gray-800"/></label>
+          <button type="button" disabled={dispatching||deliveryEvidence.trim().length<10} onClick={confirmDelivery} className="w-full rounded-lg bg-green-700 text-white p-3 font-bold disabled:opacity-50">Confirm delivered &amp; complete repair</button>
+        </details>
+      </section>}
       {info.tracking_url && (
         <a href={info.tracking_url} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:underline">
           <ExternalLink className="h-3.5 w-3.5" /> Customer tracking page

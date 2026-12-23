@@ -101,6 +101,9 @@ export function getActionGroup(job: Job): ActionGroup {
   if (job.status === 'PARTS_ARRIVED' && job.device_in_shop) return 'READY_TO_WORK'
   if (job.status === 'RECEIVED' && !job.parts_required && job.device_in_shop) return 'READY_TO_WORK'
   
+  // Postal returns remain active until delivery confirmation.
+  if (job.status === 'POSTAL_DISPATCHED') return 'WAITING'
+
   // WAITING: Blocked by something
   if (job.status === 'AWAITING_CUSTOMER') return 'WAITING'
   if (job.status === 'AWAITING_DEPOSIT') return 'WAITING'

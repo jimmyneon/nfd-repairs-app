@@ -34,6 +34,12 @@ export async function POST(
   if (!booking) return NextResponse.json({ error: 'No HDMI booking for this job' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
+  if (body?.confirmDelivery === true) {
+    if(typeof body.evidence !== 'string' || body.evidence.trim().length < 10 || body.evidence.length > 1000) return NextResponse.json({error:'Record the courier delivery confirmation or customer acknowledgement.'},{status:400})
+    const {data,error}=await supabase.rpc('hdmi_staff_confirm_delivery',{p_booking:booking.id,p_actor:user.email,p_evidence:body.evidence.trim()})
+    if(error||!data)return NextResponse.json({error:'Delivery could not be confirmed. Check the booking and tracking.'},{status:409})
+    return NextResponse.json({delivered:true})
+  }
   if (body?.recordConfirmedAddress === true) {
     const {address,town,postcode,evidence,confirmed}=body
     if(confirmed!==true||![address,town,postcode,evidence].every(x=>typeof x==='string'&&x.trim()))return NextResponse.json({error:'Enter the address and written authorisation evidence'},{status:400})
