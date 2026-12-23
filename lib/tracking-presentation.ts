@@ -40,6 +40,7 @@ export const TRACKING_STAGE_TOOLS: Record<JobStatus, StageTools> = {
   READY_TO_COLLECT: collection,
   IN_STORAGE: collection,
   COLLECTED: finished,
+  POSTAL_DISPATCHED: finished,
   COMPLETED: finished,
   CANCELLED: { ...waiting, newRepair: true },
 }

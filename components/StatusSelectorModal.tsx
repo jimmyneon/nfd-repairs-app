@@ -54,6 +54,7 @@ export default function StatusSelectorModal({
       READY_TO_COLLECT: 'bg-green-600 hover:bg-green-700',
       IN_STORAGE: 'bg-amber-700 hover:bg-amber-800',
       COLLECTED: 'bg-green-700 hover:bg-green-800',
+      POSTAL_DISPATCHED: 'bg-blue-700 hover:bg-blue-800',
       COMPLETED: 'bg-gray-600 hover:bg-gray-700',
       CANCELLED: 'bg-gray-800 hover:bg-gray-900',
       DROPPED_OFF: 'bg-blue-600 hover:bg-blue-700',

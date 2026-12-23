@@ -117,6 +117,7 @@ export async function drainRepairPhotoQueue(force = false) {
   } finally { draining = false }
 }
 export function subscribeRepairPhotoQueue(listener: (event: CustomEvent<{jobId?: string; saved?: boolean}>) => void) {
+  if (typeof window === 'undefined') return () => {}
   const handler = listener as EventListener
   window.addEventListener(PHOTO_QUEUE_EVENT, handler)
   return () => window.removeEventListener(PHOTO_QUEUE_EVENT, handler)
