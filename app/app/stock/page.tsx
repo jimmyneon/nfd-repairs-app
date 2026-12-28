@@ -351,7 +351,7 @@ export default function StockPage() {
         showItems(cached)
         setLoading(false)
       }
-      // The 4pm order-list notification links here with ?order=1.
+      // The afternoon order-list notification links here with ?order=1.
       if (new URLSearchParams(window.location.search).get('order')) setCategory('order')
     } catch { /* corrupt cache — fall back to network */ }
     loadItems()
@@ -374,7 +374,7 @@ export default function StockPage() {
     }
   }, [])
 
-  // Items at or below their reorder level — the order list the 4pm check
+  // Items at or below their reorder level — the order list the afternoon check
   // and the "To order" chip both use. Order-on-demand parts only join it
   // once a job actually needs one (order_needed, set by job matching).
   const lowItems = useMemo(
@@ -905,13 +905,17 @@ export default function StockPage() {
                 {recent.slice(0, 10).map((r, i) => (
                   <div key={i} className="flex items-center justify-between px-3 py-2 text-sm">
                     <span className="text-gray-700 dark:text-gray-300 min-w-0 truncate">
-                      <span className={`font-black ${r.delta > 0 ? 'text-green-600' : r.delta < 0 ? 'text-red-500' : 'text-gray-500'}`}>
-                        {r.delta > 0 ? `+${r.delta}` : r.delta}
-                      </span>{' '}
-                      {r.item || 'unknown item'}
-                      <span className="text-gray-400 dark:text-gray-500 text-xs">
-                        {' '}· {r.action === 'check' ? 'full stock check' : r.action === 'check_partial' ? 'partial stock check' : r.scanned ? 'scan' : r.action === 'create' ? 'new item' : 'adjustment/job'}
-                      </span>
+                      {r.action === 'check' || r.action === 'check_partial' ? (
+                        <span className="font-semibold">{r.action === 'check' ? 'Full' : 'Partial'} stock check completed</span>
+                      ) : <>
+                        <span className={`font-black ${r.delta > 0 ? 'text-green-600' : r.delta < 0 ? 'text-red-500' : 'text-gray-500'}`}>
+                          {r.delta > 0 ? `+${r.delta}` : r.delta}
+                        </span>{' '}
+                        {r.item || 'unknown item'}
+                        <span className="text-gray-400 dark:text-gray-500 text-xs">
+                          {' '}· {r.scanned ? 'scan' : r.action === 'create' ? 'new item' : 'adjustment/job'}
+                        </span>
+                      </>}
                     </span>
                     <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2">{timeAgo(r.at)}</span>
                   </div>

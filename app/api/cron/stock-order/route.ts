@@ -25,10 +25,9 @@ function isMissingNotificationLinkColumn(error: any) {
 /**
  * GET /api/cron/stock-order
  *
- * End-of-day parts order list (4pm via vercel cron). Anything at or below
- * its reorder level lands on the list so the evening supplier order is one
- * notification, not a manual count-through. Runs after the day's jobs have
- * taken their parts, so it reflects what's actually left.
+ * Parts order list (14:00 UTC via Vercel cron, ahead of the supplier cutoff).
+ * Anything at or below its reorder level lands on the list, based on the
+ * stock recorded when the reminder runs.
  */
 export async function GET(request: NextRequest) {
   const authResponse = requireCronSecret(request)

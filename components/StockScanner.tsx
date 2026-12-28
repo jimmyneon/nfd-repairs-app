@@ -126,6 +126,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       if (!pausedRef.current && !absentSinceRef.current) absentSinceRef.current = Date.now()
       if (absentSinceRef.current && Date.now() - absentSinceRef.current >= REARM_MS) {
         lastScanRef.current = { code: '', seenAt: 0 }
+        candidate = { code: '', at: 0 }
       }
     }
 
