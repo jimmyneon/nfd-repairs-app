@@ -93,8 +93,22 @@ export async function POST(request: NextRequest) {
         .eq('id', clientId)
         .maybeSingle()
       if (existingItem) {
-        const { data: bcs } = await supabase.from('stock_barcodes').select('barcode').eq('item_id', clientId)
-        return NextResponse.json({ item: { ...existingItem, barcodes: (bcs || []).map((b: any) => b.barcode) }, duplicate: true })
+        // A previous create may have committed before its barcode links.
+        // Replaying the same UUID must finish those links without moving an
+        // alias owned by another item or adjusting quantity a second time.
+        if (barcodes.length) {
+          const { error: aliasError } = await supabase.from('stock_barcodes').upsert(
+            barcodes.map(barcode => ({ barcode, item_id: clientId })),
+            { onConflict: 'barcode', ignoreDuplicates: true }
+          )
+          if (aliasError) throw aliasError
+        }
+        const { data: bcs, error: bcError } = await supabase.from('stock_barcodes').select('barcode').eq('item_id', clientId)
+        if (bcError) throw bcError
+        const linked = (bcs || []).map((b: any) => b.barcode)
+        const conflicts = barcodes.filter(b => !linked.includes(b))
+        return NextResponse.json({ item: { ...existingItem, barcodes: linked }, duplicate: true,
+          ...(conflicts.length ? { warning: 'Barcode(s) already on another item: ' + conflicts.join(', ') } : {}) })
       }
     }
 
@@ -132,18 +146,16 @@ export async function POST(request: NextRequest) {
     // Barcode conflicts: a code already claimed by another item should not
     // silently move — report it so staff can fix the record deliberately.
     if (barcodes.length > 0) {
-      const { data: existing } = await supabase
-        .from('stock_barcodes')
-        .select('barcode, item_id')
-        .in('barcode', barcodes)
-
-      const claimed = (existing || []).filter((b: any) => b.item_id !== item.id).map((b: any) => b.barcode)
-      const fresh = barcodes.filter((b: string) => !claimed.includes(b))
-      if (fresh.length > 0) {
-        await supabase.from('stock_barcodes').insert(
-          fresh.map((barcode: string) => ({ barcode, item_id: item.id }))
-        )
-      }
+      const { error: aliasError } = await supabase.from('stock_barcodes').upsert(
+        barcodes.map(barcode => ({ barcode, item_id: item.id })),
+        { onConflict: 'barcode', ignoreDuplicates: true }
+      )
+      if (aliasError) throw aliasError
+      const { data: linked, error: linkedError } = await supabase.from('stock_barcodes')
+        .select('barcode').eq('item_id', item.id)
+      if (linkedError) throw linkedError
+      const fresh = (linked || []).map((b: any) => b.barcode)
+      const claimed = barcodes.filter(b => !fresh.includes(b))
 
       await logStockScan(supabase, { barcode: barcodes[0], itemId: item.id, delta: quantity, action: 'create' })
 
