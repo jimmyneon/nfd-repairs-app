@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
 
 const sql = readFileSync('supabase/migrations/20261228113000_atomic_stock_check.sql', 'utf8')
+const categorySql = readFileSync('supabase/migrations/20261228130000_category_stock_checks.sql', 'utf8')
 const a = '00000000-0000-4000-8000-000000000001'
 const b = '00000000-0000-4000-8000-000000000002'
 const check = '00000000-0000-4000-8000-000000000003'
@@ -21,7 +22,7 @@ beforeAll(async () => {
     create role anon; create role authenticated; create role service_role;
     create table public.stock_items (
       id uuid primary key, quantity int not null check(quantity>=0),
-      updated_at timestamptz not null, on_order bool, order_needed bool
+      updated_at timestamptz not null, on_order bool, order_needed bool, category text not null
     );
     create table public.stock_barcodes (barcode text primary key, item_id uuid references public.stock_items(id));
     create table public.stock_scans (
@@ -30,10 +31,11 @@ beforeAll(async () => {
     );
   `)
   await db.exec(sql)
+  await db.exec(categorySql)
 }, 30000)
 beforeEach(async () => {
   await db.exec(`truncate public.stock_scans, public.stock_barcodes, public.stock_items;
-    insert into public.stock_items values ('${a}',3,'${at}',true,true), ('${b}',80,'${at}',false,false);
+    insert into public.stock_items values ('${a}',3,'${at}',true,true,'screen'), ('${b}',80,'${at}',false,false,'battery');
     insert into public.stock_barcodes values ('ABC','${a}');`)
 })
 afterAll(async () => { await db?.close() })
@@ -81,5 +83,25 @@ describe('atomic stocktake migration', () => {
       has_function_privilege('authenticated','public.reconcile_stock_check(uuid,jsonb,boolean)','EXECUTE') can_check,
       has_function_privilege('anon','public.apply_stock_scan(text,uuid,integer,text)','EXECUTE') can_scan`)).rows[0]
     expect(result).toEqual({ can_check: false, can_scan: false })
+  })
+})
+
+describe('category stocktake reconciliation',()=>{
+  const reconcileCategory=async(lines:ReturnType<typeof line>[],full:boolean,category='screen')=>
+    (await db.query<{result:any}>('select public.reconcile_stock_category($1,$2::jsonb,$3,$4) as result',[check,JSON.stringify(lines),full,category])).rows[0].result
+  it('updates only screens, records their own completion marker, and safely retries',async()=>{
+    const result=await reconcileCategory([line(a,8,3)],true)
+    expect(result).toMatchObject({full:true,category:'screen',corrected:1})
+    expect(await reconcileCategory([line(a,8,3)],true)).toEqual(result)
+    expect((await db.query('select quantity from stock_items order by id')).rows).toEqual([{quantity:8},{quantity:80}])
+    expect((await db.query("select check_category,action from stock_scans where operation_id like 'check:%'")).rows).toEqual([{check_category:'screen',action:'check_category'}])
+  })
+  it('rejects mixed scopes and missing lines without changing any inventory',async()=>{
+    expect(await reconcileCategory([line(a,2,3),line(b,1,80)],true)).toMatchObject({conflict:true,conflicts:[b]})
+    expect(await reconcileCategory([line(b,1,80)],true,'screen')).toMatchObject({conflict:true})
+    expect((await db.query('select quantity from stock_items order by id')).rows).toEqual([{quantity:3},{quantity:80}])
+  })
+  it('restricts the new function to the service role',async()=>{
+    expect((await db.query("select has_function_privilege('anon','public.reconcile_stock_category(uuid,jsonb,boolean,text)','EXECUTE') as allowed")).rows).toEqual([{allowed:false}])
   })
 })

@@ -16,9 +16,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid stock check' }, { status: 400 })
   }
   try {
-    const { data, error } = await createServiceClient().rpc('reconcile_stock_check', {
-      p_check_id: body.check_id, p_counts: body.counts, p_full: body.full,
-    })
+    const supabase = createServiceClient()
+    const parameters = { p_check_id: body.check_id, p_counts: body.counts, p_full: body.full }
+    const { data, error } = body.category
+      ? await supabase.rpc('reconcile_stock_category', { ...parameters, p_category: body.category })
+      : await supabase.rpc('reconcile_stock_check', parameters)
     if (error) throw error
     if (data?.busy) return NextResponse.json({ error: 'Stock is being updated. Retry in a moment.' }, { status: 503 })
     if (data?.conflict) {
