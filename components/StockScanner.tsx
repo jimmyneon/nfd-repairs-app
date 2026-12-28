@@ -42,13 +42,17 @@ interface StockScannerProps {
   paused?: boolean
   /** Mode to open in — stock checks open straight into Count. */
   initialMode?: ScanMode
+  /** A stocktake/alias scan must not accidentally become a live in/out scan. */
+  modeLocked?: boolean
+  onModeChange?: (mode: ScanMode) => void
+  describeCode?: (code: string, mode: ScanMode) => string | undefined
   /** Raise above other overlays when scanning from inside the edit panel (also z-50). */
   zIndex?: string
 }
 
 // A barcode counts again once it has been out of view this long — lets you
 // swipe identical boxes through one after another without a fixed wait.
-const REARM_MS = 500
+const REARM_MS = 750
 
 export type ScanMode = 'in' | 'out' | 'count'
 
@@ -57,9 +61,9 @@ export type ScanMode = 'in' | 'out' | 'count'
  * Decodes the 1D formats suppliers print on part packaging (EAN-13, UPC,
  * Code128) plus QR/DataMatrix. Stays open for continuous scanning so a
  * handful of parcels can be scanned back-to-back; the same code is ignored
- * for 3 seconds to stop double-counting from repeated frames.
+ * until it leaves the frame, to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50', purpose = 'stock' }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50', purpose = 'stock', modeLocked = false, onModeChange, describeCode }: StockScannerProps) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
   const [error, setError] = useState('')
@@ -74,6 +78,8 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
   // seenAt refreshes on every frame the code is visible; it only counts again
   // after it has left the frame for REARM_MS.
   const lastScanRef = useRef<{ code: string; seenAt: number }>({ code: '', seenAt: 0 })
+  const absentSinceRef = useRef(0)
+  useEffect(() => { absentSinceRef.current = 0 }, [paused])
   const modeRef = useRef<ScanMode>(initialMode)
   modeRef.current = mode
   const onScanRef = useRef(onScan)
@@ -92,18 +98,20 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
     // so those need the same value on two reads in a row before counting.
     let candidate = { code: '', at: 0 }
     const handleCode = (raw: string, trusted: boolean) => {
-      if (cancelled) return
+      if (cancelled || pausedRef.current) return
       const code = raw.trim()
       if (!code) return
       const now = Date.now()
-      const alreadyCounted = lastScanRef.current.code === code && now - lastScanRef.current.seenAt < REARM_MS
+      const rearmed = absentSinceRef.current !== 0 && now - absentSinceRef.current >= REARM_MS
+      absentSinceRef.current = 0
+      const alreadyCounted = lastScanRef.current.code === code && !rearmed
       if (!trusted && !alreadyCounted) {
         if (candidate.code !== code || now - candidate.at > 800) {
           candidate = { code, at: now }
           return
         }
       }
-      if (lastScanRef.current.code === code && now - lastScanRef.current.seenAt < REARM_MS) {
+      if (alreadyCounted) {
         lastScanRef.current.seenAt = now
         return
       }
@@ -112,6 +120,14 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       try { navigator.vibrate?.(60) } catch { /* optional */ }
       beep()
       onScanRef.current(code, modeRef.current)
+    }
+
+    const noteAbsent = () => {
+      if (!pausedRef.current && !absentSinceRef.current) absentSinceRef.current = Date.now()
+      if (absentSinceRef.current && Date.now() - absentSinceRef.current >= REARM_MS) {
+        lastScanRef.current = { code: '', seenAt: 0 }
+        candidate = { code: '', at: 0 }
+      }
     }
 
     const describeError = (e: any) => {
@@ -167,7 +183,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
           if (formats.includes('ean_13') || formats.includes('code_128')) {
             const detector = new Detector({ formats })
             stream = await openCamera()
-            if (cancelled) return
+            if (cancelled) { stream.getTracks().forEach(t => t.stop()); return }
             video.srcObject = stream
             await video.play()
             setEngine('native')
@@ -177,6 +193,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
                 if (!pausedRef.current && video.readyState >= 2) {
                   const found = await detector.detect(video)
                   if (found?.length) handleCode(found[0].rawValue, CHECK_DIGIT_NATIVE.has(found[0].format))
+                  else noteAbsent()
                 }
               } catch { /* a dropped frame is fine */ }
               frameTimer = setTimeout(loop, 60)
@@ -202,7 +219,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       try {
         if (!stream) {
           stream = await openCamera()
-          if (cancelled) return
+          if (cancelled) { stream.getTracks().forEach(t => t.stop()); return }
           video.srcObject = stream
           await video.play()
         }
@@ -225,7 +242,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             try {
               const result = reader.decodeFromCanvas(canvas)
               handleCode(result.getText(), CHECK_DIGIT_ZXING.has(result.getBarcodeFormat()))
-            } catch { /* nothing in this frame */ }
+            } catch { noteAbsent() }
           }
           frameTimer = setTimeout(loop, 120)
         }
@@ -262,9 +279,19 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
     } catch { setTorchAvailable(false) }
   }
 
+  const changeMode = (next: ScanMode) => {
+    if (modeLocked || next === mode) return
+    modeRef.current = next
+    setMode(next)
+    setLastCode('')
+    onModeChange?.(next)
+  }
+
   const submitManual = () => {
     const code = manual.trim()
-    if (!code) return
+    if (!code || pausedRef.current) return
+    lastScanRef.current = { code, seenAt: Date.now() }
+    absentSinceRef.current = 0
     setLastCode(code)
     setManual('')
     onScan(code, mode)
@@ -275,7 +302,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       {/* Header */}
       <div className="bg-gray-900 p-4 flex items-center justify-between">
         <div>
-          <h2 className="text-white text-lg font-bold">{purpose === 'serial' ? 'Scan console serial number' : 'Scan Barcode'}</h2>
+          <h2 className="text-white text-lg font-bold">{purpose === 'serial' ? 'Scan console serial number' : mode === 'count' ? 'Stock count' : modeLocked ? 'Attach barcode' : 'Scan Barcode'}</h2>
           {engine && (
             <p className={`text-[11px] font-semibold ${engine === 'native' ? 'text-green-400' : 'text-amber-400'}`}>
               {engine === 'native' ? 'Fast scanner (built-in)' : 'Compatibility scanner'}
@@ -313,21 +340,21 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       </div>
 
       {/* In / Out / Count toggle */}
-      {purpose === "stock" && <div className="bg-gray-900 px-4 pb-3 flex gap-2">
+      {purpose === "stock" && !modeLocked && <div className="bg-gray-900 px-4 pb-3 flex gap-2">
         <button
-          onClick={() => setMode('in')}
+          onClick={() => changeMode('in')}
           className={`flex-1 py-2 rounded-xl font-bold text-sm ${mode === 'in' ? 'bg-green-600 text-white' : 'bg-gray-700 text-gray-300'}`}
         >
           Scan IN (+1)
         </button>
         <button
-          onClick={() => setMode('out')}
+          onClick={() => changeMode('out')}
           className={`flex-1 py-2 rounded-xl font-bold text-sm ${mode === 'out' ? 'bg-red-600 text-white' : 'bg-gray-700 text-gray-300'}`}
         >
           Scan OUT (−1)
         </button>
         <button
-          onClick={() => setMode('count')}
+          onClick={() => changeMode('count')}
           className={`flex-1 py-2 rounded-xl font-bold text-sm ${mode === 'count' ? 'bg-indigo-600 text-white' : 'bg-gray-700 text-gray-300'}`}
         >
           Count
@@ -350,12 +377,12 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
 
         {lastCode && (
           <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full text-sm font-bold shadow-lg">
-            {lastCode}
+            {describeCode?.(lastCode, mode) || lastCode}
           </div>
         )}
 
         {/* Multiples: scan one box, tap how many more of the same */}
-        {lastCode && onBulk && !error && (
+        {lastCode && onBulk && !paused && !error && (
           <div className="absolute bottom-4 left-4 right-4 bg-black/70 rounded-2xl p-3">
             <p className="text-white text-xs font-semibold text-center mb-2">
               More of the same box? {mode === 'out' ? 'Take out' : mode === 'count' ? 'Count' : 'Add'} extra:
@@ -374,7 +401,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
               ))}
             </div>
             <p className="text-gray-300 text-[11px] text-center mt-2">
-              or move each box through the frame — it counts as soon as the code leaves view
+              Move each box out of view before scanning the next, or use the buttons above.
             </p>
           </div>
         )}
@@ -420,6 +447,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
           </div>
           <button
             onClick={submitManual}
+            disabled={paused}
             className="px-5 py-3 rounded-xl bg-primary text-white font-bold"
           >
             {purpose === 'serial' ? 'Use serial' : 'Add'}

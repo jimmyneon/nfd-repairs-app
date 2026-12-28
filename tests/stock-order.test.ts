@@ -6,7 +6,7 @@ const root = process.cwd()
 const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf-8')
 
 describe('daily stock order list', () => {
-  it('has a 4pm cron that lists items at or below their reorder level', () => {
+  it('has a 2pm UTC cron ahead of the supplier cutoff that lists items at or below their reorder level', () => {
     const route = read('app/api/cron/stock-order/route.ts')
     const vercel = JSON.parse(read('vercel.json'))
 
@@ -20,7 +20,7 @@ describe('daily stock order list', () => {
     expect(route).toContain('londonDateKey')
 
     const cron = vercel.crons.find((c: any) => c.path === '/api/cron/stock-order')
-    expect(cron?.schedule).toBe('0 16 * * *')
+    expect(cron?.schedule).toBe('0 14 * * *')
   })
 
   it('suggests minimums and order quantities from job + scan usage', () => {

@@ -26,6 +26,26 @@ export async function PATCH(
     const supabase = createServiceClient()
     const update: Record<string, any> = { updated_at: new Date().toISOString() }
 
+    // Adding an alias must never silently steal a barcode from another part.
+    // An attach-only request does not change the quantity observation version.
+    if (body.add_barcode) {
+      const barcode = String(body.add_barcode).trim()
+      if (!barcode) return NextResponse.json({ error: 'Barcode cannot be blank' }, { status: 400 })
+      const { error: bcErr } = await supabase.from('stock_barcodes')
+        .upsert({ barcode, item_id: params.id }, { onConflict: 'barcode', ignoreDuplicates: true })
+      if (bcErr) return NextResponse.json({ error: 'Barcode could not be saved: ' + bcErr.message }, { status: 409 })
+      const { data: owner, error: ownerError } = await supabase.from('stock_barcodes').select('item_id').eq('barcode', barcode).single()
+      if (ownerError || owner?.item_id !== params.id) {
+        return NextResponse.json({ error: 'Barcode already belongs to another item' }, { status: 409 })
+      }
+      if (Object.keys(body).every(k => k === 'add_barcode')) {
+        const { data: item, error: itemError } = await supabase.from('stock_items').select('*').eq('id', params.id).single()
+        const { data: barcodes, error: barcodesError } = await supabase.from('stock_barcodes').select('barcode').eq('item_id', params.id)
+        if (itemError || barcodesError || !item) throw new Error('Could not reload item')
+        return NextResponse.json({ item: { ...item, barcodes: (barcodes || []).map((b: any) => b.barcode) } })
+      }
+    }
+
     if (body.name !== undefined) {
       const name = String(body.name || '').trim()
       if (!name) return NextResponse.json({ error: 'Name cannot be blank' }, { status: 400 })
@@ -87,18 +107,6 @@ export async function PATCH(
 
     if (delta && delta !== 0) {
       await logStockScan(supabase, { itemId: params.id, delta, action: 'adjust' })
-    }
-
-    if (body.add_barcode) {
-      const barcode = String(body.add_barcode).trim()
-      if (barcode) {
-        const { error: bcErr } = await supabase
-          .from('stock_barcodes')
-          .upsert({ barcode, item_id: params.id })
-        if (bcErr) {
-          return NextResponse.json({ error: `Barcode could not be saved: ${bcErr.message}` }, { status: 409 })
-        }
-      }
     }
 
     if (body.remove_barcode) {

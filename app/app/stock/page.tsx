@@ -7,6 +7,7 @@ import Link from 'next/link'
 import StockScanner, { type ScanMode } from '@/components/StockScanner'
 import SlideUpPanel from '@/components/SlideUpPanel'
 import { STOCK_CATEGORIES, type StockItem } from '@/lib/stock'
+import { observeCount, needsRecount, prepareCheck, isCheckSubmission, type StockCount, type CheckSubmission } from '@/lib/stock-check'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,6 +61,7 @@ function timeAgo(iso: string) {
 
 const PENDING_KEY = 'stock_pending_v1'
 const CHECK_KEY = 'stock_check_v1'
+const CHECK_SUBMISSION_KEY = 'stock_check_submission_v1'
 const ITEMS_CACHE_KEY = 'stock_items_cache_v1'
 
 export default function StockPage() {
@@ -77,7 +79,12 @@ export default function StockPage() {
   const [attachBarcodeTo, setAttachBarcodeTo] = useState<string | null>(null)
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null)
   // Stocktake: barcode → counted tally built during Count mode, applied on review.
-  const countSessionRef = useRef<Map<string, number>>(new Map())
+  const countSessionRef = useRef<Map<string, StockCount>>(new Map())
+  const submissionRef = useRef<CheckSubmission | null>(null)
+  const submittingRef = useRef(false)
+  const [submission, setSubmission] = useState<CheckSubmission | null>(null)
+  const [savingCheck, setSavingCheck] = useState(false)
+  const [checkError, setCheckError] = useState('')
   // Bumped whenever countSessionRef changes so the check panel re-renders.
   const [countVersion, setCountVersion] = useState(0)
   const [showStockCheck, setShowStockCheck] = useState(false)
@@ -97,6 +104,37 @@ export default function StockPage() {
   const flash = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ text, kind })
     setTimeout(() => setToast(null), 3500)
+  }
+
+  const persistCheck = () => {
+    try {
+      if (countSessionRef.current.size) localStorage.setItem(CHECK_KEY, JSON.stringify([...countSessionRef.current]))
+      else localStorage.removeItem(CHECK_KEY)
+      return true
+    } catch {
+      setCheckError('This device could not save the draft locally. Keep this page open.')
+      return false
+    }
+  }
+  const updateCount = (id: string, quantity: number | null) => {
+    if (submissionRef.current) return
+    if (quantity === null) countSessionRef.current.delete(id)
+    else {
+      const item = itemsRef.current.find(i => i.id === id)
+      if (!item) return
+      countSessionRef.current.set(id, observeCount(item, quantity, countSessionRef.current.get(id)))
+    }
+    persistCheck()
+    setCountVersion(v => v + 1)
+  }
+  const setPendingSubmission = (value: CheckSubmission | null) => {
+    try {
+      if (value) localStorage.setItem(CHECK_SUBMISSION_KEY, JSON.stringify(value))
+      else localStorage.removeItem(CHECK_SUBMISSION_KEY)
+    } catch { return false }
+    submissionRef.current = value
+    setSubmission(value)
+    return true
   }
 
   // ---- Offline-first scan queue ------------------------------------------
@@ -152,6 +190,9 @@ export default function StockPage() {
       const res = await fetch('/api/stock')
       const data = await res.json().catch(() => ({}))
       if (seq !== loadSeq.current) return
+      // An in-flight queue operation may already be in this response but
+      // still be in the optimistic overlay. Fetch again after it settles.
+      if (flushingRef.current) { scheduleReload(); return }
       if (!res.ok) throw new Error(data.error || `Could not load stock (HTTP ${res.status})`)
       serverItemsRef.current = data.items || []
       setSameDay(data.sameDay === true)
@@ -203,24 +244,48 @@ export default function StockPage() {
               : await fetch('/api/stock/scan', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ item_id: change.itemId, delta: change.delta, barcode: change.barcode }),
+                  body: JSON.stringify({ item_id: change.itemId, delta: change.delta, barcode: change.barcode, operation_id: change.id }),
                 })
         } catch {
           setSyncOffline(true)
           retryTimer.current = setTimeout(flushQueue, 4000)
           return
         }
-        if (res.status >= 500 || res.status === 401) {
+        if (res.status >= 500 || [401, 403, 408, 429].includes(res.status)) {
           setSyncOffline(true)
           retryTimer.current = setTimeout(flushQueue, 4000)
           return
         }
         // 2xx = saved; other 4xx (e.g. item deleted) can never succeed — drop it.
         const data = await res.json().catch(() => ({} as any))
-        if (!res.ok) flash(data.error || 'A change could not be saved', 'err')
-        else if (data.warning) flash(data.warning, 'err')
+        if (!res.ok || data.warning) {
+          const message = data.error || data.warning || 'A change could not be saved'
+          flash(message, 'err')
+          if ((change.kind === 'attach' || change.kind === 'create') && countSessionRef.current.has(change.itemId)) {
+            updateCount(change.itemId, null)
+            setCheckError(message + ' — recount the affected item before saving.')
+          }
+        }
+        if (res.ok && data.item) {
+          const previous = serverItemsRef.current.find(i => i.id === change.itemId)
+          const item: StockItem = { ...previous, ...data.item, barcodes: data.item.barcodes ?? previous?.barcodes ?? [] }
+          serverItemsRef.current = [...serverItemsRef.current.filter(i => i.id !== change.itemId), item]
+          // New catalogue entries created during a count start at zero. Only
+          // adopt the server's version once their creation actually succeeds.
+          const observation = countSessionRef.current.get(item.id)
+          if (change.kind === 'create' && !data.warning && observation && observation.expected === 0 &&
+              !observation.version && item.quantity === 0 && item.updated_at) {
+            countSessionRef.current.set(item.id, { ...observation, version: item.updated_at })
+            persistCheck()
+            setCountVersion(v => v + 1)
+          }
+        }
         pendingRef.current = pendingRef.current.filter(p => p.id !== change.id)
+        // Never let a stale optimistic snapshot jump back after a save.
+        ++loadSeq.current
         persistPending()
+        try { localStorage.setItem(ITEMS_CACHE_KEY, JSON.stringify(serverItemsRef.current)) } catch { /* cache only */ }
+        showItems(serverItemsRef.current)
         setSyncOffline(false)
         synced = true
       }
@@ -236,7 +301,7 @@ export default function StockPage() {
     showItems(serverItemsRef.current)
     flushQueue()
   }
-  const opId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const opId = () => crypto.randomUUID()
 
   /** Record a quantity change locally right now, sync it in the background. */
   const queueChange = (itemId: string, delta: number, barcode?: string) =>
@@ -267,8 +332,18 @@ export default function StockPage() {
       setPendingCount(pendingRef.current.length)
       const savedCheck = JSON.parse(localStorage.getItem(CHECK_KEY) || '[]')
       if (Array.isArray(savedCheck) && savedCheck.length) {
-        countSessionRef.current = new Map(savedCheck)
+        // Older drafts have counts but no version. Keep them visible and
+        // require a recount rather than silently applying an old observation.
+        countSessionRef.current = new Map(savedCheck.map(([id, value]) => [
+          id, typeof value === 'number' ? { counted: value, expected: null, version: null } : value,
+        ]))
         setCountVersion(v => v + 1)
+      }
+      const savedSubmission = JSON.parse(localStorage.getItem(CHECK_SUBMISSION_KEY) || 'null')
+      if (isCheckSubmission(savedSubmission)) {
+        submissionRef.current = savedSubmission
+        setSubmission(savedSubmission)
+        setShowStockCheck(true)
       }
       const cached = JSON.parse(localStorage.getItem(ITEMS_CACHE_KEY) || 'null')
       if (Array.isArray(cached)) {
@@ -276,7 +351,7 @@ export default function StockPage() {
         showItems(cached)
         setLoading(false)
       }
-      // The 4pm order-list notification links here with ?order=1.
+      // The afternoon order-list notification links here with ?order=1.
       if (new URLSearchParams(window.location.search).get('order')) setCategory('order')
     } catch { /* corrupt cache — fall back to network */ }
     loadItems()
@@ -299,7 +374,7 @@ export default function StockPage() {
     }
   }, [])
 
-  // Items at or below their reorder level — the order list the 4pm check
+  // Items at or below their reorder level — the order list the afternoon check
   // and the "To order" chip both use. Order-on-demand parts only join it
   // once a job actually needs one (order_needed, set by job matching).
   const lowItems = useMemo(
@@ -337,29 +412,66 @@ export default function StockPage() {
     return { units: sum(), screen: sum('screen'), battery: sum('battery'), other: sum('other') }
   }, [items])
 
-  // An in-progress check lives on the phone — closing the app (or Android
-  // killing it in the background) must not throw the count away.
-  useEffect(() => {
-    try {
-      if (countSessionRef.current.size) localStorage.setItem(CHECK_KEY, JSON.stringify([...countSessionRef.current]))
-      else localStorage.removeItem(CHECK_KEY)
-    } catch { /* ignore */ }
-  }, [countVersion])
-
-  const checkInProgress = countVersion >= 0 && countSessionRef.current.size > 0
+  const checkInProgress = Boolean(submission) || (countVersion >= 0 && countSessionRef.current.size > 0)
 
   const startStockCheck = () => setShowStockCheck(true)
 
-  const finishStockCheck = (changes: { itemId: string; delta: number }[]) => {
-    for (const c of changes) if (c.delta !== 0) queueChange(c.itemId, c.delta)
-    countSessionRef.current = new Map()
-    setCountVersion(v => v + 1)
-    setShowStockCheck(false)
-    setLastCheckAt(new Date().toISOString())
-    fetch('/api/stock/check', { method: 'POST' }).catch(() => { /* stamp is best-effort */ })
-    flash(changes.length
-      ? `Stock check saved — ${changes.length} item${changes.length === 1 ? '' : 's'} corrected`
-      : 'Stock check done — everything matched')
+  const finishStockCheck = async (zeroUnchecked = false) => {
+    if (submittingRef.current) return
+    if (pendingRef.current.length || flushingRef.current) {
+      setCheckError('Wait for pending stock changes to sync before saving the check.')
+      return
+    }
+    let request = submissionRef.current
+    if (!request) {
+      const review = prepareCheck(itemsRef.current, countSessionRef.current, zeroUnchecked)
+      if (review.conflicts.length || !review.counts.length) {
+        setCheckError('Review any changed or missing stock lines and recount them first.')
+        return
+      }
+      const description = review.full ? 'full stock check' : 'partial stock check'
+      if (!window.confirm(`Save this ${description}? ${review.counts.length} lines reviewed, ${review.corrected} quantities to correct. Unchecked lines are not changed unless explicitly marked zero.`)) return
+      request = { check_id: crypto.randomUUID(), full: review.full, counts: review.counts }
+      if (!setPendingSubmission(request)) {
+        setCheckError('This device could not safely store the save request. No counts have been submitted.')
+        return
+      }
+    }
+    submittingRef.current = true
+    setSavingCheck(true)
+    setCheckError('')
+    try {
+      const res = await fetch('/api/stock/check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 409 || res.status === 400) {
+        // No writes occurred. Preserve observations and refresh the stock
+        // versions; a changed line must be reset and physically recounted.
+        if (!setPendingSubmission(null)) throw new Error('Could not clear the saved request on this device')
+        setCheckError(data.error || 'Stock changed during the count. Recount the affected lines.')
+        await loadItems()
+        return
+      }
+      if (!res.ok || data.check_id !== request.check_id || !data.checked_at ||
+          typeof data.corrected !== 'number' || typeof data.full !== 'boolean') {
+        throw new Error(data.error || 'No confirmed save receipt. Retry to check whether it was saved.')
+      }
+      // An acknowledged receipt is the only way a submitted draft is cleared.
+      countSessionRef.current = new Map()
+      persistCheck()
+      setCountVersion(v => v + 1)
+      if (!setPendingSubmission(null)) throw new Error('Saved on server, but this device could not clear the receipt. Retry to confirm.')
+      if (data.full) setLastCheckAt(data.checked_at)
+      setShowStockCheck(false)
+      flash(`${data.full ? 'Full' : 'Partial'} stock check saved — ${data.corrected} corrected`)
+      await loadItems()
+    } catch (error: any) {
+      setCheckError(error.message || 'Could not confirm the save. Retry; your counts are retained.')
+    } finally {
+      submittingRef.current = false
+      setSavingCheck(false)
+    }
   }
 
   /** "+5 more of the same" from the scanner — one queued change, not five. */
@@ -371,9 +483,8 @@ export default function StockPage() {
       return
     }
     if (mode === 'count') {
-      const counted = (countSessionRef.current.get(found.id) ?? 0) + extra
-      countSessionRef.current.set(found.id, counted)
-      setCountVersion(v => v + 1)
+      const counted = (countSessionRef.current.get(found.id)?.counted ?? 0) + extra
+      updateCount(found.id, counted)
       flash(`${found.name}: counted ${counted}`)
       return
     }
@@ -390,7 +501,8 @@ export default function StockPage() {
   const handleScan = async (barcode: string, mode: ScanMode) => {
     // Count mode: stocktake — tally locally, nothing is written until the
     // review is confirmed. Lookup happens against the loaded items, no API.
-    if (mode === 'count') {
+    if (mode === 'count' && !attachBarcodeTo) {
+      if (submissionRef.current) return
       const found = itemsRef.current.find(i => i.barcodes.includes(barcode))
       if (!found) {
         if (pendingBarcode) {
@@ -400,9 +512,8 @@ export default function StockPage() {
         setPendingBarcode(barcode)
         return
       }
-      const counted = (countSessionRef.current.get(found.id) ?? 0) + 1
-      countSessionRef.current.set(found.id, counted)
-      setCountVersion(v => v + 1)
+      const counted = (countSessionRef.current.get(found.id)?.counted ?? 0) + 1
+      updateCount(found.id, counted)
       flash(`${found.name}: counted ${counted}`)
       return
     }
@@ -585,7 +696,7 @@ export default function StockPage() {
               onClick={startStockCheck}
               className="w-full mb-3 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-bold text-sm"
             >
-              Stock check in progress — {countSessionRef.current.size} of {items.length} checked · Resume
+              {submission ? 'Stock check awaiting save confirmation' : `Stock check in progress — ${countSessionRef.current.size} of ${items.length} counted`} · Resume
             </button>
           )}
 
@@ -794,13 +905,17 @@ export default function StockPage() {
                 {recent.slice(0, 10).map((r, i) => (
                   <div key={i} className="flex items-center justify-between px-3 py-2 text-sm">
                     <span className="text-gray-700 dark:text-gray-300 min-w-0 truncate">
-                      <span className={`font-black ${r.delta > 0 ? 'text-green-600' : r.delta < 0 ? 'text-red-500' : 'text-gray-500'}`}>
-                        {r.delta > 0 ? `+${r.delta}` : r.delta}
-                      </span>{' '}
-                      {r.item || 'unknown item'}
-                      <span className="text-gray-400 dark:text-gray-500 text-xs">
-                        {' '}· {r.action === 'check' ? 'stock check' : r.scanned ? 'scan' : r.action === 'create' ? 'new item' : 'job/manual'}
-                      </span>
+                      {r.action === 'check' || r.action === 'check_partial' ? (
+                        <span className="font-semibold">{r.action === 'check' ? 'Full' : 'Partial'} stock check completed</span>
+                      ) : <>
+                        <span className={`font-black ${r.delta > 0 ? 'text-green-600' : r.delta < 0 ? 'text-red-500' : 'text-gray-500'}`}>
+                          {r.delta > 0 ? `+${r.delta}` : r.delta}
+                        </span>{' '}
+                        {r.item || 'unknown item'}
+                        <span className="text-gray-400 dark:text-gray-500 text-xs">
+                          {' '}· {r.scanned ? 'scan' : r.action === 'create' ? 'new item' : 'adjustment/job'}
+                        </span>
+                      </>}
                     </span>
                     <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2">{timeAgo(r.at)}</span>
                   </div>
@@ -817,11 +932,18 @@ export default function StockPage() {
           onClose={() => {
             setShowScanner(false)
             setAttachBarcodeTo(null)
-            if (scannerMode === 'count' || countSessionRef.current.size > 0) setShowStockCheck(true)
+            if (!attachBarcodeTo && (scannerMode === 'count' || countSessionRef.current.size > 0)) setShowStockCheck(true)
           }}
           onScan={handleScan}
-          onBulk={handleBulk}
+          onBulk={attachBarcodeTo ? undefined : handleBulk}
           initialMode={scannerMode}
+          modeLocked={Boolean(attachBarcodeTo) || scannerMode === 'count'}
+          onModeChange={setScannerMode}
+          describeCode={(code, mode) => {
+            const item = itemsRef.current.find(i => i.barcodes.includes(code))
+            if (!item) return undefined
+            return mode === 'count' ? `${item.name}: counted ${countSessionRef.current.get(item.id)?.counted ?? 0}` : `${item.name}: ${item.quantity} in stock`
+          }}
           paused={Boolean(pendingBarcode) || showStockCheck}
           zIndex={attachBarcodeTo ? 'z-[60]' : 'z-50'}
         />
@@ -834,22 +956,20 @@ export default function StockPage() {
           items={items}
           onClose={() => { setPendingBarcode(null); setShowAddItem(false) }}
           onCreate={(draft) => {
-            const item = queueCreate(draft)
-            // New item found mid-check: it's on the shelf, so it's counted.
-            if (scannerMode === 'count' || countSessionRef.current.size > 0) {
-              countSessionRef.current.set(item.id, item.quantity)
-              setCountVersion(v => v + 1)
-            }
+            const counting = scannerMode === 'count' && showScanner
+            // Register an unknown catalogue line at zero; the actual shelf
+            // quantity must still go through the confirmed reconciliation.
+            const item = queueCreate(counting ? { ...draft, quantity: 0 } : draft)
+            if (counting) updateCount(item.id, draft.quantity)
             setPendingBarcode(null)
             setShowAddItem(false)
-            flash(`${item.name} added — qty ${item.quantity}`)
+            flash(counting ? `${item.name}: counted ${draft.quantity}; catalogue entry added` : `${item.name} added — qty ${item.quantity}`)
           }}
           onAttach={(target, code) => {
             queueAttach(target.id, code)
             // In Count mode the scan that opened this form was one box.
             if (scannerMode === 'count' && showScanner) {
-              countSessionRef.current.set(target.id, (countSessionRef.current.get(target.id) ?? 0) + 1)
-              setCountVersion(v => v + 1)
+              updateCount(target.id, (countSessionRef.current.get(target.id)?.counted ?? 0) + 1)
             }
             setPendingBarcode(null)
             setShowAddItem(false)
@@ -876,6 +996,7 @@ export default function StockPage() {
           onScanRequested={() => {
             // Attach another barcode to this item by scanning it
             setAttachBarcodeTo(editItem.id)
+            setScannerMode('in')
             setShowScanner(true)
           }}
         />
@@ -887,11 +1008,11 @@ export default function StockPage() {
           items={items}
           counted={countSessionRef.current}
           version={countVersion}
-          onSetCount={(id, n) => {
-            if (n === null) countSessionRef.current.delete(id)
-            else countSessionRef.current.set(id, Math.max(0, n))
-            setCountVersion(v => v + 1)
-          }}
+          onSetCount={updateCount}
+          pendingCount={pendingCount}
+          submission={submission}
+          saving={savingCheck}
+          error={checkError}
           onScanToCount={() => {
             setShowStockCheck(false)
             setScannerMode('count')
@@ -904,8 +1025,11 @@ export default function StockPage() {
             setEditItem(item)
           }}
           onDiscard={() => {
+            if (submissionRef.current || !window.confirm('Discard the unsaved physical counts? Catalogue entries already added are kept.')) return
             countSessionRef.current = new Map()
+            persistCheck()
             setCountVersion(v => v + 1)
+            setCheckError('')
             setShowStockCheck(false)
           }}
           onClose={() => setShowStockCheck(false)}
@@ -1588,149 +1712,133 @@ function EditItemPanel({ item, items, usage, onClose, onSaved, onError, onScanRe
 /*  Stock check — go down the list ticking/correcting, or scan to count */
 /* ------------------------------------------------------------------ */
 
-function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, onSave, onEdit, onDiscard, onClose }: {
+function StockCheckPanel({ items, counted, version, onSetCount, onScanToCount, onSave, onEdit, onDiscard, onClose, pendingCount, submission, saving, error }: {
   items: StockItem[]
-  counted: Map<string, number>
-  /** Re-render trigger — counted is a mutable map owned by the page. */
+  counted: Map<string, StockCount>
   version: number
   onSetCount: (itemId: string, n: number | null) => void
   onScanToCount: () => void
-  onSave: (changes: { itemId: string; delta: number }[]) => void
+  onSave: (zeroUnchecked?: boolean) => void
   onEdit: (item: StockItem) => void
   onDiscard: () => void
   onClose: () => void
+  pendingCount: number
+  submission: CheckSubmission | null
+  saving: boolean
+  error: string
 }) {
-  const [zeroUnchecked, setZeroUnchecked] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'unchecked' | 'differences'>('all')
+  const [search, setSearch] = useState('')
   void version
-
-  const sorted = [...items].sort((a, b) =>
-    STOCK_CATEGORIES.indexOf(a.category as any) - STOCK_CATEGORIES.indexOf(b.category as any) || a.name.localeCompare(b.name))
   const checked = items.filter(i => counted.has(i.id))
   const unchecked = items.filter(i => !counted.has(i.id))
   const uncheckedWithStock = unchecked.filter(i => i.quantity > 0)
-  const changes = [
-    ...checked.filter(i => counted.get(i.id) !== i.quantity).map(i => ({ itemId: i.id, delta: counted.get(i.id)! - i.quantity })),
-    ...(zeroUnchecked ? uncheckedWithStock.map(i => ({ itemId: i.id, delta: -i.quantity })) : []),
-  ]
+  const stale = new Set(checked.filter(i => needsRecount(i, counted.get(i.id)!)).map(i => i.id))
+  const missing = [...counted.keys()].filter(id => !items.some(i => i.id === id))
+  const review = prepareCheck(items, counted, false)
   const pct = items.length ? Math.round((checked.length / items.length) * 100) : 0
+  const discrepancy = (i: StockItem) => stale.has(i.id) || (counted.has(i.id) && counted.get(i.id)!.counted !== i.quantity)
+  const sorted = [...items].filter(i =>
+    (filter === 'all' || (filter === 'unchecked' ? !counted.has(i.id) : discrepancy(i))) &&
+    `${i.name} ${i.barcodes.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())
+  ).sort((a, b) =>
+    STOCK_CATEGORIES.indexOf(a.category as any) - STOCK_CATEGORIES.indexOf(b.category as any) || a.name.localeCompare(b.name))
 
   return (
     <SlideUpPanel isOpen={true} onClose={onClose} title="Stock check" minHeight="85vh">
       <div className="space-y-4">
+        {error && <p role="alert" className="rounded-xl bg-amber-50 dark:bg-amber-900/30 p-3 text-sm font-semibold text-amber-800 dark:text-amber-200">{error}</p>}
+        {submission ? (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-700 dark:text-gray-200">Your {submission.full ? 'full' : 'partial'} check of {submission.counts.length} lines is awaiting a confirmed save. Retrying cannot apply the same check twice.</p>
+            <button onClick={() => onSave()} disabled={saving || pendingCount>0} className="w-full h-12 bg-primary text-white rounded-xl font-bold disabled:opacity-50">
+              {saving ? 'Confirming save…' : 'Retry / confirm save'}
+            </button>
+          </div>
+        ) : <>
         <div>
           <div className="flex items-center justify-between text-sm font-bold text-gray-700 dark:text-gray-200 mb-1">
-            <span>{checked.length} of {items.length} checked</span>
-            <span className="text-gray-400">{pct}%</span>
+            <span>{checked.length} of {items.length} counted</span>
+            <span>{pct}%</span>
           </div>
           <div className="h-2 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
             <div className="h-full bg-indigo-600 transition-all" style={{ width: `${pct}%` }} />
           </div>
+          <p className="mt-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
+            {[...counted.values()].reduce((sum, c) => sum+c.counted, 0)} units counted · {review.corrected} corrections · {unchecked.length} uncounted
+          </p>
         </div>
-
-        <div className="flex gap-2">
-          <button
-            onClick={onScanToCount}
-            className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-bold text-sm flex items-center justify-center gap-2"
-          >
-            <ScanBarcode className="h-4 w-4" />
-            Scan to count
-          </button>
-          <button
-            onClick={() => unchecked.forEach(i => onSetCount(i.id, i.quantity))}
-            disabled={unchecked.length === 0}
-            className="flex-1 py-3 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-white font-bold text-sm disabled:opacity-40"
-          >
-            Rest are correct
-          </button>
-        </div>
-
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Tap the number if the shelf matches, or −/+ to set what's actually there. Tap a name to rename, fix barcodes, merge or delete.
+          Count available shelf stock only, not parts already allocated to a repair. Scan each box or enter the actual quantity below. Nothing changes in stock until you confirm the reconciliation; new catalogue entries are saved separately at zero.
         </p>
-
+        <div className="flex gap-2">
+          <button onClick={onScanToCount} className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-bold text-sm flex items-center justify-center gap-2">
+            <ScanBarcode className="h-4 w-4" /> Scan to count
+          </button>
+          <button
+            onClick={() => {
+              if (window.confirm(`Have you physically checked all ${unchecked.length} remaining lines and confirmed their recorded quantities?`)) {
+                unchecked.forEach(i => onSetCount(i.id, i.quantity))
+              }
+            }}
+            disabled={!unchecked.length}
+            className="flex-1 py-3 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-white font-bold text-sm disabled:opacity-40"
+          >Confirm rest match</button>
+        </div>
+        <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Find a part or barcode" aria-label="Find a stock line" className="w-full rounded-xl border dark:bg-gray-800 dark:border-gray-700 px-3 py-2 text-sm" />
+        <div className="flex gap-2">
+          {(['all','unchecked','differences'] as const).map(v => <button key={v} onClick={() => setFilter(v)} className={`flex-1 rounded-lg py-2 text-xs font-bold ${filter===v?'bg-indigo-600 text-white':'bg-gray-100 dark:bg-gray-700'}`}>{v==='all'?'All':v==='unchecked'?'Uncounted':'Differences'}</button>)}
+        </div>
+        {missing.length > 0 && <div className="rounded-xl bg-amber-50 dark:bg-amber-900/30 p-3 text-sm">
+          {missing.length} counted line(s) are no longer in the catalogue.
+          <button onClick={() => missing.forEach(id => onSetCount(id, null))} className="ml-2 font-bold underline">Remove obsolete counts</button>
+        </div>}
         <div className="space-y-2">
           {sorted.map(i => {
-            const isChecked = counted.has(i.id)
-            const value = isChecked ? counted.get(i.id)! : i.quantity
-            const diff = value - i.quantity
+            const observation = counted.get(i.id)
+            const value = observation?.counted
+            const diff = value === undefined ? 0 : value-i.quantity
+            const changed = stale.has(i.id)
             return (
-              <div
-                key={i.id}
-                className={`flex items-center gap-2 rounded-xl px-3 py-2 border ${
-                  !isChecked
-                    ? 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'
-                    : diff === 0
-                      ? 'border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20'
-                      : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20'
-                }`}
-              >
-                <button className="flex-1 min-w-0 text-left" onClick={() => onEdit(i)} aria-label={`Edit ${i.name}`}>
-                  <p className="font-bold text-sm text-gray-900 dark:text-white truncate">
-                    {i.name} <Pencil className="inline h-3 w-3 text-gray-400 -mt-0.5" />
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    on record {i.quantity}
-                    {isChecked && diff !== 0 && (
-                      <span className="font-bold text-amber-700 dark:text-amber-400"> · {diff > 0 ? `+${diff}` : diff}</span>
-                    )}
-                  </p>
-                </button>
-                <button
-                  onClick={() => onSetCount(i.id, value - 1)}
-                  disabled={value === 0}
-                  className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center disabled:opacity-40"
-                  aria-label={`Fewer ${i.name}`}
-                >
-                  <Minus className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={() => onSetCount(i.id, isChecked ? null : i.quantity)}
-                  className={`min-w-[3.25rem] h-9 px-2 rounded-lg font-black flex items-center justify-center gap-1 ${
-                    isChecked ? 'bg-green-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'
-                  }`}
-                  aria-label={isChecked ? `Uncheck ${i.name}` : `Confirm ${i.name}`}
-                >
-                  {isChecked ? <Check className="h-4 w-4" /> : null}
-                  {value}
-                </button>
-                <button
-                  onClick={() => onSetCount(i.id, value + 1)}
-                  className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 flex items-center justify-center"
-                  aria-label={`More ${i.name}`}
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
+              <div key={i.id} className={`rounded-xl px-3 py-2 border ${!observation?'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800':changed || diff!==0?'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20':'border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20'}`}>
+                <div className="flex items-center gap-2">
+                  <button className="flex-1 min-w-0 text-left" onClick={() => onEdit(i)} aria-label={`Edit ${i.name}`}>
+                    <p className="font-bold text-sm text-gray-900 dark:text-white truncate">{i.name} <Pencil className="inline h-3 w-3 text-gray-400" /></p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">On record {i.quantity}{!i.barcodes.length ? ' · No barcode' : ''}{observation && diff!==0 && <span className="font-bold text-amber-700 dark:text-amber-400"> · {diff>0?'+':''}{diff}</span>}</p>
+                  </button>
+                  {changed ? <button onClick={() => onSetCount(i.id,null)} className="rounded-lg px-3 py-2 text-xs font-bold bg-amber-200 text-amber-900">Recount</button> : <>
+                  <button onClick={() => onSetCount(i.id,(value ?? 0)-1)} disabled={!value} aria-label={`Fewer ${i.name}`} className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center disabled:opacity-40"><Minus className="h-4 w-4" /></button>
+                  <input aria-label={`Actual count for ${i.name}`} inputMode="numeric" type="text" value={value ?? ''} placeholder="—" onChange={e => {
+                    const raw=e.target.value
+                    if (raw==='') onSetCount(i.id,null)
+                    else if (/^\d+$/.test(raw) && Number(raw)<=2147483647) onSetCount(i.id,Number(raw))
+                  }} className="w-14 h-9 text-center rounded-lg border border-gray-200 dark:border-gray-600 dark:bg-gray-800 font-bold" />
+                  <button onClick={() => onSetCount(i.id,(value ?? 0)+1)} aria-label={`More ${i.name}`} className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center"><Plus className="h-4 w-4" /></button>
+                  <button aria-label={observation?`Clear count for ${i.name}`:`Confirm recorded quantity for ${i.name}`} onClick={() => onSetCount(i.id,observation?null:i.quantity)} className="rounded-lg p-2 bg-gray-100 dark:bg-gray-700">{observation?<X className="h-4 w-4" />:<Check className="h-4 w-4" />}</button>
+                  </>}
+                </div>
+                {changed && <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">Counted {value} · stock changed or draft needs rechecking. Tap Recount and count it again.</p>}
               </div>
             )
           })}
+          {!sorted.length && <p className="text-sm text-gray-500 text-center py-4">No matching stock lines.</p>}
         </div>
-
-        {uncheckedWithStock.length > 0 && (
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
-            <input
-              type="checkbox"
-              checked={zeroUnchecked}
-              onChange={(e) => setZeroUnchecked(e.target.checked)}
-              className="w-5 h-5 rounded"
-            />
-            {uncheckedWithStock.length} not checked — set {uncheckedWithStock.length === 1 ? 'it' : 'them'} to 0 (all gone)
-          </label>
+        {unchecked.length>0 && (
+          <button type="button" onClick={() => {
+            if (window.confirm(`Confirm ALL ${unchecked.length} remaining lines are physically absent? ${uncheckedWithStock.length} currently show stock, including any uncoded parts. This records zero in the draft for each remaining line.`)) {
+              unchecked.forEach(i => onSetCount(i.id, 0))
+            }
+          }} className="w-full py-3 rounded-xl text-sm font-bold border border-amber-300 text-amber-800 dark:text-amber-200">
+            Count all remaining {unchecked.length} lines as zero
+            {uncheckedWithStock.length>0 && <span className="block text-xs font-normal mt-1">{uncheckedWithStock.length} currently show stock. Check parts without barcodes first.</span>}
+          </button>
         )}
-
-        <button
-          onClick={() => onSave(changes)}
-          disabled={checked.length === 0 && !zeroUnchecked}
-          className="w-full h-12 bg-primary text-white rounded-xl font-bold disabled:opacity-50"
-        >
-          {changes.length === 0 ? 'Finish check — all correct' : `Finish check — ${changes.length} correction${changes.length === 1 ? '' : 's'}`}
+        {pendingCount > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">Waiting for {pendingCount} pending stock changes to sync before saving.</p>}
+        <button onClick={() => onSave()} disabled={saving || pendingCount>0 || review.counts.length===0 || review.conflicts.length>0} className="w-full h-12 bg-primary text-white rounded-xl font-bold disabled:opacity-50">
+          Save {review.full?'full':'partial'} check — {review.corrected} correction{review.corrected===1?'':'s'}
         </button>
-
-        <button
-          onClick={onDiscard}
-          className="w-full h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold text-sm"
-        >
-          Discard check
-        </button>
+        <button onClick={onDiscard} className="w-full h-11 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold text-sm">Discard unsaved count</button>
+        </>}
       </div>
     </SlideUpPanel>
   )
