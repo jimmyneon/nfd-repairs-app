@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { observeCount, needsRecount, prepareCheck, isCheckSubmission } from '@/lib/stock-check'
+import { observeCount, needsRecount, prepareCheck, prepareScopedCheck, isCheckSubmission } from '@/lib/stock-check'
+
+import { suggestStockMatches } from '@/lib/stock-barcode-match'
 
 const first = { id: '00000000-0000-4000-8000-000000000001', quantity: 3, updated_at: '2026-12-28T10:00:00.000Z' }
 const second = { id: '00000000-0000-4000-8000-000000000002', quantity: 5, updated_at: first.updated_at }
@@ -41,5 +43,33 @@ describe('stock check review', () => {
     expect(isCheckSubmission({ ...payload, counts: [{ ...counts[0], counted: 1.5 }] })).toBe(false)
     expect(isCheckSubmission({ ...payload, counts: [] })).toBe(false)
     expect(isCheckSubmission({ ...payload, check_id: 'not-a-uuid' })).toBe(false)
+  })
+})
+
+describe('category stocktakes and matching', () => {
+  const screen={...first,category:'screen'}
+  const battery={...second,category:'battery'}
+  const baseline=new Map([[screen.id,observeCount(screen,0)],[battery.id,observeCount(battery,0)]])
+  it('reconciles only the chosen category and never zeroes batteries in a screen count',()=>{
+    expect(prepareScopedCheck([screen,battery],new Map(), 'screen',true,baseline)).toMatchObject({
+      full:true,counts:[{item_id:screen.id,counted:0,expected:3}],corrected:1,conflicts:[]
+    })
+    expect(prepareScopedCheck([screen,battery],new Map(), 'screen',false,baseline).counts).toEqual([])
+    expect(prepareScopedCheck([screen,battery],new Map([[battery.id,observeCount(battery,1)]]),'screen',true,baseline).conflicts).toContain(battery.id)
+  })
+  it('refuses to zero lines changed since the stocktake began',()=>{
+    expect(prepareScopedCheck([{...screen,quantity:4},battery],new Map(),'screen',true,baseline).conflicts).toEqual([screen.id])
+  })
+  const candidates=[
+    {id:'pro',name:'iPhone 14 Pro OLED screen',category:'screen',device_model:'14 Pro',device_make:'iPhone',barcodes:['TXPRO-14PRO']},
+    {id:'max',name:'iPhone 14 Pro Max OLED screen',category:'screen',device_model:'14 Pro Max',device_make:'iPhone',barcodes:['TXPRO-14PROMAX']},
+    {id:'bat',name:'iPhone 14 Pro battery',category:'battery',device_model:'14 Pro',device_make:'iPhone',barcodes:['TXPRO-14PRO-BAT']},
+    {id:'lcd',name:'iPhone 14 Pro LCD screen',category:'screen',device_model:'14 Pro',device_make:'iPhone',barcodes:['VALUE-14PRO']}
+  ]
+  it('suggests saved codes embedded in QR URLs and respects the part category',()=>{
+    expect(suggestStockMatches('https://supplier.example/part?sku=TXPRO-14PRO-BAT',candidates,'battery')[0]?.item.id).toBe('bat')
+    expect(suggestStockMatches('NEW-iPhone-14-PRO-MAX-OLED',candidates,'screen').map(r=>r.item.id)).toEqual(['max'])
+    expect(suggestStockMatches('NEW-iPhone-14-PRO-OLED',candidates,'screen').map(r=>r.item.id)).toEqual(['pro'])
+    expect(suggestStockMatches('107998221',candidates,'all')).toEqual([])
   })
 })

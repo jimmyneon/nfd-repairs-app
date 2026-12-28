@@ -44,6 +44,9 @@ interface StockScannerProps {
   initialMode?: ScanMode
   /** A stocktake/alias scan must not accidentally become a live in/out scan. */
   modeLocked?: boolean
+  allowCountMode?: boolean
+  countTitle?: string
+  countSummary?: { units: number; unmatched: number }
   onModeChange?: (mode: ScanMode) => void
   describeCode?: (code: string, mode: ScanMode) => string | undefined
   /** Raise above other overlays when scanning from inside the edit panel (also z-50). */
@@ -63,7 +66,7 @@ export type ScanMode = 'in' | 'out' | 'count'
  * handful of parcels can be scanned back-to-back; the same code is ignored
  * until it leaves the frame, to stop double-counting from repeated frames.
  */
-export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50', purpose = 'stock', modeLocked = false, onModeChange, describeCode }: StockScannerProps) {
+export default function StockScanner({ onClose, onScan, onBulk, paused = false, initialMode = 'in', zIndex = 'z-50', purpose = 'stock', modeLocked = false, onModeChange, describeCode, allowCountMode = true, countTitle, countSummary }: StockScannerProps) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
   const [error, setError] = useState('')
@@ -302,7 +305,8 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
       {/* Header */}
       <div className="bg-gray-900 p-4 flex items-center justify-between">
         <div>
-          <h2 className="text-white text-lg font-bold">{purpose === 'serial' ? 'Scan console serial number' : mode === 'count' ? 'Stock count' : modeLocked ? 'Attach barcode' : 'Scan Barcode'}</h2>
+          <h2 className="text-white text-lg font-bold">{purpose === 'serial' ? 'Scan console serial number' : mode === 'count' ? countTitle || 'Stock count' : modeLocked ? 'Attach barcode' : 'Scan Barcode'}</h2>
+          {mode === 'count' && countSummary && <p className="text-sm text-white font-semibold">{countSummary.units} scanned{countSummary.unmatched? ` · ${countSummary.unmatched} unmatched`:''}</p>}
           {engine && (
             <p className={`text-[11px] font-semibold ${engine === 'native' ? 'text-green-400' : 'text-amber-400'}`}>
               {engine === 'native' ? 'Fast scanner (built-in)' : 'Compatibility scanner'}
@@ -353,12 +357,12 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
         >
           Scan OUT (−1)
         </button>
-        <button
+        {allowCountMode && <button
           onClick={() => changeMode('count')}
           className={`flex-1 py-2 rounded-xl font-bold text-sm ${mode === 'count' ? 'bg-indigo-600 text-white' : 'bg-gray-700 text-gray-300'}`}
         >
           Count
-        </button>
+        </button>}
       </div>}
 
       {/* Camera view */}
@@ -424,7 +428,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
         <p className="text-white text-center text-sm">
           <ScanBarcode className="inline h-4 w-4 mr-1 -mt-0.5" />
           {purpose === 'serial' ? 'Point the camera at the serial-number barcode' : mode === 'count'
-            ? 'Count mode — scan every item on the shelf, then close to review'
+            ? 'Scan every item, then view results'
             : 'Point at the barcode — keep scanning for multiple items'}
         </p>
         {cameras.length > 1 && (
@@ -453,6 +457,7 @@ export default function StockScanner({ onClose, onScan, onBulk, paused = false, 
             {purpose === 'serial' ? 'Use serial' : 'Add'}
           </button>
         </div>
+        {mode==='count'&&<button onClick={onClose} className="w-full rounded-xl bg-indigo-600 text-white font-bold py-4">View results{countSummary?` · ${countSummary.units} scanned`:''}</button>}
       </div>
     </div>
   )

@@ -27,15 +27,24 @@ export async function GET(request: NextRequest) {
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle()
+    const categoryChecks = await Promise.all(STOCK_CATEGORIES.map(async category => {
+      const { data } = await supabase.from('stock_scans').select('created_at').eq('action','check_category')
+        .eq('check_category',category).order('created_at',{ascending:false}).limit(1).maybeSingle()
+      const previous = lastCheck?.created_at
+      const checked = data?.created_at
+      return [category, checked && (!previous || checked > previous) ? checked : previous ?? null] as const
+    }))
+    const lastCategoryChecks = Object.fromEntries(categoryChecks)
     const { data: scans } = await supabase
       .from('stock_scans')
-      .select('created_at, delta, action, barcode, stock_items(name)')
+      .select('created_at, delta, action, barcode, check_category, stock_items(name)')
       .order('created_at', { ascending: false })
       .limit(12)
     const recent = (scans || []).map((s: any) => ({
       at: s.created_at,
       delta: s.delta,
       action: s.action,
+      category: s.check_category ?? null,
       scanned: Boolean(s.barcode),
       item: s.stock_items?.name || null,
     }))
@@ -43,7 +52,7 @@ export async function GET(request: NextRequest) {
       screenHolds(supabase).catch(() => null),
       supabase.from('admin_settings').select('value').eq('key', 'same_day_screens').maybeSingle(),
     ])
-    return NextResponse.json({ items, held, sameDay: setting.data?.value === londonDay(), last_check_at: lastCheck?.created_at ?? null, recent })
+    return NextResponse.json({ items, held, sameDay: setting.data?.value === londonDay(), last_check_at: lastCheck?.created_at ?? null, last_category_checks: lastCategoryChecks, recent })
   } catch (error: any) {
     console.error('[stock] list failed:', error)
     return NextResponse.json({ error: 'Could not load stock' }, { status: 500 })
