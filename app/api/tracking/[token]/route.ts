@@ -4,6 +4,7 @@ import { isTrackingLinkExpired } from '@/lib/job-utils'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { currentVisitEvents } from '@/lib/tracking-visit'
 import { JOB_STATUS_LABELS } from '@/lib/constants'
+import { repairCategory } from '@/lib/related-repairs'
 
 /**
  * Public tracking data endpoint.
@@ -57,7 +58,7 @@ export async function GET(
         .from('jobs')
         .select(`
           id, status,
-          device_make, device_model, issue,
+          device_type, device_make, device_model, issue,
           created_at, status_changed_at,
           parts_required, deposit_required,
           source,
@@ -85,6 +86,9 @@ export async function GET(
     // Strip the expiry timestamp from the public response — it is an
     // internal field only needed server-side for the expiry check above.
     delete job.tracking_link_expires_at
+    // Expose only the normalised service category, not the raw stored value.
+    job.repair_category = repairCategory(job.device_type, job.device_make, job.device_model)
+    delete job.device_type
 
     // Fetch job events (status changes). We parse the raw message
     // server-side and return ONLY the derived status key + timestamp —

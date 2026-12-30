@@ -29,6 +29,7 @@ import CustomerPaymentSummary, {
 } from '@/components/CustomerPaymentSummary'
 import CustomerWorkUpdates from '@/components/CustomerWorkUpdates'
 import TrackingShopContact from '@/components/TrackingShopContact'
+import { repairCategory, relatedRepairs } from '@/lib/related-repairs'
 import { trackingStageTools } from '@/lib/tracking-presentation'
 import {
   currentVisitEvents,
@@ -332,14 +333,29 @@ export default function TrackingPageClient({
     </section>
   )
   const newRepairPanel = (
-    <a
-      href="https://nfdr.uk/quote/"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="block rounded-2xl border border-primary/30 bg-white dark:bg-gray-800 px-5 py-4 text-center font-bold text-primary"
-    >
-      Book another repair
-    </a>
+    <section aria-label="Other repair services" className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 sm:p-5 shadow-sm">
+      <h2 className="font-bold text-gray-900 dark:text-white mb-3">Did you know we also repair…</h2>
+      <div className="grid grid-cols-3 gap-2 mb-3">
+        {relatedRepairs(repairCategory(job?.repair_category, job?.device_make, job?.device_model)).map(service => {
+          const Icon = service.id === 'phone' ? Smartphone : service.id === 'computer' ? Laptop : service.id === 'console' ? Gamepad2 : Tablet
+          return (
+            <div key={service.id} className="rounded-xl bg-gray-50 dark:bg-gray-700/60 px-2 py-3 text-center">
+              <Icon className="h-6 w-6 mx-auto mb-2 text-primary" aria-hidden="true" />
+              <p className="text-xs sm:text-sm font-semibold text-gray-900 dark:text-white">{service.label}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-300 mt-1">{service.detail}</p>
+            </div>
+          )
+        })}
+      </div>
+      <a
+        href="https://nfdr.uk/quote/?utm_source=repair_tracking&amp;utm_medium=referral&amp;utm_campaign=other_repairs"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block rounded-xl border border-primary/30 px-4 py-3 text-center font-bold text-primary hover:bg-primary/5"
+      >
+        Book another repair
+      </a>
+    </section>
   )
 
   const formatLastUpdated = () => {
@@ -1194,7 +1210,7 @@ export default function TrackingPageClient({
         </section>
         )}
 
-        {stage.newRepair && newRepairPanel}
+        {newRepairPanel}
         <TrackingOptions
           open={showOptions}
           onToggle={() => setShowOptions(!showOptions)}

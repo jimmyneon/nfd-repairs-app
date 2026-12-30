@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronRight, Shield } from 'lucide-react'
 import { prepareBookingSuccessSound } from '@/lib/booking-success-sound'
@@ -21,6 +21,12 @@ function CustomerConfirmContent() {
   const [repairAgreementAccepted, setRepairAgreementAccepted] = useState(false)
   const [marketingOptIn, setMarketingOptIn] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [submissionError, setSubmissionError] = useState('')
+  const submitting = useRef(false)
+
+  useEffect(() => {
+    router.prefetch('/app/jobs/create/success')
+  }, [router])
   const [showPassword, setShowPassword] = useState(false)
   const [shakeTerms, setShakeTerms] = useState(false)
   const [consentedPhone, setConsentedPhone] = useState('')
@@ -174,6 +180,8 @@ function CustomerConfirmContent() {
   }
 
   const handleSubmit = async () => {
+    if (submitting.current) return
+    setSubmissionError('')
     const errors: Record<string, string> = {}
 
     if (nameIsEmail) {
@@ -234,6 +242,7 @@ function CustomerConfirmContent() {
     // Unlock mobile browser audio while the Confirm Booking tap is still active.
     // Only play after the booking has been saved successfully.
     const finishSound = prepareBookingSuccessSound()
+    submitting.current = true
     setLoading(true)
 
     try {
@@ -243,8 +252,7 @@ function CustomerConfirmContent() {
         const storedOverrides = sessionStorage.getItem('job_creation_overrides')
         if (storedOverrides) {
           overrideOptions = JSON.parse(storedOverrides)
-          // Clear after reading
-          sessionStorage.removeItem('job_creation_overrides')
+          // Keep overrides until the booking really saves, so retries are identical.
         }
       }
 
@@ -275,6 +283,7 @@ function CustomerConfirmContent() {
         terms_accepted: true,
         marketing_opt_in: marketingOptIn,
         onboarding_completed: true,
+        defer_notifications: true,
         device_in_shop: jobData.device_left_with_us,
         linked_quote_id: jobData.linked_quote_id,
         is_warranty: jobData.is_warranty,
@@ -389,14 +398,15 @@ function CustomerConfirmContent() {
         finishSound(true)
         router.replace(`/app/jobs/create/success?${successParams.toString()}`)
       } else {
-        alert(`Failed to create job: ${result.error}`)
+        setSubmissionError('We could not save the booking. Please try again or ask a member of staff.')
         setLoading(false)
       }
     } catch (error) {
       console.error('Error creating job:', error)
-      alert('Failed to create job. Please try again.')
+      setSubmissionError('Connection interrupted. Your details are still here — please try again or ask a member of staff.')
       setLoading(false)
     } finally {
+      submitting.current = false
       // On error, release audio without making a success sound.
       finishSound(false)
     }
@@ -594,8 +604,8 @@ function CustomerConfirmContent() {
         {/* Final Step: Summary + Terms + Confirm */}
         {currentStep === summaryStep && (
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 sm:p-8">
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-1">Your Details</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">Tap any field to edit</p>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-1">Check your details</h2>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">Accept the repair terms below, then tap Finish booking.</p>
             <div className="space-y-3 mb-6">
               <div data-field="customerName">
                 <input type="text" value={customerName} aria-invalid={!!summaryNameError} aria-describedby={summaryNameError ? 'summary-name-error' : undefined} onChange={(e) => {
@@ -684,10 +694,11 @@ function CustomerConfirmContent() {
               </div>
             </div>
 
+            {submissionError && <p role="alert" className="mb-3 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-800 dark:text-red-200">{submissionError}</p>}
             <div className="flex gap-3">
-              <button onClick={goBack} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
+              <button onClick={goBack} disabled={loading} className="px-6 py-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl text-lg active:scale-95 transition-all">Back</button>
               <button onClick={handleSubmit} disabled={loading} className="flex-1 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 active:scale-95 text-white font-bold py-4 px-6 rounded-xl text-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg flex items-center justify-center gap-2 min-h-[56px]">
-                {loading ? (<><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white"></div> Creating Booking...</>) : (<><CheckCircle className="h-6 w-6" /> Confirm Booking</>)}
+                {loading ? (<><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white"></div> Saving booking…</>) : (<><CheckCircle className="h-6 w-6" /> Finish booking</>)}
               </button>
             </div>
           </div>
