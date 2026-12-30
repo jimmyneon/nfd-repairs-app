@@ -53,7 +53,7 @@ function BookingSuccessContent() {
             {!warranty && (
               <div className="flex items-start gap-3">
                 <CreditCard className="h-6 w-6 flex-shrink-0 text-purple-600 dark:text-purple-400 mt-0.5" aria-hidden="true" />
-                <p>Pay online before collection, including Klarna where available — just ask for a link.</p>
+                <p>Pay on collection, or ask for a link to pay online beforehand, including Klarna where available.</p>
               </div>
             )}
           </div>
