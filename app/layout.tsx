@@ -3,6 +3,7 @@ import './globals.css'
 import { Providers } from './providers'
 import PwaInstallPrompt from '@/components/PwaInstallPrompt'
 import RepairPhotoUploadQueue from '@/components/RepairPhotoUploadQueue'
+import LiveCheckinMonitor from '@/components/LiveCheckinMonitor'
 import AppUpdateBanner from '@/components/AppUpdateBanner'
 
 export const metadata: Metadata = {
@@ -36,6 +37,7 @@ export default function RootLayout({
         <PwaInstallPrompt />
         <AppUpdateBanner />
         <RepairPhotoUploadQueue />
+        <LiveCheckinMonitor />
       </body>
     </html>
   )

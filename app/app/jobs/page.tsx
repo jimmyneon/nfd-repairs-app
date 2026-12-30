@@ -6,6 +6,7 @@ import { Job } from '@/lib/types-v3'
 import { Search, QrCode, Plus, ChevronDown, Flame, Zap, Clock, CheckCircle, Package, Wrench, AlertTriangle, Archive, MapPin } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import LiveCheckinMonitor from '@/components/LiveCheckinMonitor'
 import NotificationSetup from '@/components/NotificationSetup'
 import QRScanner from '@/components/QRScanner'
 import EnhancedJobTile from '@/components/EnhancedJobTile'
@@ -373,6 +374,7 @@ export default function JobsListPageV2() {
       </header>
 
       <main className="p-4 space-y-6">
+        <LiveCheckinMonitor inline />
         {loading ? (
           <div className="text-center py-12">
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>

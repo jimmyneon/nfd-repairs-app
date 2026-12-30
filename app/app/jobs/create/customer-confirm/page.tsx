@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronRight, Shield } from 'lucide-react'
+import { useBookingCheckin } from '@/lib/use-booking-checkin'
 import { prepareBookingSuccessSound } from '@/lib/booking-success-sound'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import LandlineConsent from '@/components/LandlineConsent'
@@ -80,6 +81,7 @@ function CustomerConfirmContent() {
   const passcodeRequired = jobData.passcode_requirement !== 'not_required'
   const totalSteps = passcodeRequired ? 5 : 4 // name, phone, email, [passcode], summary
   const summaryStep = passcodeRequired ? 4 : 3
+  const checkin = useBookingCheckin(currentStep, totalSteps, loading)
 
   // Load saved wizard state from sessionStorage (survives back navigation)
   useEffect(() => {
@@ -284,6 +286,8 @@ function CustomerConfirmContent() {
         marketing_opt_in: marketingOptIn,
         onboarding_completed: true,
         defer_notifications: true,
+        checkin_session_id: checkin.getSessionId(),
+        checkin_total_steps: totalSteps,
         device_in_shop: jobData.device_left_with_us,
         linked_quote_id: jobData.linked_quote_id,
         is_warranty: jobData.is_warranty,
@@ -362,6 +366,7 @@ function CustomerConfirmContent() {
           sessionStorage.removeItem('customer_confirm_wizard')
         }
         // Existing-job onboarding keeps its staff workflow.
+        checkin.complete(jobId)
         finishSound(true)
         router.push(`/app/jobs/${jobId}`)
         return
@@ -395,6 +400,7 @@ function CustomerConfirmContent() {
           email: !notificationsSkipped && !result.email_skipped && payload.customer_email ? '1' : '0',
           warranty: jobData.is_warranty ? '1' : '0',
         })
+        checkin.complete(result.job_id)
         finishSound(true)
         router.replace(`/app/jobs/create/success?${successParams.toString()}`)
       } else {
