@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { waitUntil } from '@vercel/functions'
+import { dispatchBookingNotification } from '@/lib/booking-notification-dispatch'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { repairPaymentLink, shortTrackingLink, shortOnboardingLink, getAppUrl, shortHoursLink } from '@/lib/utils'
@@ -8,6 +10,8 @@ import { applyJobStock } from '@/lib/stock-jobs'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
 import { isUkLandline, landlineConsentMessage } from '@/lib/landline-contact'
 
+export const maxDuration = 60
+
 // Updated API endpoint to accept quote_requests format from AI responder
 export async function POST(request: NextRequest) {
   const { response: authResponse } = await requireStaffUser(request)
@@ -15,6 +19,10 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json()
+    // Only the in-shop customer handover opts into early acknowledgement.
+    // Persist the job and queue its SMS first; delivery can continue after the response.
+    const deferNotifications = body.defer_notifications === true && body.source === 'staff_manual' && body.onboarding_completed === true
+    const dispatchNotification = (send: () => Promise<void>) => dispatchBookingNotification(send, deferNotifications, waitUntil)
     
     // Accept both old format and new quote_requests format
     const {
@@ -573,21 +581,23 @@ export async function POST(request: NextRequest) {
           // and ships the previous job's stuck SMS instead of this one.
           if (smsLog) {
             console.log('📤 Triggering SMS send for job:', job.job_ref, 'sms_log_id:', smsLog.id)
-            try {
-              const sendResponse = await fetchWithTimeout(`${appUrl}/api/sms/send`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sms_log_id: smsLog.id }),
-              }, 15000)
-              console.log('📤 SMS send response:', sendResponse.status, sendResponse.ok)
-            } catch (error) {
-              console.error('❌ Failed to trigger SMS send:', error)
-              await supabase.from('job_events').insert({
-                job_id: job.id,
-                type: 'ERROR',
-                message: `Failed to trigger SMS send: ${error instanceof Error ? error.message : 'Unknown error'}`,
-              } as any)
-            }
+            await dispatchNotification(async () => {
+              try {
+                const sendResponse = await fetchWithTimeout(`${appUrl}/api/sms/send`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ sms_log_id: smsLog.id }),
+                }, 15000)
+                console.log('📤 SMS send response:', sendResponse.status, sendResponse.ok)
+              } catch (error) {
+                console.error('❌ Failed to trigger SMS send:', error)
+                await supabase.from('job_events').insert({
+                  job_id: job.id,
+                  type: 'ERROR',
+                  message: `Failed to trigger SMS send: ${error instanceof Error ? error.message : 'Unknown error'}`,
+                } as any)
+              }
+            })
           } else {
             console.error('❌ No SMS log created, cannot send')
             await supabase.from('job_events').insert({
@@ -603,22 +613,24 @@ export async function POST(request: NextRequest) {
     // Send email notification if customer has email (already handled by skip_sms check above)
     // Note: skip_sms flag now skips both SMS and email for initial notification
     if (jobData.customer_email && !skip_sms) {
-      try {
-        const appUrl = 'https://nfd-repairs-app.vercel.app'
-        await fetchWithTimeout(`${appUrl}/api/email/send`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.CRON_SECRET}`,
-          },
-          body: JSON.stringify({
-            jobId: job.id,
-            type: 'JOB_CREATED',
-          }),
-        }, 15000)
-      } catch (error) {
-        console.error('Failed to send email:', error)
-      }
+      await dispatchNotification(async () => {
+        try {
+          const appUrl = 'https://nfd-repairs-app.vercel.app'
+          await fetchWithTimeout(`${appUrl}/api/email/send`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${process.env.CRON_SECRET}`,
+            },
+            body: JSON.stringify({
+              jobId: job.id,
+              type: 'JOB_CREATED',
+            }),
+          }, 15000)
+        } catch (error) {
+          console.error('Failed to send email:', error)
+        }
+      })
     }
 
     // Return success response

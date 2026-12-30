@@ -3,8 +3,8 @@ import React from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { applyQuickRepair, QUICK_REPAIRS, isIncompleteIntakeModel, normaliseIntakeModel } from '@/lib/quick-repairs'
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), prefetch: vi.fn(), query: '', existingJob: null as any }))
-const router = { push: mocks.push, prefetch: mocks.prefetch }
+const mocks = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), query: '', existingJob: null as any }))
+const router = { push: mocks.push, replace: mocks.replace, prefetch: mocks.prefetch }
 vi.mock('next/navigation', () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(mocks.query) }))
 vi.mock('next/link', () => ({ default: ({ children, ...props }: any) => React.createElement('a', props, children) }))
 vi.mock('@/lib/supabase-browser', () => ({ createClient: () => ({ from: () => {
@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers()
   mocks.query = ''; mocks.existingJob = null
   mocks.push.mockReset()
+  mocks.replace.mockReset()
   session = new Map(); local = new Map(); listeners = {}
   vi.stubGlobal('localStorage', storage(local))
   vi.stubGlobal('sessionStorage', storage(session))
@@ -343,11 +344,12 @@ describe('customer passcode step', () => {
     expect(root!.root.findAllByType('input').filter(node => node.props.type === 'radio')).toHaveLength(0)
     const agreement = root!.root.findAllByType('input').find(node => node.props.type === 'checkbox')!
     await act(async () => agreement.props.onChange({ target: { checked: true } }))
-    await click('Confirm Booking')
+    await click('Finish booking')
     expect(fetchJob).toHaveBeenCalledTimes(1)
+    expect(mocks.replace).toHaveBeenCalledWith(expect.stringContaining('/app/jobs/create/success?'))
     const [url, options] = fetchJob.mock.calls[0]
     expect(url).toBe('/api/jobs/create-v3')
-    expect(JSON.parse(options.body)).toMatchObject({ device_password: null, password_not_applicable: false, passcode_method: null })
+    expect(JSON.parse(options.body)).toMatchObject({ device_password: null, password_not_applicable: false, passcode_method: null, defer_notifications: true })
   })
 
   it('saves an entered passcode and discards obsolete send-link selections', async () => {
@@ -361,7 +363,7 @@ describe('customer passcode step', () => {
     expect(text(root!.toJSON())).toContain('Passcode: provided')
     const agreement = root!.root.findAllByType('input').find(node => node.props.type === 'checkbox')!
     await act(async () => agreement.props.onChange({ target: { checked: true } }))
-    await click('Confirm Booking')
+    await click('Finish booking')
     expect(JSON.parse(fetchJob.mock.calls[0][1].body)).toMatchObject({ device_password: '1234', password_not_applicable: false, passcode_method: 'provided' })
   })
 

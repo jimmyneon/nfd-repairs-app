@@ -398,6 +398,21 @@ describe('customer tools across every saved stage', () => {
   })
 })
 
+describe('related repair recommendations', () => {
+  it('shows other services during a phone repair', async () => {
+    job.device_make = 'Apple'
+    job.device_model = 'iPhone 13'
+    job.status = 'IN_REPAIR'
+    await mount()
+    const panel = root.root.findByProps({ 'aria-label': 'Other repair services' })
+    const panelText = panel.findAllByType('p').map(node => node.props.children).join(' ')
+    expect(panelText).toContain('Laptops, PCs & Macs')
+    expect(panelText).toContain('Games consoles')
+    expect(panelText).not.toMatch(/\bPhones\b/)
+    expect(text()).toContain('Book another repair')
+  })
+})
+
 describe('sharing shop details', () => {
   it('shares the public shop website rather than the private repair link', async () => {
     const share = vi.fn().mockResolvedValue(undefined)
