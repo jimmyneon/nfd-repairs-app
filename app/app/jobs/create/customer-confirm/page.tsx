@@ -2,6 +2,7 @@
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { CheckCircle, Lock, Unlock, AlertCircle, Smartphone, ChevronRight, Shield } from 'lucide-react'
+import { prepareBookingSuccessSound } from '@/lib/booking-success-sound'
 import CustomerScreenLoading from '@/components/CustomerScreenLoading'
 import LandlineConsent from '@/components/LandlineConsent'
 import { bookingPhoneError, isUkLandline, isForeignContactNumber, normaliseUkContactNumber, landlineConsentMessage } from '@/lib/landline-contact'
@@ -230,6 +231,9 @@ function CustomerConfirmContent() {
     setValidationErrors({})
     setShowValidationSummary(false)
 
+    // Unlock mobile browser audio while the Confirm Booking tap is still active.
+    // Only play after the booking has been saved successfully.
+    const finishSound = prepareBookingSuccessSound()
     setLoading(true)
 
     try {
@@ -348,7 +352,8 @@ function CustomerConfirmContent() {
         if (typeof window !== 'undefined') {
           sessionStorage.removeItem('customer_confirm_wizard')
         }
-        // Redirect back to job detail page
+        // Existing-job onboarding keeps its staff workflow.
+        finishSound(true)
         router.push(`/app/jobs/${jobId}`)
         return
       }
@@ -374,7 +379,15 @@ function CustomerConfirmContent() {
         }
         // Show success and redirect
         // API returns job_ref directly, not nested in result.job
-        router.push(`/app/jobs/create/success?job_ref=${result.job_ref}${customerEmail ? '&email=' + encodeURIComponent(customerEmail) : ''}`)
+        const notificationsSkipped = payload.skip_sms || result.sms_skipped
+        const successParams = new URLSearchParams({
+          job_ref: result.job_ref || '',
+          sms: !notificationsSkipped && !isLandline && !isForeignNumber ? '1' : '0',
+          email: !notificationsSkipped && !result.email_skipped && payload.customer_email ? '1' : '0',
+          warranty: jobData.is_warranty ? '1' : '0',
+        })
+        finishSound(true)
+        router.replace(`/app/jobs/create/success?${successParams.toString()}`)
       } else {
         alert(`Failed to create job: ${result.error}`)
         setLoading(false)
@@ -383,6 +396,9 @@ function CustomerConfirmContent() {
       console.error('Error creating job:', error)
       alert('Failed to create job. Please try again.')
       setLoading(false)
+    } finally {
+      // On error, release audio without making a success sound.
+      finishSound(false)
     }
   }
 
