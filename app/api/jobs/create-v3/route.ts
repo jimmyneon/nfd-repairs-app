@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { waitUntil } from '@vercel/functions'
+import { completeBookingCheckin } from '@/lib/booking-checkin-server'
 import { dispatchBookingNotification } from '@/lib/booking-notification-dispatch'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
@@ -14,7 +15,7 @@ export const maxDuration = 60
 
 // Updated API endpoint to accept quote_requests format from AI responder
 export async function POST(request: NextRequest) {
-  const { response: authResponse } = await requireStaffUser(request)
+  const { user, response: authResponse } = await requireStaffUser(request)
   if (authResponse) return authResponse
 
   try {
@@ -22,6 +23,11 @@ export async function POST(request: NextRequest) {
     // Only the in-shop customer handover opts into early acknowledgement.
     // Persist the job and queue its SMS first; delivery can continue after the response.
     const deferNotifications = body.defer_notifications === true && body.source === 'staff_manual' && body.onboarding_completed === true
+    const finishCheckin = (jobId: string) => {
+      if (user && deferNotifications && body.checkin_session_id) {
+        waitUntil(completeBookingCheckin(user.id, body.checkin_session_id, body.checkin_total_steps, jobId))
+      }
+    }
     const dispatchNotification = (send: () => Promise<void>) => dispatchBookingNotification(send, deferNotifications, waitUntil)
     
     // Accept both old format and new quote_requests format
@@ -222,6 +228,7 @@ export async function POST(request: NextRequest) {
         message: 'Duplicate job creation prevented - returned existing job',
       } as any)
 
+      finishCheckin(existingJob.id)
       return NextResponse.json({
         success: true,
         job_id: existingJob.id,
@@ -634,6 +641,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Return success response
+    finishCheckin(job.id)
     return NextResponse.json({
       success: true,
       job_id: job.id,

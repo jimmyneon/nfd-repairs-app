@@ -97,6 +97,7 @@ self.addEventListener('push', (event) => {
   
   // Custom vibration patterns based on notification type
   const vibrationPatterns = {
+    'BOOKING_CHECKIN_COMPLETE': [150, 100, 150],
     'NEW_JOB': [200, 100, 200, 100, 200], // Excited pattern
     'WARRANTY_CLAIM': [300, 100, 300, 100, 300], // Urgent pattern (customer needs help)
     'PARTS_ARRIVED': [300, 100, 300], // Urgent pattern
@@ -106,7 +107,8 @@ self.addEventListener('push', (event) => {
   }
   
   // Custom tags for notification grouping
-  const tag = data.jobId ? `job-${data.jobId}` : 'general'
+  const tag = notificationType === 'BOOKING_CHECKIN_COMPLETE' && data.jobId
+    ? `checkin-${data.jobId}` : data.jobId ? `job-${data.jobId}` : 'general'
   
   // Determine if notification should be silent (for low priority updates)
   const silent = data.silent || false
