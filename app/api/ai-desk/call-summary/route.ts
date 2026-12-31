@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStaffOrCron } from '@/lib/api-auth'
 import { phoneLookupVariants } from '@/lib/phone-lookup'
+import { recordStaffCallAlert } from '@/lib/staff-call-alert'
 import { createServiceClient } from '@/lib/resilience'
 
 export const dynamic = 'force-dynamic'
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic'
  * enquiry it belongs to, so the conversation is visible in the app where
  * staff already look. Resolves the target by explicit ref, else the most
  * recent open job/enquiry for the caller's number (the enquiry a call just
- * filed is always the newest candidate). Quiet NOTE — never notifies.
+ * filed is always the newest candidate). NOTE plus a staff alert, controlled in notification settings.
  *
  * Body: { phone?, ref?, summary, transcript?, durationSeconds?, outcome? }
  */
@@ -34,11 +35,15 @@ export async function POST(request: NextRequest) {
     if (!summary && !transcript) {
       return NextResponse.json({ error: 'Provide summary or transcript' }, { status: 400 })
     }
-    if (!ref && !phone) {
-      return NextResponse.json({ error: 'Provide ref or phone' }, { status: 400 })
-    }
+    
 
     const supabase = createServiceClient()
+    const identity = typeof body.callId === 'string' && body.callId.length <= 128 ? body.callId : JSON.stringify([phone, ref, summary, transcript, durationSeconds])
+    const notify = (url: string, jobId?: string) => recordStaffCallAlert(supabase, {
+      identity, type: 'CALL_SUMMARY', title: 'AI receptionist call summary',
+      body: 'Open the repair app to see the call outcome.', detail: (phone ? phone + ' — ' : '') + (summary || transcript),
+      url, jobId,
+    })
     const stamp = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London' })
     const dur = durationSeconds >= 60
       ? `${Math.floor(durationSeconds / 60)}m${durationSeconds % 60 ? ` ${durationSeconds % 60}s` : ''}`
@@ -57,6 +62,7 @@ export async function POST(request: NextRequest) {
         job_id: job.id, type: 'NOTE', message: noteLine,
       } as never)
       if (error) throw error
+      await notify('/app/jobs/' + job.id, job.id)
       console.log(`[ai-desk] call-summary → job ${ref}`)
       return NextResponse.json({ attached: true, ref })
     }
@@ -69,11 +75,16 @@ export async function POST(request: NextRequest) {
         .update({ staff_notes: `${prev}${noteLine}`, updated_at: new Date().toISOString() })
         .eq('id', enquiry.id)
       if (error) throw error
+      await notify('/app/enquiries?ref=' + encodeURIComponent(ref))
       console.log(`[ai-desk] call-summary → enquiry ${ref}`)
       return NextResponse.json({ attached: true, ref })
     }
 
     // Phone-only: attach to the newest open job, else newest open enquiry.
+    if (!phone) {
+      await notify('/app/notifications')
+      return NextResponse.json({ attached: false, reason: 'no_match' })
+    }
     const variants = phoneLookupVariants(phone)
     const { data: jobs } = await supabase.from('jobs')
       .select('id, job_ref')
@@ -85,6 +96,7 @@ export async function POST(request: NextRequest) {
         job_id: jobs[0].id, type: 'NOTE', message: noteLine,
       } as never)
       if (error) throw error
+      await notify('/app/jobs/' + jobs[0].id, jobs[0].id)
       console.log(`[ai-desk] call-summary → job ${jobs[0].job_ref} (phone match)`)
       return NextResponse.json({ attached: true, ref: jobs[0].job_ref })
     }
@@ -101,11 +113,13 @@ export async function POST(request: NextRequest) {
         .update({ staff_notes: `${prev}${noteLine}`, updated_at: new Date().toISOString() })
         .eq('id', e.id)
       if (error) throw error
+      await notify('/app/enquiries?ref=' + encodeURIComponent(e.enquiry_ref))
       console.log(`[ai-desk] call-summary → enquiry ${e.enquiry_ref} (phone match)`)
       return NextResponse.json({ attached: true, ref: e.enquiry_ref })
     }
 
-    // No record to attach to — not an error, just nowhere to put it.
+    // No matching repair: retain the summary in the staff notifications inbox.
+    await notify('/app/notifications')
     return NextResponse.json({ attached: false, reason: 'no_match' })
   } catch (err) {
     console.error('[ai-desk] call-summary error:', err)

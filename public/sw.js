@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nfd-repairs-v5'
+const CACHE_NAME = 'nfd-repairs-v6'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -87,6 +87,17 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+async function pushReceipt(deliveryId, action) {
+  if (!deliveryId) return
+  try {
+    await fetch('/api/notifications/history', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: deliveryId, kind: action })
+    })
+  } catch { /* Device may temporarily be offline. */ }
+}
+
 // Push notification handler with enhanced customization
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.json() : {}
@@ -100,6 +111,10 @@ self.addEventListener('push', (event) => {
     'BOOKING_CHECKIN_COMPLETE': [150, 100, 150],
     'NEW_JOB': [200, 100, 200, 100, 200],
     'ACTION_REQUIRED': [250, 100, 250],
+    'CALL_INCOMING': [300, 100, 300],
+    'CALL_UNAVAILABLE': [300, 100, 300],
+    'CUSTOMER_REPLY': [150, 80, 150],
+    'WARRANTY_REPLY': [300, 100, 300],
     'CALL_ENQUIRY': [250, 100, 250],
     'CALLBACK_REMINDER': [300, 100, 300],
     'REPEAT_CALLER': [300, 100, 300],
@@ -115,16 +130,16 @@ self.addEventListener('push', (event) => {
   const tag = typeof data.tag === 'string' ? data.tag : notificationType + '-' + (data.jobId || Date.now())
   
   // Determine if notification should be silent (for low priority updates)
-  const silent = data.silent || false
+  const silent = Boolean(data.silent || ['STATUS_UPDATE', 'JOB_UPDATE', 'QUOTE_DECLINED', 'ENQUIRY_UPDATE'].includes(notificationType))
   
   // Require interaction for important notifications
-  const requireInteraction = ['WARRANTY_CLAIM', 'PARTS_ARRIVED', 'READY_TO_COLLECT', 'URGENT', 'ACTION_REQUIRED', 'CALLBACK_REMINDER', 'REPEAT_CALLER', 'CUSTOMER_ARRIVED'].includes(notificationType)
+  const requireInteraction = ['WARRANTY_CLAIM', 'WARRANTY_REPLY', 'CALL_UNAVAILABLE', 'PARTS_ARRIVED', 'READY_TO_COLLECT', 'URGENT', 'ACTION_REQUIRED', 'CALLBACK_REMINDER', 'REPEAT_CALLER', 'CUSTOMER_ARRIVED'].includes(notificationType)
   
   const options = {
     body: data.body || 'New notification',
     icon: '/icons/icon-192x192.svg',
     badge: '/icons/icon-96x96.svg',
-    vibrate: vibrationPatterns[notificationType] || vibrationPatterns.default,
+    ...(silent ? {} : { vibrate: vibrationPatterns[notificationType] || vibrationPatterns.default }),
     tag: tag, // Groups notifications by job
     renotify: true, // Re-alert even if notification with same tag exists
     requireInteraction: requireInteraction, // Stays visible until user interacts
@@ -133,6 +148,7 @@ self.addEventListener('push', (event) => {
     data: {
       url: data.url || '/app/jobs',
       jobId: data.jobId,
+      deliveryId: data.deliveryId,
       type: notificationType,
       timestamp: Date.now()
     },
@@ -154,7 +170,7 @@ self.addEventListener('push', (event) => {
     options.image = '/icons/icon-512x512.svg' // Large image for important notifications
   }
 
-  event.waitUntil(self.registration.showNotification(title, options))
+  event.waitUntil(self.registration.showNotification(title, options).then(() => pushReceipt(data.deliveryId, 'displayed')))
 })
 
 // Notification click handler
@@ -166,7 +182,7 @@ self.addEventListener('notificationclick', (event) => {
     const urlToOpen = candidate.origin === self.location.origin && candidate.pathname.startsWith('/app/') ? candidate.href : '/app/jobs'
     
     event.waitUntil(
-      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      Promise.all([pushReceipt(event.notification.data?.deliveryId, 'opened'), clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         // Check if there's already a window open
         for (const client of clientList) {
           if (client.url.includes('/app') && 'focus' in client) {
@@ -179,7 +195,7 @@ self.addEventListener('notificationclick', (event) => {
         if (clients.openWindow) {
           return clients.openWindow(urlToOpen)
         }
-      })
+      })])
     )
   }
 })

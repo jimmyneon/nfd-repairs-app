@@ -113,7 +113,7 @@ export async function GET(request: NextRequest) {
         title: 'Quote callback overdue', body: 'A caller is waiting for a quote. Open the enquiry to respond.',
         type: 'CALLBACK_REMINDER', url: link, tag: 'callback-' + enquiry.enquiry_ref,
       })
-      if (native.sent === 0) try {
+      if (native.shouldFallback) try {
         await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
