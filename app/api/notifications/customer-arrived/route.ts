@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,69 +70,10 @@ export async function POST(request: NextRequest) {
       job_id: jobId,
     })
 
-    // Send push notification to all subscribed devices
-    const { data: subscriptions } = await supabase
-      .from('push_subscriptions')
-      .select('*')
-
-    if (subscriptions && subscriptions.length > 0) {
-      // Send web push notifications
-      const webpush = require('web-push')
-      
-      // Set VAPID details (these should be in environment variables)
-      if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
-        webpush.setVapidDetails(
-          'mailto:repairs@nfdrepairs.co.uk',
-          process.env.VAPID_PUBLIC_KEY,
-          process.env.VAPID_PRIVATE_KEY
-        )
-
-        const payload = JSON.stringify({
-          title: `🔔 Customer Arrived`,
-          body: `${jobRef} - Customer is here to collect their device`,
-          icon: '/icon-192.png',
-          badge: '/badge-72.png',
-          tag: `customer-arrived-${jobId}`,
-          data: {
-            url: `/app/jobs/${jobId}?customer_arrived=true`,
-            jobId,
-            jobRef,
-            action: 'mark_collected'
-          },
-          actions: [
-            {
-              action: 'mark_collected',
-              title: 'Mark as Collected'
-            },
-            {
-              action: 'view_job',
-              title: 'View Job'
-            }
-          ]
-        })
-
-        // Send to all subscriptions
-        const pushPromises = subscriptions.map(sub => {
-          const pushSubscription = {
-            endpoint: sub.endpoint,
-            keys: {
-              p256dh: sub.p256dh,
-              auth: sub.auth
-            }
-          }
-          return webpush.sendNotification(pushSubscription, payload)
-            .catch((error: any) => {
-              console.error('Push notification failed:', error)
-              // If subscription is invalid, remove it
-              if (error.statusCode === 410) {
-                supabase.from('push_subscriptions').delete().eq('id', sub.id)
-              }
-            })
-        })
-
-        await Promise.allSettled(pushPromises)
-      }
-    }
+    await sendStaffWebPush(supabase as any, {
+      title: 'Customer arrived', body: jobRef + ' — ready to collect.',
+      type: 'CUSTOMER_ARRIVED', jobId, url: '/app/jobs/' + jobId + '?customer_arrived=true',
+    })
 
     return NextResponse.json({ 
       success: true,

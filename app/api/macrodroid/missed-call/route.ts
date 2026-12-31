@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { hoursStatus, loadHoursConfig, noticeActive, type SpecialDate, type WeeklyHours } from '@/lib/opening-hours'
 import { createClient } from '@supabase/supabase-js'
 import { sendSms, isWithinUKSendingHours } from '@/lib/resilience'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 
 /**
  * POST /api/macrodroid/missed-call
@@ -180,6 +181,10 @@ export async function POST(request: NextRequest) {
             body: `${from} has called ${(missedCallCount || 0)} times in 24h without responding to SMS. They may need urgent help — consider calling them back.`,
             is_read: false,
           } as any)
+          await sendStaffWebPush(supabase as any, {
+            title: 'Repeat missed caller', body: 'A caller has tried again without replying. Consider a callback.',
+            type: 'REPEAT_CALLER', url: '/app/notifications', tag: 'repeat-caller',
+          })
         } catch (e) {
           console.error('[missed-call] Failed to notify staff:', e)
         }

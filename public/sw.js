@@ -98,7 +98,12 @@ self.addEventListener('push', (event) => {
   // Custom vibration patterns based on notification type
   const vibrationPatterns = {
     'BOOKING_CHECKIN_COMPLETE': [150, 100, 150],
-    'NEW_JOB': [200, 100, 200, 100, 200], // Excited pattern
+    'NEW_JOB': [200, 100, 200, 100, 200],
+    'ACTION_REQUIRED': [250, 100, 250],
+    'CALL_ENQUIRY': [250, 100, 250],
+    'CALLBACK_REMINDER': [300, 100, 300],
+    'REPEAT_CALLER': [300, 100, 300],
+    'PAYMENT': [120, 80, 120],
     'WARRANTY_CLAIM': [300, 100, 300, 100, 300], // Urgent pattern (customer needs help)
     'PARTS_ARRIVED': [300, 100, 300], // Urgent pattern
     'READY_TO_COLLECT': [100, 50, 100, 50, 100, 50, 100], // Happy pattern
@@ -107,14 +112,13 @@ self.addEventListener('push', (event) => {
   }
   
   // Custom tags for notification grouping
-  const tag = notificationType === 'BOOKING_CHECKIN_COMPLETE' && data.jobId
-    ? `checkin-${data.jobId}` : data.jobId ? `job-${data.jobId}` : 'general'
+  const tag = typeof data.tag === 'string' ? data.tag : notificationType + '-' + (data.jobId || Date.now())
   
   // Determine if notification should be silent (for low priority updates)
   const silent = data.silent || false
   
   // Require interaction for important notifications
-  const requireInteraction = ['WARRANTY_CLAIM', 'PARTS_ARRIVED', 'READY_TO_COLLECT', 'URGENT'].includes(notificationType)
+  const requireInteraction = ['WARRANTY_CLAIM', 'PARTS_ARRIVED', 'READY_TO_COLLECT', 'URGENT', 'ACTION_REQUIRED', 'CALLBACK_REMINDER', 'REPEAT_CALLER', 'CUSTOMER_ARRIVED'].includes(notificationType)
   
   const options = {
     body: data.body || 'New notification',
@@ -135,7 +139,7 @@ self.addEventListener('push', (event) => {
     actions: [
       {
         action: 'view',
-        title: '👁️ View Job',
+        title: 'View',
         icon: '/icons/icon-96x96.svg'
       },
       {
@@ -158,7 +162,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
   if (event.action === 'view' || !event.action) {
-    const urlToOpen = event.notification.data.url || '/app/jobs'
+    const candidate = new URL(event.notification.data?.url || '/app/jobs', self.location.origin)
+    const urlToOpen = candidate.origin === self.location.origin && candidate.pathname.startsWith('/app/') ? candidate.href : '/app/jobs'
     
     event.waitUntil(
       clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

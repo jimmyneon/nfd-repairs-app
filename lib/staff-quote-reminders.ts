@@ -1,5 +1,6 @@
 import { getEnquiryQueue, isEnquiryAccepted, enquiryActionLabel, enquiryChannel, enquiryNextStep } from './enquiry-inbox'
 import { createServiceClient } from './resilience'
+import { sendStaffWebPush } from './staff-web-push'
 
 type Client = ReturnType<typeof createServiceClient>
 export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type,intake_channel,quote_source,quote_type,help_type,additional_info'
@@ -18,10 +19,16 @@ export function quoteReminderMessage(enquiries: any[]) {
   const detail = ordered.slice(0, 3).map(e => `${enquiryActionLabel(e)} · ${enquiryChannel(e).label} · ${e.customer_name}: ${e.device_model || e.device_make || 'repair'}${Number(e.quoted_price) > 0 ? ` (£${Number(e.quoted_price).toFixed(2)})` : ''}`).join('; ')
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
   const deepLink = `${appUrl}/app/enquiries${ordered.length === 1 ? `?ref=${encodeURIComponent(ordered[0].enquiry_ref)}` : ''}`
-  return { title, body: `${detail}${ordered.length > 3 ? `; +${ordered.length - 3} more` : ''}. ${accepted ? 'Check stock and arrange the repair. ' : ''}Open the enquiry and mark Dealt with to stop reminders.`, deepLink }
+  const nativeBody = ordered.slice(0, 3).map(e => `${enquiryChannel(e).label}: ${e.device_model || e.device_make || 'repair'}`).join('; ')
+  return { title, nativeBody, body: `${detail}${ordered.length > 3 ? `; +${ordered.length - 3} more` : ''}. ${accepted ? 'Check stock and arrange the repair. ' : ''}Open the enquiry and mark Dealt with to stop reminders.`, deepLink }
 }
 
-async function deliverStaffQuoteReminder(message: ReturnType<typeof quoteReminderMessage>) {
+async function deliverStaffQuoteReminder(db: Client, message: ReturnType<typeof quoteReminderMessage>) {
+  const native = await sendStaffWebPush(db, {
+    title: message.title, body: message.nativeBody + ' — review in the enquiry inbox.',
+    type: 'ACTION_REQUIRED', url: message.deepLink, tag: 'quote-action-required',
+  })
+  if (native.sent > 0) return 'web-push'
   try {
     const response = await fetch(process.env.NOTIFY_API_URL || 'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
@@ -83,7 +90,7 @@ export async function runStaffQuoteReminders(db: Client, now = new Date()) {
       await finish(stopped, 'cancel')
     }
     if (!remaining.length) return { sent: 0, skipped: ids.length }
-    const channel = await deliverStaffQuoteReminder(quoteReminderMessage(remaining))
+    const channel = await deliverStaffQuoteReminder(db, quoteReminderMessage(remaining))
     await finish([...remainingIds] as string[], 'sent')
     return { sent: remaining.length, skipped: ids.length - remaining.length, channel }
   } catch (error) {

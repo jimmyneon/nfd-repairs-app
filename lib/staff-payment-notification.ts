@@ -1,4 +1,5 @@
 import type { createServiceClient } from '@/lib/resilience'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 
 type Client = ReturnType<typeof createServiceClient>
 type Alert = { title: string; body: string; jobId?: string | null; deepLink: string }
@@ -30,8 +31,13 @@ export async function sendStaffPaymentNotification(
     : await supabase.from('notifications').insert(notification)
   if (insertError) throw insertError
 
-  let channel = 'nf-hub'
-  try {
+  const native = await sendStaffWebPush(supabase, {
+    title: 'Payment received', body: 'Open the payment record to view the details.',
+    type: 'PAYMENT', url: alert.deepLink, ...(alert.jobId ? { jobId: alert.jobId } : {}),
+    ...(paymentId ? { tag: 'payment-' + paymentId } : {}),
+  })
+  let channel = native.sent > 0 ? 'web-push' : 'nf-hub'
+  if (native.sent === 0) try {
     const response = await fetch(process.env.NOTIFY_API_URL ||
       'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

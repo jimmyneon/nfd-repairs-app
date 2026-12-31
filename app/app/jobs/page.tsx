@@ -315,7 +315,6 @@ export default function JobsListPageV2() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <NotificationSetup />
       {showScanner && (
         <QRScanner 
           onClose={() => setShowScanner(false)}
@@ -374,6 +373,7 @@ export default function JobsListPageV2() {
       </header>
 
       <main className="p-4 space-y-6">
+        <NotificationSetup />
         <LiveCheckinMonitor inline />
         {loading ? (
           <div className="text-center py-12">

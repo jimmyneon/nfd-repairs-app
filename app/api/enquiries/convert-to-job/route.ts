@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { waitUntil } from '@vercel/functions'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
 import { repairPaymentLink, shortTrackingLink, shortHoursLink, shortFastDropoffLink, getAppUrl } from '@/lib/utils'
@@ -345,6 +347,14 @@ export async function POST(request: NextRequest) {
       job_id: job.id,
       is_read: false,
     })
+
+    // Only automatic/customer-driven conversions need a phone alert.
+    if (process.env.CRON_SECRET && request.headers.get('authorization') === 'Bearer ' + process.env.CRON_SECRET) {
+      waitUntil(sendStaffWebPush(supabase as any, {
+        title: 'New incoming repair', body: safeDeviceLabel(enquiry.device_make, enquiry.device_model) + ' — booking confirmed.',
+        type: 'NEW_JOB', jobId: job.id, url: '/app/jobs/' + job.id,
+      }))
+    }
 
     // Send SMS to customer
     const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
