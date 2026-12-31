@@ -1,11 +1,15 @@
 import {readFileSync} from 'fs'
 import vm from 'vm'
 import {beforeEach,describe,it,expect,vi} from 'vitest'
+const workerSource=readFileSync('public/sw.js','utf8')
+const currentCache=workerSource.match(/const CACHE_NAME = '([^']+)'/)![1]
+let showNotification:any
 let handlers:Record<string,(event:any)=>void>,fetcher:any,cache:any,caches:any
 beforeEach(()=>{
+ showNotification=vi.fn().mockResolvedValue(undefined)
  handlers={};fetcher=vi.fn().mockResolvedValue({fresh:true});cache={put:vi.fn(),addAll:vi.fn()}
- caches={match:vi.fn().mockResolvedValue({cached:true}),open:vi.fn().mockResolvedValue(cache),keys:vi.fn().mockResolvedValue(['nfd-repairs-v3','nfd-repairs-v4','nfd-repairs-v5']),delete:vi.fn().mockResolvedValue(true)}
- vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self:{clients:{claim:vi.fn().mockResolvedValue(undefined)},location:{origin:'https://app.test'},addEventListener:(name:string,handler:any)=>handlers[name]=handler,skipWaiting:vi.fn()},caches,fetch:fetcher,URL})
+ caches={match:vi.fn().mockResolvedValue({cached:true}),open:vi.fn().mockResolvedValue(cache),keys:vi.fn().mockResolvedValue(['nfd-repairs-v3','nfd-repairs-v4',currentCache]),delete:vi.fn().mockResolvedValue(true)}
+ vm.runInNewContext(workerSource,{self:{registration:{showNotification},clients:{claim:vi.fn().mockResolvedValue(undefined)},location:{origin:'https://app.test'},addEventListener:(name:string,handler:any)=>handlers[name]=handler,skipWaiting:vi.fn()},caches,fetch:fetcher,URL})
 })
 describe('private customer content bypasses offline caches',()=>{
  it.each(['image','document',''])('checks API content against the server for %s requests',async destination=>{
@@ -33,6 +37,19 @@ describe('private customer content bypasses offline caches',()=>{
  })
  it('removes the previous cache when activating the update',async()=>{
   let result:any;handlers.activate({waitUntil:(value:any)=>result=value});await result
-  expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v3');expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v4');expect(caches.delete).not.toHaveBeenCalledWith('nfd-repairs-v5')
+  expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v3');expect(caches.delete).toHaveBeenCalledWith('nfd-repairs-v4');expect(caches.delete).not.toHaveBeenCalledWith(currentCache)
+ })
+})
+
+describe('staff push delivery receipts',()=>{
+ it('records display only after the browser shows the notification',async()=>{
+  const id='12345678-1234-4123-8123-123456789012';let result:any
+  handlers.push({data:{json:()=>({title:'Test',type:'TEST',deliveryId:id})},waitUntil:(value:any)=>result=value});await result
+  expect(showNotification).toHaveBeenCalledWith('Test',expect.objectContaining({data:expect.objectContaining({deliveryId:id})}))
+  expect(fetcher).toHaveBeenCalledWith('/api/notifications/history',expect.objectContaining({method:'POST',body:JSON.stringify({id,kind:'displayed'})}))
+ })
+ it('does not pass vibration alongside silent routine notifications',async()=>{
+  let result:any;handlers.push({data:{json:()=>({type:'JOB_UPDATE'})},waitUntil:(value:any)=>result=value});await result
+  const options=showNotification.mock.calls[0][1];expect(options.silent).toBe(true);expect(options).not.toHaveProperty('vibrate')
  })
 })

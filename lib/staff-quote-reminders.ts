@@ -1,6 +1,6 @@
 import { getEnquiryQueue, isEnquiryAccepted, enquiryActionLabel, enquiryChannel, enquiryNextStep } from './enquiry-inbox'
 import { createServiceClient } from './resilience'
-import { sendStaffWebPush } from './staff-web-push'
+import { sendStaffWebPush, logStaffAlertDelivery } from './staff-web-push'
 
 type Client = ReturnType<typeof createServiceClient>
 export const QUOTE_ALERT_FIELDS = 'id,enquiry_ref,enquiry_type,status,created_at,updated_at,staff_handled_at,staff_review_requested_at,customer_activity_at,responded_at,quote_sent_at,quoted_price,converted_job_id,converted_to_job,repair_reserved,proceed_with_repair,hesitation_reason,customer_budget,part_reserved,customer_notes,customer_name,device_make,device_model,repair_type,intake_channel,quote_source,quote_type,help_type,additional_info'
@@ -29,6 +29,8 @@ async function deliverStaffQuoteReminder(db: Client, message: ReturnType<typeof 
     type: 'ACTION_REQUIRED', url: message.deepLink, tag: 'quote-action-required',
   })
   if (native.sent > 0) return 'web-push'
+  if (native.suppressed) return 'suppressed'
+  if (!native.shouldFallback) throw Error('Web push unavailable; legacy fallback disabled')
   try {
     const response = await fetch(process.env.NOTIFY_API_URL || 'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
@@ -37,12 +39,15 @@ async function deliverStaffQuoteReminder(db: Client, message: ReturnType<typeof 
     if (!response.ok) throw Error('Notify unavailable')
     const result = await response.json()
     if (result.success !== true || !(result.sent > 0)) throw Error('No device accepted the alert')
+    await logStaffAlertDelivery(db, 'ACTION_REQUIRED', 'nf-hub', 'accepted')
     return 'nf-hub'
   } catch {
+    await logStaffAlertDelivery(db, 'ACTION_REQUIRED', 'nf-hub', 'failed')
     // Staff alert endpoint only: this is never the customer SMS webhook.
     const response = await fetch(process.env.MACRODROID_NOTIFICATION_WEBHOOK_URL || 'https://trigger.macrodroid.com/4e59ada0-b4c6-443d-b189-3c7aa21a8454/repair-request', {
       method: 'POST', body: message.deepLink, signal: AbortSignal.timeout(8000),
     })
+    await logStaffAlertDelivery(db, 'ACTION_REQUIRED', 'macrodroid', response.ok ? 'accepted' : 'failed')
     if (!response.ok) throw Error('Staff notification channels unavailable')
     return 'macrodroid'
   }

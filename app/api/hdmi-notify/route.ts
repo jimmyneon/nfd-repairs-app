@@ -21,5 +21,5 @@ export async function POST(request: NextRequest) {
   const result = await sendStaffWebPush(createServiceClient(), {
     title, body, url: typeof url === 'string' ? url : '/app/jobs', type: 'HDMI_ALERT',
   })
-  return NextResponse.json(result, { status: result.sent > 0 ? 200 : 503 })
+  return NextResponse.json(result, { status: result.sent > 0 || result.suppressed ? 200 : 503 })
 }

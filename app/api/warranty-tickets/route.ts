@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import crypto from 'crypto'
 import { corsHeaders } from '@/lib/api-auth'
+import { sendStaffWebPush, logStaffAlertDelivery } from '@/lib/staff-web-push'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 
 /**
@@ -156,24 +157,19 @@ export async function POST(request: NextRequest) {
         title: 'New Warranty Claim',
         body: `${ticket.customer_name} - ${ticket.device_model || 'Device'} - ${ticket.issue_description.substring(0, 100)}`,
         job_id: autoMatch?.jobId || null,
+        link: '/app/warranty/' + ticket.id,
       })
 
-    // Send push notification to NF Hub app
-    try {
-      await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          app_id: 'nfd-repairs',
-          title: 'New Warranty Claim',
-          body: `${ticket.customer_name} - ${ticket.device_model || 'Device'} - ${ticket.issue_description.substring(0, 100)}`,
-          category: 'warranty',
-          priority: 'high',
-          deep_link: `https://nfd-repairs-app.vercel.app/admin/warranty`,
-        }),
-      })
-    } catch (e) {
-      console.error('[Notify] Failed to send push:', e)
+    const native = await sendStaffWebPush(supabase, { title: 'New warranty claim', body: 'Open the warranty ticket to review the problem.', type: 'WARRANTY_CLAIM', url: '/app/warranty/' + ticket.id, tag: 'warranty-' + ticket.id })
+    if (native.shouldFallback) {
+      try {
+        const response = await fetch(process.env.NOTIFY_API_URL || 'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({ app_id: 'nfd-repairs', title: 'New warranty claim', body: 'Open the warranty ticket to review the problem.', category: 'warranty', priority: 'high', deep_link: (process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app') + '/app/warranty/' + ticket.id }),
+        })
+        const result = await response.json()
+        await logStaffAlertDelivery(supabase, 'WARRANTY_CLAIM', 'nf-hub', response.ok && result.success === true && result.sent > 0 ? 'accepted' : 'failed')
+      } catch { await logStaffAlertDelivery(supabase, 'WARRANTY_CLAIM', 'nf-hub', 'failed') }
     }
 
     console.log('Warranty ticket created:', ticket.ticket_ref, `(${suggestions.length} suggestions)`)

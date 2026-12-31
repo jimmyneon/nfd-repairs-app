@@ -59,6 +59,19 @@ export default function MessagesPage() {
     return () => clearInterval(interval)
   }, [loadConversations])
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const phone = params.get('phone')
+    const uuid = /^[0-9a-f-]{36}$/i
+    if (phone && /^\+?\d{7,15}$/.test(phone)) {
+      setSelectedPhone(phone)
+      setSelectedName(phone)
+      const job = params.get('job'), enquiry = params.get('enquiry')
+      setSelectedJobId(job && uuid.test(job) ? job : null)
+      setSelectedEnquiryId(enquiry && uuid.test(enquiry) ? enquiry : null)
+    }
+  }, [])
+
   const filteredConversations = searchQuery
     ? conversations.filter((c) =>
         c.phone?.includes(searchQuery) ||

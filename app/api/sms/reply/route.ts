@@ -1,3 +1,5 @@
+import { waitUntil } from '@vercel/functions'
+import { sendStaffWebPush, type StaffPushAlert } from '@/lib/staff-web-push'
 import { isPostalRepair } from '@/lib/postal-repair'
 import { partsPaymentMessage } from '@/lib/parts-payment-message'
 import { describeUpcomingSpecial, effectiveWeek, hoursStatus, loadHoursConfig, noticeActive, type HoursConfig } from '@/lib/opening-hours'
@@ -11,6 +13,20 @@ import { getTurnaroundEstimate, getShortEta, calculateWorkloadFromJobs, type Wor
 import { SHOP_INFO } from '@/lib/constants'
 import { normaliseUkPhoneForLookup, phoneLookupFilter } from '@/lib/phone-lookup'
 import { linkOpenEnquiriesToJob } from '@/lib/enquiry-linking'
+
+
+// Push only after the existing inbound SMS deduplication and routing.
+// Keep customer message contents out of lock-screen notifications.
+function notifyStaffSms(db: SupabaseClient<any, any, any>, phone: string, type: string, title: string, opts: { jobId?: string; enquiryId?: string; url?: string } = {}) {
+  if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return
+  const number = normaliseUkPhoneForLookup(phone)
+  const params = new URLSearchParams({ phone: number })
+  if (opts.jobId) params.set('job', opts.jobId)
+  if (opts.enquiryId) params.set('enquiry', opts.enquiryId)
+  const alert: StaffPushAlert = { title, body: 'Open the repair app to review the message.', type,
+    url: opts.url || '/app/messages?' + params.toString(), jobId: opts.jobId, tag: 'sms-' + number + '-' + type }
+  waitUntil(sendStaffWebPush(db, alert).catch(() => {}))
+}
 
 /**
  * POST /api/sms/reply
@@ -178,6 +194,7 @@ export async function POST(request: NextRequest) {
         is_read: false,
       } as any)
       if (notificationError) throw notificationError
+      notifyStaffSms(supabase, phone, 'ORPHAN_SMS', 'Customer SMS needs review')
       return NextResponse.json({ success: true, routed_to: 'lookup_error', sms_sent: false })
     }
 
@@ -185,6 +202,7 @@ export async function POST(request: NextRequest) {
     if (isPostalRepair(job)) {
       await supabase.from('job_events').insert({ job_id: job.id, type: 'CUSTOMER_SMS', message: message.substring(0, 500) })
       await supabase.from('notifications').insert({ type: 'CUSTOMER_REPLY', title: `Postal repair message: ${job.job_ref}`, body: 'Reply by PS5 HDMI email only: ' + message.substring(0, 120), job_id: job.id, is_read: false })
+      notifyStaffSms(supabase, phone, 'CUSTOMER_REPLY', 'Postal repair message', { jobId: job.id, url: '/app/jobs/' + job.id })
       return NextResponse.json({ success: true, routed_to: 'postal_email_only', sms_sent: false })
     }
 
@@ -272,7 +290,10 @@ export async function POST(request: NextRequest) {
         ['DIAGNOSTIC', 'AWAITING_CUSTOMER'].includes(job.status) &&
         detectQuoteAcceptance(message).classification === 'accept'
 
-      // Notify staff
+      // Notify staff. Routine automated status requests stay quiet.
+      if ((staffInConversation || isQuoteApproval || !looksLikeStatusQuery) && !['COMPLETED', 'COLLECTED', 'READY_TO_COLLECT'].includes(job.status)) {
+        notifyStaffSms(supabase, phone, isQuoteApproval ? 'QUOTE_APPROVED' : 'CUSTOMER_REPLY', isQuoteApproval ? 'Quote approved by SMS' : 'Customer SMS reply', { jobId: job.id })
+      }
       try {
         await supabase.from('notifications').insert({
           type: 'CUSTOMER_REPLY',
@@ -358,6 +379,7 @@ export async function POST(request: NextRequest) {
             },
           })
 
+          notifyStaffSms(supabase, phone, 'DEPOSIT_PAID', 'Deposit reported – review payment', { jobId: job.id, url: '/app/jobs/' + job.id })
           // Notify staff so they can actually order the parts
           try {
             await supabase.from('notifications').insert({
@@ -683,6 +705,7 @@ export async function POST(request: NextRequest) {
       console.error('[sms/reply] Orphan notification insert failed:', e)
     }
 
+    notifyStaffSms(supabase, phone, 'ORPHAN_SMS', 'New unmatched customer SMS')
     return NextResponse.json({
       success: true,
       routed_to: 'orphan',
@@ -772,6 +795,7 @@ async function handleEnquiryReply({
       await logSms(supabase, 'QUOTE_CONFIRM_PROMPT', smsBody, result.ok, undefined, phone)
     }
 
+    notifyStaffSms(supabase, phone, 'QUOTE_REPLY', 'Customer replied to quote', { enquiryId: enquiry.id })
     // Notify staff that a reply came in and we sent a confirmation prompt
     try {
       await supabase.from('notifications').insert({
@@ -826,6 +850,7 @@ async function handleEnquiryReply({
     })
   }
 
+  notifyStaffSms(supabase, phone, 'QUOTE_REPLY', 'Quote reply needs review', { enquiryId: enquiry.id })
   // ---- Unclear → log for staff review ----
   try {
     await supabase.from('notifications').insert({
@@ -1016,6 +1041,7 @@ async function autoConvertEnquiry({
     message: `Job auto-created from SMS acceptance of enquiry ${enquiry.enquiry_ref}`,
   })
 
+  notifyStaffSms(supabase, phone, 'NEW_JOB', 'New job from SMS acceptance', { jobId: job.id, url: '/app/jobs/' + job.id })
   // Staff notification
   try {
     await supabase.from('notifications').insert({
@@ -1150,6 +1176,8 @@ async function handleWarrantyTicket({
     console.log(`[sms/reply] Created warranty ticket ${ticket.ticket_ref}`)
   }
 
+  await supabase.from('notifications').insert({ type: 'WARRANTY_REPLY', title: 'Warranty message needs attention', body: 'Customer replied about ' + job.job_ref, job_id: job.id, link: '/app/warranty/' + ticket.id, is_read: false })
+  notifyStaffSms(supabase, phone, 'WARRANTY_REPLY', 'Warranty message needs attention', { jobId: job.id, url: '/app/warranty/' + ticket.id })
   return NextResponse.json({
     success: true,
     routed_to: 'warranty_ticket',

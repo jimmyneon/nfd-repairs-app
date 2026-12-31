@@ -5,6 +5,7 @@ import { createServiceClient } from '@/lib/resilience'
 import { CHECKIN_VISIBLE_MS, isCheckinId, isCheckinProgress, isCheckinTotal, isTrustedPushEndpoint } from '@/lib/booking-checkin'
 import { completeBookingCheckin } from '@/lib/booking-checkin-server'
 import { sendStaffWebPush } from '@/lib/staff-web-push'
+import { normaliseStaffPushPreferences, STAFF_PUSH_CATEGORIES } from '@/lib/staff-push-preferences'
 
 export const dynamic = 'force-dynamic'
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -56,9 +57,25 @@ export async function POST(request: NextRequest) {
   }
   if (body.action === 'device-status') {
     if (!isTrustedPushEndpoint(body.endpoint)) return json({ enabled: false })
-    const { data, error } = await db.from('booking_checkin_alert_devices').select('endpoint')
+    const { data, error } = await db.from('booking_checkin_alert_devices').select('endpoint,enabled,preferences,legacy_fallback,expired_at')
       .eq('endpoint', body.endpoint).eq('user_id', user.id).maybeSingle()
-    return error ? json({ error: 'Alert status unavailable' }, 503) : json({ enabled: !!data })
+    return error ? json({ error: 'Alert status unavailable' }, 503) : json({
+      enabled: !!data && data.enabled !== false && !data.expired_at,
+      preferences: normaliseStaffPushPreferences(data?.preferences),
+      legacyFallback: data?.legacy_fallback !== false,
+      expired: Boolean(data?.expired_at),
+    })
+  }
+  if (body.action === 'device-preferences') {
+    if (!isTrustedPushEndpoint(body.endpoint) || typeof body.legacyFallback !== 'boolean' ||
+      !body.preferences || typeof body.preferences !== 'object' || Array.isArray(body.preferences) ||
+      !STAFF_PUSH_CATEGORIES.every(category => typeof body.preferences[category.key] === 'boolean')) {
+      return json({ error: 'Invalid notification preferences' }, 400)
+    }
+    const { data, error } = await db.from('booking_checkin_alert_devices').update({
+      preferences: normaliseStaffPushPreferences(body.preferences), legacy_fallback: body.legacyFallback, updated_at: new Date().toISOString(),
+    }).eq('endpoint', body.endpoint).eq('user_id', user.id).select('endpoint').maybeSingle()
+    return error || !data ? json({ error: 'Could not save preferences' }, 503) : json({ ok: true })
   }
   if (body.action === 'test-alert') {
     if (!isTrustedPushEndpoint(body.endpoint)) return json({ error: 'Invalid device' }, 400)
@@ -72,7 +89,7 @@ export async function POST(request: NextRequest) {
     const subscription = body.subscription
     if (typeof body.enabled !== 'boolean' || !isTrustedPushEndpoint(subscription?.endpoint)) return json({ error: 'Invalid device' }, 400)
     if (!body.enabled) {
-      const { error } = await db.from('booking_checkin_alert_devices').delete().eq('endpoint', subscription.endpoint).eq('user_id', user.id)
+      const { error } = await db.from('booking_checkin_alert_devices').update({ enabled: false, updated_at: new Date().toISOString() }).eq('endpoint', subscription.endpoint).eq('user_id', user.id)
       return error ? json({ error: 'Could not disable alerts' }, 503) : json({ ok: true })
     }
     if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return json({ error: 'Push alerts are not configured' }, 503)
@@ -80,7 +97,7 @@ export async function POST(request: NextRequest) {
     if (typeof p256dh !== 'string' || !/^[A-Za-z0-9_-]{80,100}={0,2}$/.test(p256dh) ||
         typeof auth !== 'string' || !/^[A-Za-z0-9_-]{20,30}={0,2}$/.test(auth)) return json({ error: 'Invalid subscription' }, 400)
     const { error } = await db.from('booking_checkin_alert_devices').upsert({
-      endpoint: subscription.endpoint, user_id: user.id, p256dh, auth, updated_at: new Date().toISOString(),
+      endpoint: subscription.endpoint, user_id: user.id, p256dh, auth, enabled: true, expired_at: null, updated_at: new Date().toISOString(),
     }, { onConflict: 'endpoint' })
     return error ? json({ error: 'Could not enable alerts' }, 503) : json({ ok: true })
   }

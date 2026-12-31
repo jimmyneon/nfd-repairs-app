@@ -1,5 +1,5 @@
 import type { createServiceClient } from '@/lib/resilience'
-import { sendStaffWebPush } from '@/lib/staff-web-push'
+import { sendStaffWebPush, logStaffAlertDelivery } from '@/lib/staff-web-push'
 
 type Client = ReturnType<typeof createServiceClient>
 type Alert = { title: string; body: string; jobId?: string | null; deepLink: string }
@@ -17,7 +17,7 @@ export async function sendStaffPaymentNotification(
       .select('metadata').eq('id', paymentId).single()
     if (error) throw error
     metadata = data?.metadata || {}
-    if (metadata.staff_alert_sent_at) return
+    if (metadata.staff_alert_sent_at || metadata.staff_alert_suppressed_at) return
   }
 
   const notification = {
@@ -36,8 +36,13 @@ export async function sendStaffPaymentNotification(
     type: 'PAYMENT', url: alert.deepLink, ...(alert.jobId ? { jobId: alert.jobId } : {}),
     ...(paymentId ? { tag: 'payment-' + paymentId } : {}),
   })
+  if (native.suppressed) {
+    if (paymentId) await supabase.from('payments').update({ metadata: { ...metadata, staff_alert_suppressed_at: new Date().toISOString() } }).eq('id', paymentId)
+    return
+  }
+  if (!native.sent && !native.shouldFallback) throw new Error('Web push unavailable; legacy fallback disabled')
   let channel = native.sent > 0 ? 'web-push' : 'nf-hub'
-  if (native.sent === 0) try {
+  if (native.shouldFallback) try {
     const response = await fetch(process.env.NOTIFY_API_URL ||
       'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -50,7 +55,9 @@ export async function sendStaffPaymentNotification(
     if (result.success !== true || !(result.sent > 0)) {
       throw new Error('Notify API did not deliver to any devices')
     }
+    await logStaffAlertDelivery(supabase, 'PAYMENT', 'nf-hub', 'accepted')
   } catch (error) {
+    await logStaffAlertDelivery(supabase, 'PAYMENT', 'nf-hub', 'failed')
     console.error('[Payment alert] NF Hub unavailable; using MacroDroid:', error)
     channel = 'macrodroid'
     // This is the staff-alert macro, separate from the customer SMS webhook.
@@ -64,6 +71,7 @@ export async function sendStaffPaymentNotification(
     const response = await fetch(webhookUrl.toString(), {
       method: 'POST', body: alert.deepLink, signal: AbortSignal.timeout(8000),
     })
+    await logStaffAlertDelivery(supabase, 'PAYMENT', 'macrodroid', response.ok ? 'accepted' : 'failed')
     if (!response.ok) throw new Error(`Staff alert webhook returned ${response.status}`)
   }
 
