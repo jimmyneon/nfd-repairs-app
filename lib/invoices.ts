@@ -91,9 +91,12 @@ export const COMPLETED_INVOICE_STATUSES = [
   'COMPLETED',
 ]
 export const money = (pence: number) =>
-  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(
-    pence / 100,
-  )
+  new Intl.NumberFormat('en-GB', {
+    style: 'currency',
+    currency: 'GBP',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(pence / 100)
 export const todayUK = () =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/London',
@@ -103,6 +106,23 @@ export const todayUK = () =>
   }).format(new Date())
 export const invoiceTotal = (p: InvoicePayload) =>
   p.items.reduce((sum, i) => sum + Math.round(i.quantity * i.unit_pence), 0)
+/** Keep payment status separate from money amounts across every invoice format. */
+export function invoicePaymentSummary(
+  invoice: Pick<Invoice, 'payload' | 'paid_pence' | 'status'>,
+) {
+  const total = invoiceTotal(invoice.payload)
+  const paid = invoice.paid_pence
+  const balance = invoice.status === 'void' ? 0 : Math.max(0, total - paid)
+  const status =
+    invoice.status === 'void' || total === 0
+      ? 'No payment due'
+      : balance === 0
+        ? 'Paid in full'
+        : paid > 0
+          ? 'Partially paid'
+          : 'Unpaid'
+  return { total, paid, balance, status, overpayment: Math.max(0, paid - total) }
+}
 export function validDate(v: unknown): v is string {
   return (
     typeof v === 'string' &&

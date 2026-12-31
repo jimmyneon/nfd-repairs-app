@@ -5,7 +5,7 @@ import path from 'path'
 import {
   DEFAULT_BILLING,
   Invoice,
-  invoiceTotal,
+  invoicePaymentSummary,
   money,
   paymentText,
 } from './invoices'
@@ -210,50 +210,42 @@ export async function invoicePdf(invoice: Invoice) {
     })
     y -= 13
   }
-  ensure(135)
+  const { total, paid, balance, status, overpayment } =
+    invoicePaymentSummary(invoice)
+  ensure(overpayment ? 155 : 135)
   y -= 6
-  const total = invoiceTotal(p),
-    paid = invoice.paid_pence,
-    balance = invoice.status === 'void' ? 0 : Math.max(0, total - paid)
-  draw('Total', 330, y, 11)
-  right(money(total), 543, y, 11, bold)
-  y -= 24
+  draw('Invoice total', 330, y, 12, bold)
+  right(money(total), 543, y, 14, bold)
+  y -= 21
   draw('Payments received', 330, y, 10)
   right(money(paid), 543, y)
-  y -= 32
-  draw(
-    invoice.status === 'void'
-      ? 'No payment due'
-      : balance
-        ? 'Balance due'
-        : 'Paid in full',
-    330,
-    y,
-    14,
-    bold,
-    green,
-  )
-  right(money(balance), 543, y, 16, bold)
-  y -= 24
-  if (paid > total) {
+  y -= 19
+  draw('Outstanding balance', 330, y, 11, bold)
+  right(money(balance), 543, y, 11, bold)
+  y -= 20
+  draw(status, 330, y, 12, bold, balance === 0 ? green : ink)
+  y -= 18
+  if (overpayment) {
     draw('Overpayment', 330, y)
-    right(money(paid - total), 543, y)
+    right(money(overpayment), 543, y)
     y -= 22
   }
   text('No VAT charged.', false, 9)
   y -= 22
-  ensure(65)
-  text(
-    invoice.status === 'void' ? 'Voided invoice' : 'Payment instructions',
-    true,
-    12,
-  )
-  y -= 5
-  text(
-    invoice.status === 'void'
-      ? 'This invoice has been voided. No payment is requested.'
-      : paymentText(p, invoice.number || undefined),
-  )
+  if (invoice.status === 'void' || balance > 0) {
+    ensure(65)
+    text(
+      invoice.status === 'void' ? 'Voided invoice' : 'Payment instructions',
+      true,
+      12,
+    )
+    y -= 5
+    text(
+      invoice.status === 'void'
+        ? 'This invoice has been voided. No payment is requested.'
+        : paymentText(p, invoice.number || undefined),
+    )
+  }
   if (p.notes) {
     y -= 22
     ensure(50)
