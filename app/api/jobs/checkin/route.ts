@@ -63,6 +63,7 @@ export async function POST(request: NextRequest) {
       enabled: !!data && data.enabled !== false && !data.expired_at,
       preferences: normaliseStaffPushPreferences(data?.preferences),
       legacyFallback: data?.legacy_fallback !== false,
+      expired: Boolean(data?.expired_at),
     })
   }
   if (body.action === 'device-preferences') {

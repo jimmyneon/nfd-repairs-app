@@ -56,7 +56,11 @@ export default function NotificationSetup({ settings = false }: { settings?: boo
       if (!enabled && !await requestNotificationPermission()) throw new Error('Allow notifications in your phone settings first.')
       const registration = await registerServiceWorker()
       if (!registration) throw new Error('Notifications are unavailable on this device.')
-      const existing = await registration.pushManager.getSubscription()
+      let existing = await registration.pushManager.getSubscription()
+      if (!enabled && existing) {
+        const state = await readDevice(existing.endpoint)
+        if (state.expired) { await existing.unsubscribe(); existing = null }
+      }
       const subscription = existing || (!enabled ? await subscribeToPushNotifications() : null)
       if (!subscription) throw new Error('Could not find this device’s notification subscription.')
       await post({ action: 'alert-device', enabled: !enabled, subscription: subscription.toJSON() })

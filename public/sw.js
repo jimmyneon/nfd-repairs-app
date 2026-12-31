@@ -186,9 +186,7 @@ self.addEventListener('notificationclick', (event) => {
         // Check if there's already a window open
         for (const client of clientList) {
           if (client.url.includes('/app') && 'focus' in client) {
-            client.focus()
-            client.navigate(urlToOpen)
-            return
+            return client.navigate(urlToOpen).then(windowClient => windowClient?.focus())
           }
         }
         // If no window is open, open a new one

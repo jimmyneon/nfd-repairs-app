@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { after } from 'next/server'
+import { waitUntil } from '@vercel/functions'
 import type { createServiceClient } from '@/lib/resilience'
 import { sendStaffWebPush, type StaffPushAlert } from '@/lib/staff-web-push'
 
@@ -14,7 +14,7 @@ export async function recordStaffCallAlert(db: ReturnType<typeof createServiceCl
     if (error) return false
     if (data?.length) {
       const { identity, detail, ...alert } = event
-      after(async () => { await sendStaffWebPush(db, { ...alert, tag: id }).catch(() => {}) })
+      waitUntil(sendStaffWebPush(db, { ...alert, tag: id }).catch(() => {}))
     }
     return true
   } catch { return false }

@@ -1,4 +1,4 @@
-import { after } from 'next/server'
+import { waitUntil } from '@vercel/functions'
 import { sendStaffWebPush, type StaffPushAlert } from '@/lib/staff-web-push'
 import { isPostalRepair } from '@/lib/postal-repair'
 import { partsPaymentMessage } from '@/lib/parts-payment-message'
@@ -25,7 +25,7 @@ function notifyStaffSms(db: SupabaseClient<any, any, any>, phone: string, type: 
   if (opts.enquiryId) params.set('enquiry', opts.enquiryId)
   const alert: StaffPushAlert = { title, body: 'Open the repair app to review the message.', type,
     url: opts.url || '/app/messages?' + params.toString(), jobId: opts.jobId, tag: 'sms-' + number + '-' + type }
-  after(async () => { await sendStaffWebPush(db, alert).catch(() => {}) })
+  waitUntil(sendStaffWebPush(db, alert).catch(() => {}))
 }
 
 /**

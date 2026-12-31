@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCronSecret } from '@/lib/api-auth'
-import { sendStaffWebPush } from '@/lib/staff-web-push'
+import { sendStaffWebPush, logStaffAlertDelivery } from '@/lib/staff-web-push'
 import { createServiceClient, isWithinUKSendingHours } from '@/lib/resilience'
 import { parseOpeningHours } from '@/lib/awaiting-device-followup'
 import { isShopOpenOnDate } from '@/lib/quote-followup'
@@ -114,7 +114,8 @@ export async function GET(request: NextRequest) {
         type: 'CALLBACK_REMINDER', url: link, tag: 'callback-' + enquiry.enquiry_ref,
       })
       if (native.shouldFallback) try {
-        await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
+        const response = await fetch(process.env.NOTIFY_API_URL || 'https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
+          signal: AbortSignal.timeout(8000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -126,7 +127,10 @@ export async function GET(request: NextRequest) {
             deep_link: `${appUrl}${link}`,
           }),
         })
+        const result = await response.json()
+        await logStaffAlertDelivery(supabase, 'CALLBACK_REMINDER', 'nf-hub', response.ok && result.success === true && result.sent > 0 ? 'accepted' : 'failed')
       } catch (e) {
+        await logStaffAlertDelivery(supabase, 'CALLBACK_REMINDER', 'nf-hub', 'failed')
         console.error('[callback-reminder] Push send failed:', e)
       }
 
