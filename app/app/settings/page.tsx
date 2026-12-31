@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
 import { useTheme } from 'next-themes'
+import NotificationSetup from '@/components/NotificationSetup'
 
 export const dynamic = 'force-dynamic'
 
@@ -111,44 +112,13 @@ function SmsPhonePairingCard() {
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme()
-  const [notificationsEnabled, setNotificationsEnabled] = useState(false)
   const [mounted, setMounted] = useState(false)
   const router = useRouter()
   const supabase = createClient() as any
 
   useEffect(() => {
     setMounted(true)
-    checkNotificationStatus()
   }, [])
-
-  const checkNotificationStatus = async () => {
-    // Check both browser permission AND database subscription
-    const hasPermission = 'Notification' in window && Notification.permission === 'granted'
-    
-    if (!hasPermission) {
-      setNotificationsEnabled(false)
-      return
-    }
-
-    // Check if user has an active subscription in the database
-    try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        const { data } = await supabase
-          .from('push_subscriptions')
-          .select('id')
-          .eq('user_id', user.id)
-          .single()
-        
-        setNotificationsEnabled(!!data)
-      } else {
-        setNotificationsEnabled(false)
-      }
-    } catch (error) {
-      console.error('Error checking subscription:', error)
-      setNotificationsEnabled(false)
-    }
-  }
 
   const toggleTheme = () => {
     const newTheme = theme === 'light' ? 'dark' : 'light'
@@ -230,28 +200,7 @@ export default function SettingsPage() {
             <Bell className="h-6 w-6 mr-2" />
             Notifications
           </h2>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-xl">
-              <div>
-                <p className="font-semibold text-gray-900 dark:text-white">Push Notifications</p>
-                <p className="text-sm text-gray-600 dark:text-gray-300">
-                  {notificationsEnabled ? 'Enabled' : 'Disabled'}
-                </p>
-              </div>
-              <div className={`px-4 py-2 rounded-full font-medium ${
-                notificationsEnabled 
-                  ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' 
-                  : 'bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-300'
-              }`}>
-                {notificationsEnabled ? 'Active' : 'Inactive'}
-              </div>
-            </div>
-            {!notificationsEnabled && (
-              <p className="text-sm text-gray-600 dark:text-gray-400 px-4">
-                Enable notifications in your browser settings to receive job updates
-              </p>
-            )}
-          </div>
+          <NotificationSetup settings />
         </div>
 
         {/* SMS Phone Pairing */}
@@ -270,7 +219,7 @@ export default function SettingsPage() {
             >
               <div>
                 <p className="font-semibold text-gray-900 dark:text-white">Notification Settings</p>
-                <p className="text-sm text-gray-600 dark:text-gray-300">Configure email/SMS per status</p>
+                <p className="text-sm text-gray-600 dark:text-gray-300">Manage staff push and customer email/SMS</p>
               </div>
               <ArrowLeft className="h-5 w-5 text-gray-400 rotate-180" />
             </Link>

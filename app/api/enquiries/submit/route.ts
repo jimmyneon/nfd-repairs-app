@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email'
 import { sendSms } from '@/lib/resilience'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 import { corsHeaders } from '@/lib/api-auth'
 import { checkRateLimit, getClientIP } from '@/lib/rate-limit'
 import { generateQuoteActionToken, quoteActionTokenExpiry } from '@/lib/job-utils'
@@ -564,10 +565,17 @@ export async function POST(request: NextRequest) {
     // notifications here only for non-repair services/AI Desk outcomes.
     // Keep this separate from MACRODROID_WEBHOOK_URL, which is the customer SMS
     // endpoint and expects JSON containing phone + message.
+    const staffNative = enquiry_type !== 'repair_quote'
+      ? await sendStaffWebPush(supabase as any, {
+        title: body.source === 'ai-desk' ? 'Receptionist enquiry' : isRemoteSupport ? 'Remote support request' : 'New customer enquiry',
+        body: 'Open the enquiry to see what the customer needs.',
+        type: body.source === 'ai-desk' ? 'CALL_ENQUIRY' : 'NEW_ENQUIRY',
+        url: '/app/enquiries?ref=' + encodeURIComponent(enquiryRef), tag: 'enquiry-' + enquiryRef,
+      }) : { sent: 0 }
     const notificationWebhookUrl =
       process.env.MACRODROID_NOTIFICATION_WEBHOOK_URL ||
       'https://trigger.macrodroid.com/4e59ada0-b4c6-443d-b189-3c7aa21a8454/repair-request'
-    if (enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
+    if (staffNative.sent === 0 && enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
         const enquiryUrl = `${appUrl}/app/enquiries?ref=${enquiryRef}`
@@ -587,7 +595,7 @@ export async function POST(request: NextRequest) {
     // deep link, unlike MacroDroid whose body must stay a bare URL. Fires for
     // personalised quotes, reviews, remote support, and every AI Desk call
     // outcome so staff see WHAT the caller wanted without opening the app.
-    if (enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
+    if (staffNative.sent === 0 && enquiry_type !== 'repair_quote' && (isRemoteSupport || body.source === 'ai-desk')) {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nfd-repairs-app.vercel.app'
         await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {

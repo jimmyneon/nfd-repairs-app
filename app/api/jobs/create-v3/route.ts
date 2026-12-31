@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { waitUntil } from '@vercel/functions'
 import { completeBookingCheckin } from '@/lib/booking-checkin-server'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 import { dispatchBookingNotification } from '@/lib/booking-notification-dispatch'
 import { createClient } from '@supabase/supabase-js'
 import { getFirstName, renderSmsTemplate, safeDeviceLabel } from '@/lib/sms-template'
@@ -396,6 +397,14 @@ export async function POST(request: NextRequest) {
       job_id: job.id,
       is_read: false,
     } as any)
+
+    // Avoid alerting the technician about work they just entered.
+    if (!skip_sms && !deferNotifications && !String(source || '').startsWith('staff_') && source !== 'enquiry_conversion') {
+      waitUntil(sendStaffWebPush(supabase as any, {
+        title: 'New incoming repair', body: safeDeviceLabel(jobData.device_make, jobData.device_model) + ' — booking confirmed.',
+        type: 'NEW_JOB', url: '/app/jobs/' + job.id, jobId: job.id,
+      }))
+    }
 
     // Determine SMS template based on job source and status
     // API jobs (quote approvals) no longer require onboarding before drop-off

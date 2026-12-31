@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCronSecret } from '@/lib/api-auth'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 import { createServiceClient, isWithinUKSendingHours } from '@/lib/resilience'
 import { parseOpeningHours } from '@/lib/awaiting-device-followup'
 import { isShopOpenOnDate } from '@/lib/quote-followup'
@@ -108,7 +109,11 @@ export async function GET(request: NextRequest) {
 
       // NF Hub push — same channel as the original enquiry alert so the
       // reminder lands on the staff phone, not just the in-app list.
-      try {
+      const native = await sendStaffWebPush(supabase, {
+        title: 'Quote callback overdue', body: 'A caller is waiting for a quote. Open the enquiry to respond.',
+        type: 'CALLBACK_REMINDER', url: link, tag: 'callback-' + enquiry.enquiry_ref,
+      })
+      if (native.sent === 0) try {
         await fetch('https://notify-50nol3u3c-jimmys-projects-9bf84ee4.vercel.app/api/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

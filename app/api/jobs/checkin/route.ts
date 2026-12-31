@@ -4,6 +4,7 @@ import { requireStaffUser } from '@/lib/api-auth'
 import { createServiceClient } from '@/lib/resilience'
 import { CHECKIN_VISIBLE_MS, isCheckinId, isCheckinProgress, isCheckinTotal, isTrustedPushEndpoint } from '@/lib/booking-checkin'
 import { completeBookingCheckin } from '@/lib/booking-checkin-server'
+import { sendStaffWebPush } from '@/lib/staff-web-push'
 
 export const dynamic = 'force-dynamic'
 const headers = { 'Cache-Control': 'private, no-store' }
@@ -58,6 +59,14 @@ export async function POST(request: NextRequest) {
     const { data, error } = await db.from('booking_checkin_alert_devices').select('endpoint')
       .eq('endpoint', body.endpoint).eq('user_id', user.id).maybeSingle()
     return error ? json({ error: 'Alert status unavailable' }, 503) : json({ enabled: !!data })
+  }
+  if (body.action === 'test-alert') {
+    if (!isTrustedPushEndpoint(body.endpoint)) return json({ error: 'Invalid device' }, 400)
+    const result = await sendStaffWebPush(db, {
+      title: 'NFD Repairs test', body: 'Staff push notifications are working.',
+      url: '/app/jobs', type: 'TEST', tag: 'staff-test',
+    }, { userId: user.id, endpoint: body.endpoint })
+    return result.sent > 0 ? json({ ok: true }) : json({ error: 'Test not accepted. Check or re-enable notifications.' }, 503)
   }
   if (body.action === 'alert-device') {
     const subscription = body.subscription

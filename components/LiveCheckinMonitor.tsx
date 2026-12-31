@@ -3,68 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Bell, BellOff, CheckCircle, Smartphone, WifiOff } from 'lucide-react'
+import { CheckCircle, Smartphone, WifiOff } from 'lucide-react'
 import { CHECKIN_STALE_MS, CHECKIN_VISIBLE_MS, CheckinSession, checkinLabel } from '@/lib/booking-checkin'
-import { registerServiceWorker, requestNotificationPermission, subscribeToPushNotifications } from '@/lib/notifications'
-
-async function post(body: Record<string, unknown>) {
-  const result = await fetch('/api/jobs/checkin', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), cache: 'no-store',
-  })
-  if (!result.ok) {
-    const data = await result.json().catch(() => ({}))
-    throw new Error(data.error || 'Check-in alerts unavailable')
-  }
-  return result.json()
-}
-
-function CheckinAlertSetting() {
-  const [enabled, setEnabled] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  useEffect(() => {
-    if (!('serviceWorker' in navigator) || !('Notification' in window)) return
-    let cancelled = false
-    void navigator.serviceWorker.getRegistration().then(async registration => {
-      const sub = await registration?.pushManager?.getSubscription()
-      if (!sub || Notification.permission !== 'granted') return
-      const status = await post({ action: 'device-status', endpoint: sub.endpoint })
-      if (!cancelled) setEnabled(!!status.enabled)
-    }).catch(() => {})
-    return () => { cancelled = true }
-  }, [])
-
-  async function toggle() {
-    setBusy(true)
-    setMessage('')
-    try {
-      if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) {
-        throw new Error('For iPhone or iPad, add this app to your Home Screen first.')
-      }
-      if (!enabled && !await requestNotificationPermission()) throw new Error('Allow notifications in your phone settings first.')
-      const registration = await registerServiceWorker()
-      if (!registration) throw new Error('Notifications are unavailable on this device.')
-      const existing = await registration.pushManager.getSubscription()
-      const subscription = existing || (!enabled ? await subscribeToPushNotifications() : null)
-      if (!subscription) throw new Error('Could not find this device’s notification subscription.')
-      await post({ action: 'alert-device', enabled: !enabled, subscription: subscription.toJSON() })
-      setEnabled(!enabled)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not change alerts.')
-    } finally { setBusy(false) }
-  }
-  return (
-    <div className="flex flex-col items-start gap-1">
-      <button type="button" disabled={busy} onClick={toggle} className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:text-primary disabled:opacity-50">
-        {enabled ? <Bell className="w-4 h-4 text-primary" /> : <BellOff className="w-4 h-4" />}
-        {busy ? 'Updating…' : enabled ? 'Check-in alerts on · Turn off' : 'Enable check-in alerts on this device'}
-      </button>
-      {message && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{message}</p>}
-    </div>
-  )
-}
-
 export default function LiveCheckinMonitor({ inline = false }: { inline?: boolean }) {
   const pathname = usePathname()
   const allowed = !!pathname && pathname.startsWith('/app/') &&
@@ -122,7 +62,7 @@ export default function LiveCheckinMonitor({ inline = false }: { inline?: boolea
 
   if (!allowed) return null
   const recent = sessions.filter(s => now - Date.parse(s.updated_at) <= CHECKIN_VISIBLE_MS)
-  if (!inline && recent.length === 0) return null
+  if (recent.length === 0) return null
   return (
     <section aria-label="Live customer check-in" className={inline ? 'space-y-2' : 'fixed bottom-3 right-3 z-40 w-[calc(100%_-_1.5rem)] max-w-[21rem] space-y-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg p-3'}>
       {recent.length > 0 && <div className="space-y-2" aria-live="polite">
@@ -147,7 +87,6 @@ export default function LiveCheckinMonitor({ inline = false }: { inline?: boolea
           )
         })}
       </div>}
-      {inline && <CheckinAlertSetting />}
     </section>
   )
 }

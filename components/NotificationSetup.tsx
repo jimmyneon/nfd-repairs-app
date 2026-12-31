@@ -1,122 +1,80 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Bell, BellOff, X } from 'lucide-react'
-import { 
-  registerServiceWorker, 
-  requestNotificationPermission, 
-  subscribeToPushNotifications,
-  savePushSubscription,
-  checkNotificationSupport 
-} from '@/lib/notifications'
-import { supabase } from '@/lib/supabase'
+import { Bell, BellOff } from 'lucide-react'
+import { registerServiceWorker, requestNotificationPermission, subscribeToPushNotifications } from '@/lib/notifications'
 
-export default function NotificationSetup() {
-  const [showPrompt, setShowPrompt] = useState(false)
-  const [notificationsEnabled, setNotificationsEnabled] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [support, setSupport] = useState({ serviceWorker: false, notification: false, pushManager: false })
+async function post(body: Record<string, unknown>) {
+  const result = await fetch('/api/jobs/checkin', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), cache: 'no-store',
+  })
+  if (!result.ok) {
+    const data = await result.json().catch(() => ({}))
+    throw new Error(data.error || 'Staff alerts unavailable')
+  }
+  return result.json()
+}
 
+export default function NotificationSetup({ settings = false }: { settings?: boolean }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
   useEffect(() => {
-    const checkSupport = checkNotificationSupport()
-    setSupport(checkSupport)
-
-    if (checkSupport.notification) {
-      const currentPermission = Notification.permission
-      setNotificationsEnabled(currentPermission === 'granted')
-      
-      const hasAsked = localStorage.getItem('notification-prompt-shown')
-      
-      // Only show prompt if permission is default AND we haven't asked before
-      if (!hasAsked && currentPermission === 'default') {
-        setTimeout(() => setShowPrompt(true), 3000)
-      }
-      
-      // If permission was granted or denied, mark as asked
-      if (currentPermission !== 'default' && !hasAsked) {
-        localStorage.setItem('notification-prompt-shown', 'true')
-      }
-    }
-
-    registerServiceWorker()
+    if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) { setEnabled(false); return }
+    let cancelled = false
+    void registerServiceWorker().then(async registration => {
+      if (!registration) throw new Error('Service worker unavailable')
+      const sub = await registration.pushManager.getSubscription()
+      if (!sub || Notification.permission !== 'granted') { if (!cancelled) setEnabled(false); return }
+      const status = await post({ action: 'device-status', endpoint: sub.endpoint })
+      if (!cancelled) setEnabled(!!status.enabled)
+    }).catch(() => { if (!cancelled) { setEnabled(false); setMessage('Could not check alert status. Try enabling again.') } })
+    return () => { cancelled = true }
   }, [])
 
-  const enableNotifications = async () => {
-    setLoading(true)
-
-    const permission = await requestNotificationPermission()
-    
-    if (permission) {
-      const subscription = await subscribeToPushNotifications()
-      
-      if (subscription) {
-        const { data: { user } } = await supabase.auth.getUser()
-        
-        if (user) {
-          await savePushSubscription(subscription, user.id)
-          setNotificationsEnabled(true)
-          setShowPrompt(false)
-          localStorage.setItem('notification-prompt-shown', 'true')
-        }
+  async function toggle() {
+    setBusy(true)
+    setMessage('')
+    try {
+      if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) {
+        throw new Error('For iPhone or iPad, add this app to your Home Screen first.')
       }
-    } else {
-      localStorage.setItem('notification-prompt-shown', 'true')
-      setShowPrompt(false)
-    }
-
-    setLoading(false)
+      if (!enabled && !await requestNotificationPermission()) throw new Error('Allow notifications in your phone settings first.')
+      const registration = await registerServiceWorker()
+      if (!registration) throw new Error('Notifications are unavailable on this device.')
+      const existing = await registration.pushManager.getSubscription()
+      const subscription = existing || (!enabled ? await subscribeToPushNotifications() : null)
+      if (!subscription) throw new Error('Could not find this device’s notification subscription.')
+      await post({ action: 'alert-device', enabled: !enabled, subscription: subscription.toJSON() })
+      setEnabled(!enabled)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not change alerts.')
+    } finally { setBusy(false) }
   }
-
-  const dismissPrompt = () => {
-    setShowPrompt(false)
-    localStorage.setItem('notification-prompt-shown', 'true')
-  }
-
-  if (!support.notification || !support.pushManager) {
-    return null
-  }
-
-  if (showPrompt && !notificationsEnabled) {
-    return (
-      <div className="fixed bottom-4 left-4 right-4 bg-white rounded-lg shadow-lg p-4 z-50 border border-primary/20">
-        <button
-          onClick={dismissPrompt}
-          className="absolute top-2 right-2 text-gray-400 hover:text-gray-600"
-        >
-          <X className="h-5 w-5" />
-        </button>
-        
-        <div className="flex items-start space-x-3">
-          <div className="flex-shrink-0">
-            <Bell className="h-6 w-6 text-primary" />
-          </div>
-          <div className="flex-1">
-            <h3 className="font-semibold text-gray-900 mb-1">
-              Enable Push Notifications
-            </h3>
-            <p className="text-sm text-gray-600 mb-3">
-              Get instant alerts for new jobs and status updates, even when the app is closed.
-            </p>
-            <div className="flex space-x-2">
-              <button
-                onClick={enableNotifications}
-                disabled={loading}
-                className="btn-primary text-sm py-2 disabled:opacity-50"
-              >
-                {loading ? 'Enabling...' : 'Enable Notifications'}
-              </button>
-              <button
-                onClick={dismissPrompt}
-                className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm hover:bg-gray-300"
-              >
-                Not Now
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return null
+  if (!settings && enabled !== false) return null
+  if (enabled === null) return <p className="text-sm text-gray-500">Checking notifications…</p>
+  return (
+    <div className={settings ? 'space-y-2' : 'rounded-xl border-2 border-primary/30 bg-white dark:bg-gray-800 p-4 shadow-sm space-y-2'}>
+      <p className="font-bold text-gray-900 dark:text-white">{settings ? 'Staff push notifications' : 'Enable staff notifications'}</p>
+      <p className="text-sm text-gray-600 dark:text-gray-300">{enabled ? 'Enabled for this device.' : 'Get booking and action alerts even when the app is closed.'}</p>
+      <button type="button" disabled={busy} onClick={toggle} className={enabled ? 'flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50' : 'btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-50'}>
+        {enabled ? <Bell className="w-4 h-4 text-primary" /> : <BellOff className="w-4 h-4" />}
+        {busy ? 'Updating…' : enabled ? 'Turn off on this device' : 'Enable notifications'}
+      </button>
+      {settings && enabled && <button type="button" disabled={busy} onClick={async () => {
+        setBusy(true); setMessage('')
+        try {
+          const registration = await navigator.serviceWorker.getRegistration()
+          const sub = await registration?.pushManager.getSubscription()
+          if (!sub) throw new Error('No device subscription found.')
+          await post({ action: 'test-alert', endpoint: sub.endpoint })
+          setMessage('Test accepted by push service. Check your notifications.')
+        } catch (error) { setMessage(error instanceof Error ? error.message : 'Test failed.') }
+        finally { setBusy(false) }
+      }} className="btn-primary disabled:opacity-50">Send test notification</button>}
+      {message && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{message}</p>}
+    </div>
+  )
 }
+
