@@ -33,7 +33,9 @@ function notifyStaffSms(db: SupabaseClient<any, any, any>, phone: string, type: 
  *
  * Handle inbound SMS replies from MacroDroid. Routing priority:
  *
- *   1. Active repair_quote enquiry by phone → run quote-acceptance detector
+ *   1. Active repair_quote enquiry by phone → check priced quote readiness first
+ *      - Personalised quote pending → hold for staff, never invite acceptance
+ *      - Priced quote available → run quote-acceptance detector
  *      - High-confidence "yes"  → auto-convert enquiry to job + text customer
  *      - Medium ("ok", "thanks") → send "Reply YES to confirm" prompt
  *      - High-confidence "no"   → mark enquiry rejected + polite close-out
@@ -219,7 +221,7 @@ export async function POST(request: NextRequest) {
       new Date(job.created_at) >= new Date(activeEnquiry.created_at)
     ))
 
-    if (activeEnquiry && !looksLikeStatusQuery && !jobSupersedesEnquiry) {
+    if (activeEnquiry && !jobSupersedesEnquiry && (!looksLikeStatusQuery || (!jobIsActive && isEnquiryAwaitingPricedQuote(activeEnquiry)))) {
       console.log(`[sms/reply] → Routing to enquiry handler (${activeEnquiry.enquiry_ref})`)
       return handleEnquiryReply({
         supabase,
@@ -724,6 +726,15 @@ export async function POST(request: NextRequest) {
 // ---------------------------------------------------------------------------
 // Enquiry reply handler — runs the acceptance detector
 // ---------------------------------------------------------------------------
+// Instant website quotes already display a price to the customer. Manual/
+// personalised quotes must also have been successfully issued (the send
+// route only sets quote_sent_at after a priced quote is sent).
+function isEnquiryAwaitingPricedQuote(enquiry: any): boolean {
+  const price = Number(enquiry.quoted_price)
+  if (!Number.isFinite(price) || price <= 0) return true
+  return enquiry.quote_type !== 'instant' && !enquiry.quote_sent_at
+}
+
 async function handleEnquiryReply({
   supabase,
   enquiry,
@@ -739,6 +750,7 @@ async function handleEnquiryReply({
   threadId?: string
   timestamp?: string
 }) {
+  const awaitingPricedQuote = isEnquiryAwaitingPricedQuote(enquiry)
   const detection = detectQuoteAcceptance(message)
   const webhookUrl = process.env.MACRODROID_WEBHOOK_URL
   const now = new Date().toISOString()
@@ -765,13 +777,61 @@ async function handleEnquiryReply({
     await supabase.from('enquiries').update({
       customer_notes: [
         ...existingNotes,
-        { type: 'customer_sms', message: message.substring(0, 500), timestamp: timestamp || now, classification: detection.classification },
+        { type: 'customer_sms', message: message.substring(0, 500), timestamp: timestamp || now, classification: awaitingPricedQuote ? 'awaiting_priced_quote' : detection.classification },
       ],
       ...followupReplyFields,
       updated_at: now,
     }).eq('id', enquiry.id)
   } catch (e) {
     console.error('[sms/reply] Failed to append customer note:', e)
+  }
+
+  // Never confirm a booking or decline a repair based on an SMS while a
+  // personalised quote is outstanding. All replies remain visible to staff.
+  if (awaitingPricedQuote) {
+    const acknowledgementOnly = /^(?:ok(?:ay)?|thanks|thank you|cheers|great|perfect|brilliant|lovely)(?:[\s,.!]+(?:thanks|thank you|cheers))?[\s,.!]*$/i.test(message.trim())
+    let smsSent = false
+
+    // A simple acknowledgement needs no response. For actual questions or
+    // premature acceptance, reinforce the pending state at most once in 30
+    // minutes per customer, including outside opening hours.
+    if (!acknowledgementOnly && enquiry.status !== 'rejected' && isSmsConfigured()) {
+      const phoneFilter = phoneLookupFilter(phone)
+      const { count, error } = await supabase.from('sms_logs')
+        .select('id', { count: 'exact', head: true })
+        .filter('recipient_phone', phoneFilter.operator, phoneFilter.value)
+        .eq('template_key', 'QUOTE_PENDING_REMINDER')
+        .in('status', ['SENT', 'PENDING'])
+        .gte('created_at', new Date(Date.now() - 30 * 60 * 1000).toISOString())
+
+      // Fail quietly if the rate-limit lookup fails.
+      if (!error && count === 0) {
+        const smsBody = enquiry.status === 'more_info_requested'
+          ? `Hi ${getFirstName(enquiry.customer_name)}, thanks for your message. We'll review it as soon as possible during our opening hours. We haven't issued a repair quote yet.\n\nNFD Repairs`
+          : `Hi ${getFirstName(enquiry.customer_name)}, we're still preparing your personalised quote. We'll get back to you as soon as possible during our opening hours. No repair has been booked yet, and there's no need to reply until you receive your quote.\n\nNFD Repairs`
+        const result = await sendSms(phone, smsBody)
+        smsSent = result.ok
+        await logSms(supabase, 'QUOTE_PENDING_REMINDER', smsBody, result.ok, undefined, phone)
+      }
+    }
+
+    if (!acknowledgementOnly) {
+      notifyStaffSms(supabase, phone, 'QUOTE_REPLY', 'Personalised quote reply needs review', { enquiryId: enquiry.id })
+      await supabase.from('notifications').insert({
+        type: 'QUOTE_REPLY',
+        title: `Personalised quote pending: ${enquiry.enquiry_ref}`,
+        body: `${enquiry.customer_name}: "${message.substring(0, 100)}" — awaiting a priced quote.`,
+        is_read: false,
+      } as any)
+    }
+
+    return NextResponse.json({
+      success: true,
+      routed_to: 'enquiry_quote_pending',
+      enquiry_ref: enquiry.enquiry_ref,
+      classification: 'awaiting_priced_quote',
+      sms_sent: smsSent,
+    })
   }
 
   // ---- High-confidence ACCEPTANCE → auto-convert to job ----
@@ -2133,4 +2193,5 @@ async function detectAutoReply(message: string, job: any, smsCount: number = 0, 
   // --- Update intent (default) ---
   return buildUpdateReply(job, smsCount)
 }
+
 

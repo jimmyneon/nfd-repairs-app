@@ -365,6 +365,9 @@ export async function POST(request: NextRequest) {
 
         updateFields.quoted_price = price
         updateFields.quote_type = 'personalised'
+        // A previous successful send must not authorise acceptance of a newly
+        // changed quote before this send succeeds.
+        updateFields.quote_sent_at = null
         updateFields.quote_sent_method = method
         updateFields.part_status = partStatus
         updateFields.status = 'pending'
@@ -898,3 +901,4 @@ ${personalisedHtml}
     return NextResponse.json({ error: 'Internal server error' }, { status: 500, headers })
   }
 }
+
