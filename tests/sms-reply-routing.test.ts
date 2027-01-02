@@ -93,6 +93,9 @@ function makeSupabase(state: State, caps: Record<string, any[]>) {
               if (q._in.status) return { data: state.workloadJobs ?? [], error: null }
               return { data: (state.jobs ?? []).filter(matches), error: null }
             case 'sms_logs':
+              if (q._count && q._eq.template_key === 'QUOTE_PENDING_REMINDER') {
+                return { data: null, count: (caps.sms_logs_inserts ?? []).filter(log => log.template_key === 'QUOTE_PENDING_REMINDER' && q._in.status.includes(log.status)).length, error: null }
+              }
               if (q._count) return { data: null, count: q._in.template_key ? 0 : (state.staffSmsCount ?? 0), error: null }
               return { data: [], error: null }
             case 'admin_settings':
@@ -196,8 +199,48 @@ describe('sms/reply routing', () => {
   it('routes a formatted enquiry reply instead of treating it as a new customer', async () => {
     setup({ enquiries: [openEnquiry({ customer_phone: '07700 900123' })], jobs: [] })
     const res = await post('+447700900123', 'The glass is cracked on both sides')
-    expect((await res.json()).routed_to).toBe('enquiry_unclear')
+    expect((await res.json()).routed_to).toBe('enquiry_quote_pending')
     expect(caps.enquiries_updates.length).toBeGreaterThan(0)
+  })
+
+  it.each(['Thank you', 'OK, thanks!', 'Great'])('does not prompt for acceptance of an unpriced enquiry after %s', async message => {
+    setup({ enquiries: [openEnquiry({ quote_type: 'personalised', quoted_price: null })] })
+    const response = await post(PHONE, message)
+    expect(await response.json()).toMatchObject({ routed_to: 'enquiry_quote_pending', sms_sent: false })
+    expect(mocks.sendSms).not.toHaveBeenCalled()
+    expect(caps.jobs_inserts).toBeUndefined()
+    expect(caps.enquiries_updates[0].row.customer_notes[0]).toMatchObject({ message, classification: 'awaiting_priced_quote' })
+  })
+
+  it.each([
+    { quote_type: 'personalised', quoted_price: null, quote_sent_at: null },
+    { quote_type: 'personalized', quoted_price: 150, quote_sent_at: null },
+    { quote_type: 'personalised', quoted_price: 0, quote_sent_at: '2026-11-20T10:00:00Z' },
+    { quote_type: 'instant', quoted_price: null },
+    { quote_type: 'personalised', quoted_price: null, commitment_type: 'remind_later' },
+  ])('holds premature acceptance of an outstanding quote (%j)', async fields => {
+    setup({ enquiries: [openEnquiry(fields)] })
+    expect(await (await post(PHONE, 'yes please')).json()).toMatchObject({ routed_to: 'enquiry_quote_pending', sms_sent: true })
+    expect(caps.jobs_inserts).toBeUndefined()
+    expect(caps.enquiries_updates.every(update => !update.row.status && !update.row.proceed_with_repair)).toBe(true)
+    expect(mocks.sendSms.mock.calls[0][1]).toContain('during our opening hours')
+    expect(mocks.sendSms.mock.calls[0][1]).not.toContain('Reply YES')
+  })
+
+  it('reinforces the pending quote once when a customer repeatedly chases it', async () => {
+    setup({ enquiries: [openEnquiry({ quote_type: 'personalised' })] })
+    expect(await (await post(PHONE, 'How long will it take?')).json()).toMatchObject({ routed_to: 'enquiry_quote_pending', sms_sent: true })
+    expect(await (await post(PHONE, 'YES')).json()).toMatchObject({ routed_to: 'enquiry_quote_pending', sms_sent: false })
+    expect(await (await post(PHONE, 'Please go ahead')).json()).toMatchObject({ routed_to: 'enquiry_quote_pending', sms_sent: false })
+    expect(mocks.sendSms).toHaveBeenCalledTimes(1)
+    expect(caps.enquiries_updates).toHaveLength(3)
+    expect(caps.jobs_inserts).toBeUndefined()
+  })
+
+  it('allows acceptance after a personalised price has actually been sent', async () => {
+    setup({ enquiries: [openEnquiry({ quote_type: 'personalised', quoted_price: 150, quote_sent_at: '2026-11-20T10:00:00Z' })] })
+    expect(await (await post(PHONE, 'yes please')).json()).toMatchObject({ routed_to: 'enquiry_accept' })
+    expect(caps.jobs_inserts[0]).toMatchObject({ quoted_price: 150, price_total: 150 })
   })
 
   it('notifies staff instead of sending a false no-repair SMS when lookup fails', async () => {
@@ -219,7 +262,7 @@ describe('sms/reply routing', () => {
     setup({ enquiries: [openEnquiry({ status, customer_notes: 'Customer originally asked about cracked glass' })], jobs: [] })
     const response = await post(PHONE, 'The glass is cracked on both sides')
     expect(response.status).toBe(200)
-    expect((await response.json()).routed_to).toBe('enquiry_unclear')
+    expect((await response.json()).routed_to).toBe('enquiry_quote_pending')
     const notes = caps.enquiries_updates.find(update => update.row.customer_notes)?.row.customer_notes
     expect(notes[0]).toEqual({ type: 'note', message: 'Customer originally asked about cracked glass' })
     expect(notes[1]).toMatchObject({ type: 'customer_sms', message: 'The glass is cracked on both sides' })
@@ -298,6 +341,8 @@ describe('sms/reply routing', () => {
   it('still auto-converts an enquiry that is newer than the job and for a different device', async () => {
     const enquiry = openEnquiry({
       device_model: 'iPhone 13',
+      quote_type: 'instant',
+      quoted_price: 100,
       created_at: '2026-11-17T09:00:00Z', // after the job
     })
     setup({ enquiries: [enquiry], jobs: [realJob()], staffSmsCount: 0 })
@@ -491,3 +536,4 @@ describe('phoneLookupFilter', () => {
     }
   })
 })
+
