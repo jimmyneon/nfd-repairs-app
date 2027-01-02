@@ -32,7 +32,8 @@ export async function sendStaffPaymentNotification(
   if (insertError) throw insertError
 
   const native = await sendStaffWebPush(supabase, {
-    title: 'Payment received', body: 'Open the payment record to view the details.',
+    title: /^(Repair|Enquiry) deposit —/.test(alert.title) ? 'Deposit received' : 'Payment received',
+    body: 'Open the payment record to view the details.',
     type: 'PAYMENT', url: alert.deepLink, ...(alert.jobId ? { jobId: alert.jobId } : {}),
     ...(paymentId ? { tag: 'payment-' + paymentId } : {}),
   })

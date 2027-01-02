@@ -162,7 +162,7 @@ async function handleSessionCompleted(
     })
     .eq('stripe_session_id', session.id)
     .eq('status', 'open')
-    .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind')
+    .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, paid_at')
 
   if (updateErr) throw updateErr
 
@@ -174,6 +174,7 @@ async function handleSessionCompleted(
     amount_pence: number
     kind: string
     status?: string
+    paid_at?: string | null
   } | null
 
   let payment: PaymentRow = updatedRows?.[0] ?? null
@@ -184,7 +185,7 @@ async function handleSessionCompleted(
     // create — distinguish by fetching the row.
     const { data: existing } = await supabase
       .from('payments')
-      .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, status')
+      .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, status, paid_at')
       .eq('stripe_session_id', session.id)
       .maybeSingle()
 
@@ -209,7 +210,7 @@ async function handleSessionCompleted(
           updated_at: now,
           customer_email: session.customer_details?.email ?? null,
         })
-        .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind')
+        .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, paid_at')
         .single()
 
       if (insertErr) {
@@ -217,7 +218,7 @@ async function handleSessionCompleted(
         if (insertErr.code === '23505') {
           const { data: raced } = await supabase
             .from('payments')
-            .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, status')
+            .select('id, job_id, enquiry_ref, repair_fund_id, amount_pence, kind, status, paid_at')
             .eq('stripe_session_id', session.id)
             .maybeSingle()
           payment = raced
@@ -232,85 +233,92 @@ async function handleSessionCompleted(
   }
 
   const kind = payment?.kind || metadataKind
-  const jobId = payment?.job_id || session.metadata?.job_id || null
+  let jobId = payment?.job_id || session.metadata?.job_id || null
   const enquiryRef = payment?.enquiry_ref || session.metadata?.enquiry_ref || null
   const fundId =
     payment?.repair_fund_id || session.metadata?.repair_fund_id || null
   const amountPence = payment?.amount_pence ?? session.amount_total ?? 0
+  const paidAt = payment?.paid_at || now
 
-  // ---- Side effects per kind — only on the open→paid transition ----
+  // An enquiry checkout can finish after staff have converted it into a job.
+  // Resolve that link at settlement time, not at checkout creation time.
   const settled = ranTransition || payment?.status === 'paid'
-  if (settled && kind === 'job_deposit' && jobId) {
-    const { error: depositError } = await supabase
-      .from('jobs')
-      .update({
-        deposit_received: true,
-        deposit_received_at: now,
-        updated_at: now,
-      })
-      .eq('id', jobId)
-    if (depositError) throw depositError
-    if (ranTransition) await supabase.from('job_events').insert({
-      job_id: jobId,
-      type: 'SYSTEM',
-      message: `Deposit of £${(amountPence / 100).toFixed(2)} paid via Stripe`,
-    })
-    if (ranTransition) await sendDepositReceivedSms(supabase, jobId, amountPence)
+  const isDeposit = kind === 'job_deposit' || kind === 'enquiry_deposit'
+  const isRepairPayment = isDeposit || kind === 'job_payment' || kind === 'enquiry_payment'
+  if (settled && enquiryRef && (kind === 'enquiry_deposit' || kind === 'enquiry_payment')) {
+    const { data: enquiry, error: enquiryError } = await supabase.from('enquiries')
+      .select('converted_job_id').eq('enquiry_ref', enquiryRef).single()
+    if (enquiryError) throw enquiryError
+    const { error } = await supabase.from('enquiries')
+      .update(isDeposit ? { deposit_received: true, deposit_received_at: paidAt } : { payment_received: true })
+      .eq('enquiry_ref', enquiryRef)
+    if (error) throw error
+    if (enquiry?.converted_job_id && !jobId) {
+      jobId = enquiry.converted_job_id
+      if (payment) {
+        const { error: linkError } = await supabase.from('payments')
+          .update({ job_id: jobId, updated_at: now }).eq('id', payment.id).is('job_id', null)
+        if (linkError) throw linkError
+      }
+    }
   }
 
-  if (settled && (kind === 'job_payment' || kind === 'job_deposit') && jobId) {
-    // A job is fully paid when the running total covers the price —
-    // including anything paid earlier against its source enquiry.
+  if (settled && isRepairPayment && jobId) {
     const { data: job, error: jobReadError } = await supabase
       .from('jobs')
-      .select('price_total, deposit_required, deposit_received, deposit_amount, payment_received')
+      .select('status,price_total,deposit_required,deposit_received,deposit_received_at,deposit_amount,payment_received,parts_ordered_at,requires_parts_order,parts_required')
       .eq('id', jobId)
       .single()
     if (jobReadError || !job) throw jobReadError || new Error('Payment job not found')
     const { data: srcEnquiry, error: enquiryReadError } = await supabase
-      .from('enquiries')
-      .select('enquiry_ref')
-      .eq('converted_job_id', jobId)
-      .maybeSingle()
+      .from('enquiries').select('enquiry_ref').eq('converted_job_id', jobId).maybeSingle()
     if (enquiryReadError) throw enquiryReadError
     const { data: paidRows, error: paidErr } = await supabase
-      .from('payments')
-      .select('amount_pence, kind')
-      .or(
-        srcEnquiry
-          ? `job_id.eq.${jobId},enquiry_ref.eq.${srcEnquiry.enquiry_ref}`
-          : `job_id.eq.${jobId}`
-      )
+      .from('payments').select('amount_pence, kind')
+      .or(srcEnquiry ? `job_id.eq.${jobId},enquiry_ref.eq.${srcEnquiry.enquiry_ref}` : `job_id.eq.${jobId}`)
       .eq('status', 'paid')
     if (paidErr) throw paidErr
-    const state = job ? jobPaymentState(job, paidRows || []) : null
-    const totalPaid = state?.paid || 0
-    if (job && state?.fullyPaid) {
-      const { error: paidUpdateError } = await supabase
-        .from('jobs')
-        .update({ payment_received: true, ...(job.deposit_required ? { deposit_received: true, deposit_received_at: now } : {}), updated_at: now })
-        .eq('id', jobId)
-      if (paidUpdateError) throw paidUpdateError
-      if (ranTransition) await supabase.from('job_events').insert({
-        job_id: jobId,
-        type: 'SYSTEM',
-        message: `Repair paid in full via Stripe (£${(totalPaid / 100).toFixed(2)})`,
-      })
+    const state = jobPaymentState(job, paidRows || [])
+    const requiredDeposit = Math.round(Number(job.deposit_amount ?? 20) * 100)
+    const depositCovered = job.deposit_required && (job.deposit_received || state.fullyPaid ||
+      (isDeposit && requiredDeposit > 0 && state.paid >= requiredDeposit))
+    const newlyCovered = depositCovered && !job.deposit_received
+    const active = !['CANCELLED', 'COMPLETED', 'COLLECTED'].includes(job.status)
+
+    // Queue the customer receipt before updating flags; a webhook retry can
+    // safely repeat the upsert using the payment UUID, without a second text.
+    if (active && payment && newlyCovered) {
+      await queueDepositReceivedSms(supabase, jobId, amountPence, payment.id, !isDeposit)
     }
-  }
 
-  if (ranTransition && kind === 'enquiry_deposit' && enquiryRef) {
-    await supabase
-      .from('enquiries')
-      .update({ deposit_received: true, deposit_received_at: now })
-      .eq('enquiry_ref', enquiryRef)
-  }
+    const update: Record<string, unknown> = { updated_at: now }
+    if (newlyCovered) {
+      update.deposit_received = true
+      update.deposit_received_at = paidAt
+    }
+    if (state.fullyPaid && !job.payment_received) update.payment_received = true
+    if (Object.keys(update).length > 1) {
+      const { error } = await supabase.from('jobs').update(update).eq('id', jobId)
+      if (error) throw error
+    }
 
-  if (ranTransition && kind === 'enquiry_payment' && enquiryRef) {
-    await supabase
-      .from('enquiries')
-      .update({ payment_received: true })
-      .eq('enquiry_ref', enquiryRef)
+    // Existing auto-parts cron only advances paid jobs with a scheduled time.
+    // Never claim parts are already on order just because a payment arrived.
+    if (active && depositCovered && job.status === 'AWAITING_DEPOSIT' &&
+        (job.requires_parts_order || job.parts_required) && !job.parts_ordered_at) {
+      const { error } = await supabase.from('jobs')
+        .update({ parts_ordered_at: new Date(Date.parse(paidAt) + 60 * 60 * 1000).toISOString() })
+        .eq('id', jobId).eq('status', 'AWAITING_DEPOSIT').is('parts_ordered_at', null)
+      if (error) throw error
+    }
+
+    if (ranTransition && (isDeposit || state.fullyPaid)) await supabase.from('job_events').insert({
+      job_id: jobId,
+      type: 'SYSTEM',
+      message: isDeposit
+        ? `Deposit of £${(amountPence / 100).toFixed(2)} paid via Stripe`
+        : `Repair paid in full via Stripe (£${(state.paid / 100).toFixed(2)})`,
+    })
   }
 
   if (ranTransition && kind === 'fund_topup' && fundId) {
@@ -339,7 +347,7 @@ async function handleSessionCompleted(
   // the payment paid. Delivery acknowledgement and the bell use stable IDs.
   if (settled && payment) {
     await notifyStaffOfPayment(supabase, {
-      kind,
+      kind: jobId && kind === 'enquiry_deposit' ? 'job_deposit' : jobId && kind === 'enquiry_payment' ? 'job_payment' : kind,
       jobId,
       enquiryRef,
       fundId,
@@ -434,43 +442,42 @@ async function notifyStaffOfPayment(
   }
 }
 
-/** Confirmation text when a job deposit lands. */
-async function sendDepositReceivedSms(
+/** Durable, idempotent receipt; the existing SMS drain handles delivery/retries. */
+async function queueDepositReceivedSms(
   supabase: ReturnType<typeof createServiceClient>,
   jobId: string,
-  amountPence: number
+  amountPence: number,
+  paymentId: string,
+  fullPayment: boolean
 ) {
-  if (!isSmsConfigured()) return
-  try {
-    const { data: job } = await supabase
+    const { data: job, error: jobError } = await supabase
       .from('jobs')
       .select('customer_name, customer_phone, device_make, device_model, tracking_token, short_token, source')
       .eq('id', jobId)
       .single()
+    if (jobError) throw jobError
     if (isPostalRepair(job) || !job?.customer_phone || !String(job.customer_phone).trim()) return
-
     const firstName = getFirstName(job.customer_name)
     const amount = (amountPence / 100).toFixed(2)
-    const { data: template } = await supabase
-      .from('sms_templates')
-      .select('*')
-      .eq('key', 'DEPOSIT_RECEIVED')
-      .eq('is_active', true)
-      .single()
-
-    const message = template
-      ? renderSmsTemplate(template.body, {
-          first_name: firstName,
-          deposit_amount: amount,
-          device_summary: safeDeviceLabel(job.device_make, job.device_model),
-          tracking_link: shortTrackingLink(job.short_token || job.tracking_token),
-        })
-      : `Hi ${firstName}! Your £${amount} deposit is paid — we will arrange your parts order and text you when the parts arrive.\n\nNFD Repairs`
-
-    await sendSms(job.customer_phone, message)
-  } catch (err) {
-    console.error('[Stripe webhook] Deposit SMS failed:', err)
-  }
+    const trackingLink = shortTrackingLink(job.short_token || job.tracking_token)
+    const { data: template } = await supabase.from('sms_templates')
+      .select('*').eq('key', 'DEPOSIT_RECEIVED').eq('is_active', true).maybeSingle()
+    const message = fullPayment
+      ? `Hi ${firstName}, thanks — we've received your £${amount} repair payment. We'll arrange the parts order and text you when the parts arrive.\n\nYour repair updates: ${trackingLink}\n\nNFD Repairs`
+      : template
+        ? renderSmsTemplate(template.body, {
+            first_name: firstName,
+            deposit_amount: amount,
+            device_summary: safeDeviceLabel(job.device_make, job.device_model),
+            tracking_link: trackingLink,
+          })
+        : `Hi ${firstName}! Your £${amount} deposit is paid — we'll arrange your parts order and text you when the parts arrive.\n\nYour repair updates: ${trackingLink}\n\nNFD Repairs`
+    const { error } = await supabase.from('sms_logs').upsert({
+      id: paymentId, job_id: jobId, template_key: 'DEPOSIT_RECEIVED',
+      recipient_phone: job.customer_phone, body_rendered: message,
+      status: 'PENDING', retry_count: 0,
+    }, { onConflict: 'id', ignoreDuplicates: true })
+    if (error) throw error
 }
 
 /** Heads-up text when a repair fund reaches its target. */
